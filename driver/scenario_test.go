@@ -56,10 +56,6 @@ func buildPartialDecoupledScenario(t *testing.T, a *schedule.Assignment, due tim
 	return buildScenarioWith(t, a, due, suppressBlock, tracer, peersP, false, false, dc, &driver.PartialParams{}, nil)
 }
 
-func buildScenarioRunners(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, attest, sync bool, dc *driver.DecoupledParams) *scenario {
-	return buildScenarioWith(t, a, due, suppressBlock, tracer, peersP, attest, sync, dc, nil, nil)
-}
-
 func buildScenarioWith(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, attest, sync bool, dc *driver.DecoupledParams, pp *driver.PartialParams, ep *driver.EPBSParams) *scenario {
 	t.Helper()
 	n := a.Params.N
