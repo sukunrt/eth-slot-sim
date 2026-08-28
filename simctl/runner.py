@@ -2,10 +2,11 @@
 
 Generates the schedule assignment (when the config has an attestation block — present
 even with enabled: false for the column/sync/decoupled phases, which build on it), the
-topology and GML network, and one Shadow host per node. The per-slot block proposer
-(a supernode) lives in schedule.json; the attestation duties are computed in Go from
-schedule.json + flags. So Python sets up inputs and both backends read the same files.
-Also drives the simnet backend and the cross-backend comparison.
+topology and GML network, and one Shadow host per node. build_schedule_doc merges the
+draw with the run section (_run_section: every scenario knob) and the peer graph into
+schedule.json, written for EVERY run — so a host needs only -node-num and -schedule, the
+simnet backend only three paths, and both backends read one file. Also drives the simnet
+backend and the cross-backend comparison.
 """
 
 import json
@@ -127,9 +128,10 @@ def compute_peer_lists(topology: Topology) -> dict[int, list[int]]:
     return {num: sorted(s) for num, s in peers.items()}
 
 
-def generate_gml(topology: Topology, latency_multiple: float = 1.0) -> str:
+def generate_gml(topology: Topology) -> str:
     """GML network graph for Shadow: per-node bandwidth, self-loops, and one
-    edge per topology edge with its latency."""
+    edge per topology edge with its latency. latency_multiple is already baked into
+    topology.json (topology._latency), so both backends see the same numbers."""
     lines = ["graph [", "  directed 0"]
     for node in topology.nodes:
         lines.extend([
@@ -153,7 +155,7 @@ def generate_gml(topology: Topology, latency_multiple: float = 1.0) -> str:
             "  edge [",
             f"    source {edge.source}",
             f"    target {edge.target}",
-            f'    latency "{round(edge.latency_ms * latency_multiple)} ms"',
+            f'    latency "{edge.latency_ms} ms"',
             "    packet_loss 0.0",
             "  ]",
         ])
@@ -161,116 +163,39 @@ def generate_gml(topology: Topology, latency_multiple: float = 1.0) -> str:
     return "\n".join(lines)
 
 
-def _host_args(
-    config: SimConfig, node_num: int, num_nodes: int, peers: list[int], schedule_path: str
-) -> str:
-    """Command-line args for one slot-sim-node host. Shared flags are identical
-    across hosts; node-num and peer-nums are per-host."""
-    args = [
-        f"-node-num={node_num}",
-        f"-num-nodes={num_nodes}",
-        f"-num-slots={config.num_slots}",
-        f"-slot={config.slot_duration_seconds}s",
-        f"-block-size={config.block_size}",
-        f"-verify-delay={config.verify_delay_ms}ms",
-        f"-offset={config.offset_ms}ms",
-        f"-jitter={config.jitter_ms}ms",
-        f"-D={config.gossipsub.D}",
-        f"-Dlo={config.gossipsub.Dlow}",
-        f"-Dhi={config.gossipsub.Dhigh}",
-        f"-seed={config.seed}",
-        f"-startup={config.startup_seconds}s",
-        f"-rpc-log-node={config.rpc_log_node}",
-    ]
-    # Always passed explicitly (the Go flag also defaults to true): -block-size sizes the
-    # payload, the big message.
-    if config.epbs.enabled:
-        e = config.epbs
-        args += [
-            "-epbs=true",
-            f"-consensus-block-size={e.consensus_block_size}",
-            f"-payload-offset={e.payload_offset_ms}ms",
-            f"-payload-jitter={e.payload_jitter_ms}ms",
-            f"-ptc-due={e.ptc_due_ms}ms",  # who votes rides schedule.json's ptc_voters
-        ]
-    else:
-        args.append("-epbs=false")
-    if schedule_path:
-        # Always passed (absolute: a host's cwd is its own data dir). It carries the proposer
-        # schedule, which applies whether or not attestations are on; -attestations alone gates
-        # attestation traffic.
-        args.append(f"-schedule={schedule_path}")
-    if config.attestation is not None:
-        a = config.attestation
-        args += [
-            f"-attestations={'true' if a.enabled else 'false'}",  # false ⇒ block-only, schedule kept
-            f"-att-due={a.attestation_due_ms}ms",
-            f"-agg-due={a.aggregate_due_ms}ms",
-            f"-prep={a.prep_ms}ms",
-            f"-attest-verify-delay={a.verify_delay_ms}ms",
-            f"-attest-per-item={a.per_item_ms}ms",
-            f"-attest-batch-window={a.batch_window_ms}ms",
-            f"-attest-batch-max={a.batch_max_items}",
-        ]
-        if a.transport == "partial":
-            pp = a.partial or config_module.PartialConfig()
-            args += [
-                "-transport=partial",
-                f"-partial-publish-interval={pp.publish_interval_ms}ms",
-                f"-partial-max-peers-per-attestation={pp.max_peers_per_attestation}",
-                f"-partial-max-iwant-per-position={pp.max_iwant_per_position}",
-                f"-partial-attestation-data-size={pp.attestation_data_size}",
-                f"-partial-signature-size={pp.signature_size}",
-                f"-partial-disable-metadata-gossip={'true' if pp.disable_metadata_gossip else 'false'}",
-            ]
-    if config.sync is not None:
-        # size/subnets/aggregators ride schedule.json; the deadlines reuse -att-due/-agg-due.
-        args.append(f"-sync={'true' if config.sync.enabled else 'false'}")
-    dcc = config.decoupled_consensus
-    if dcc is not None and dcc.enabled:
-        # ac_vote_size/fs_subnets/fs_aggregators ride schedule.json; the AC deadline reuses -att-due.
-        args += [
-            "-decoupled=true",
-            f"-k={dcc.ac_slots_per_finality_slot}",
-            f"-fc-vote-offset={dcc.fc_vote_offset_ms}ms",
-            f"-fc-agg-fraction={dcc.finality_slot_aggregation_fraction}",
-        ]
-        if dcc.validator_segregation:  # per-AC-slot rounds; the binary asserts the schedule agrees
-            args += [
-                "-fc-segregated=true",
-                f"-fc-round-agg-fraction={dcc.round_aggregation_fraction}",
-            ]
-    if peers:
-        args.append(f"-peer-nums={','.join(str(p) for p in peers)}")
-    return " ".join(args)
+def _host_args(node_num: int, schedule_path: str) -> str:
+    """Command-line args for one slot-sim-node host: its node number and the schedule.
+    Every scenario knob lives in schedule.json's run section, which both backends read —
+    the path is absolute because a Shadow host's cwd is its own data dir."""
+    return f"-node-num={node_num} -schedule={schedule_path}"
 
 
 def _stop_time_minutes(config: SimConfig) -> int:
     """Shadow stop_time in whole minutes (Shadow rejects fractional values):
-    enough for startup + the run + a drain slot + margin, never below the
-    config's floor."""
-    drain = config.slot_duration_seconds
-    needed = config.startup_seconds + config.num_slots * config.slot_duration_seconds + drain + 30
+    enough for startup + the run + the drain window + margin, never below the
+    config's floor. The drain is the run's own, so a drain longer than a slot cannot
+    make Shadow stop mid-drain."""
+    needed = (config.startup_seconds + config.num_slots * config.slot_duration_seconds
+              + config.drain_seconds + 30)
     return max(math.ceil(config.stop_time_minutes), math.ceil(needed / 60))
 
 
 def generate_shadow_yaml(
     config: SimConfig,
     topology: Topology,
-    peer_lists: dict[int, list[int]],
-    schedule_path: str = "",
+    schedule_path: str,
     binary_path: str = "./slot-sim-node",
 ) -> dict[str, Any]:
-    """Shadow configuration: one host per node, plus the GML network."""
-    num_nodes = len(topology.nodes)
-    gml = generate_gml(topology, config.topology.latency_multiple)
+    """Shadow configuration: one host per node, plus the GML network. schedule_path is
+    always set — every run writes a schedule.json, and it carries the whole scenario."""
+    gml = generate_gml(topology)
     hosts: dict[str, Any] = {}
     for node in topology.nodes:
         hosts[f"node{node.num}"] = {
             "network_node_id": node.num,
             "processes": [{
                 "path": binary_path,
-                "args": _host_args(config, node.num, num_nodes, peer_lists.get(node.num, []), schedule_path),
+                "args": _host_args(node.num, schedule_path),
                 "start_time": "0 sec",
             }],
         }
@@ -307,15 +232,22 @@ def _go_build(pkg: str, output_path: Path) -> None:
     )
 
 
-def _simnet_params(config: SimConfig) -> dict[str, Any]:
-    """Scenario knobs for the simnet (synctest) backend, matching the Shadow run.
-    The harness reads these as JSON via SIMRUN_PARAMS; topology and csv paths are
-    added per-run by run_simnet. latency_multiple mirrors the scaling generate_gml
-    applies for Shadow."""
-    params: dict[str, Any] = {
-        "latency_multiple": config.topology.latency_multiple,
-        "num_slots": config.num_slots,
-        "slot_seconds": config.slot_duration_seconds,
+def _run_section(config: SimConfig) -> dict[str, Any]:
+    """The `run` section of schedule.json: every scenario knob both backends need, as one
+    TOTAL object — every key on every run, with an explicit value for the inert ones. Go's
+    schedule.Run has no per-field defaults, so an omitted key would unmarshal to a zero that
+    is a WRONG value (col_verify_regular 0, partial_signature_size 0), not a default.
+    Durations are milliseconds; the SimConfig's seconds fields are multiplied here."""
+    a = config.attestation or config_module.AttestationConfig()
+    dc = config.data_columns or config_module.DataColumnsConfig()
+    sc = config.sync
+    dcc = config.decoupled_consensus
+    dcc_on = dcc is not None and dcc.enabled
+    dcc = dcc or config_module.DecoupledConsensusConfig()
+    e = config.epbs
+    pp = a.partial or config_module.PartialConfig()
+    return {
+        "slot_ms": config.slot_duration_seconds * 1000,
         "block_size": config.block_size,
         "verify_ms": config.verify_delay_ms,
         "offset_ms": config.offset_ms,
@@ -323,63 +255,80 @@ def _simnet_params(config: SimConfig) -> dict[str, Any]:
         "d": config.gossipsub.D,
         "dlo": config.gossipsub.Dlow,
         "dhi": config.gossipsub.Dhigh,
-        "seed": config.seed,
+        "startup_ms": config.startup_seconds * 1000,
+        "dial_stagger_ms": config.dial_stagger_seconds * 1000,
+        "mesh_join_stagger_ms": config.mesh_join_stagger_seconds * 1000,
+        "drain_ms": config.drain_seconds * 1000,
+        "rpc_log_node": config.rpc_log_node,  # -1 = off; 0 would name node 0
+        "epbs": e.enabled,
+        "consensus_block_size": e.consensus_block_size,
+        "payload_offset_ms": e.payload_offset_ms,
+        "payload_jitter_ms": e.payload_jitter_ms,
+        "ptc_due_ms": e.ptc_due_ms,  # who votes rides schedule.json's ptc_voters
+        # attest is the emit gate; the deadlines are read by the sync and decoupled phases
+        # too (the AC vote reuses att_due_ms), so they ride every run.
+        "attest": config.attestation is not None and a.enabled,
+        "att_due_ms": a.attestation_due_ms,
+        "agg_due_ms": a.aggregate_due_ms,
+        "prep_ms": a.prep_ms,
+        "att_verify_ms": a.verify_delay_ms,
+        "att_per_item_ms": a.per_item_ms,
+        "att_batch_window_ms": a.batch_window_ms,
+        "att_batch_max": a.batch_max_items,
+        "sync": sc is not None and sc.enabled,
+        "decoupled": dcc_on,
+        "k": dcc.ac_slots_per_finality_slot,
+        "fc_vote_offset_ms": dcc.fc_vote_offset_ms,
+        "fc_agg_fraction": dcc.finality_slot_aggregation_fraction,
+        "fc_segregated": dcc_on and dcc.validator_segregation,
+        "fc_round_agg_fraction": dcc.round_aggregation_fraction,
+        # Custody membership lives in schedule.json; these only size the per-node verifier.
+        "col_verify_service_ms": dc.verify_service_ms,
+        "col_verify_super": dc.verify_parallelism_super,
+        "col_verify_regular": dc.verify_parallelism_regular,
+        "transport": a.transport,
+        "partial_publish_interval_ms": pp.publish_interval_ms,
+        "partial_max_peers_per_attestation": pp.max_peers_per_attestation,
+        "partial_max_iwant_per_position": pp.max_iwant_per_position,
+        "partial_attestation_data_size": pp.attestation_data_size,
+        "partial_signature_size": pp.signature_size,
+        "partial_disable_metadata_gossip": pp.disable_metadata_gossip,
     }
-    if config.epbs.enabled:
-        params.update(
-            epbs=True,
-            consensus_block_size=config.epbs.consensus_block_size,
-            payload_offset_ms=config.epbs.payload_offset_ms,
-            payload_jitter_ms=config.epbs.payload_jitter_ms,
-            ptc_due_ms=config.epbs.ptc_due_ms,  # who votes rides schedule.json's ptc_voters
-        )
-    if config.attestation is not None:
-        a = config.attestation
-        params.update(
-            attest=a.enabled,
-            att_due_ms=a.attestation_due_ms,
-            agg_due_ms=a.aggregate_due_ms,
-            prep_ms=a.prep_ms,
-            att_verify_ms=a.verify_delay_ms,
-            att_per_item_ms=a.per_item_ms,
-            att_batch_window_ms=a.batch_window_ms,
-            att_batch_max=a.batch_max_items,
-        )
-        if a.transport == "partial":
-            pp = a.partial or config_module.PartialConfig()
-            params.update(
-                transport="partial",
-                partial_publish_interval_ms=pp.publish_interval_ms,
-                partial_max_peers_per_attestation=pp.max_peers_per_attestation,
-                partial_max_iwant_per_position=pp.max_iwant_per_position,
-                partial_attestation_data_size=pp.attestation_data_size,
-                partial_signature_size=pp.signature_size,
-                partial_disable_metadata_gossip=pp.disable_metadata_gossip,
-            )
-    dc = config.data_columns
-    if dc is not None and dc.enabled:  # custody lives in schedule.json; these size the verifier
-        params.update(
-            col_verify_service_ms=dc.verify_service_ms,
-            col_verify_super=dc.verify_parallelism_super,
-            col_verify_regular=dc.verify_parallelism_regular,
-        )
-    sc = config.sync
-    if sc is not None and sc.enabled:  # membership lives in schedule.json; this just flips it on
-        params.update(sync=True)
-    dcc = config.decoupled_consensus
-    if dcc is not None and dcc.enabled:  # membership/voters live in schedule.json; these are the knobs
-        params.update(
-            decoupled=True,
-            k=dcc.ac_slots_per_finality_slot,
-            fc_vote_offset_ms=dcc.fc_vote_offset_ms,
-            fc_agg_fraction=dcc.finality_slot_aggregation_fraction,
-        )
-        if dcc.validator_segregation:  # per-AC-slot rounds; TestRun asserts the schedule agrees
-            params.update(
-                fc_segregated=True,
-                fc_round_agg_fraction=dcc.round_aggregation_fraction,
-            )
-    return params
+
+
+def build_schedule_doc(
+    config: SimConfig, assignment: schedule.Assignment | None, topology: Topology
+) -> dict[str, Any]:
+    """The whole schedule.json: the draw (or, block-only, the minimal params both backends
+    still need) plus the run section and the peer graph. Written for EVERY run — it is the
+    one file the two backends read, so there is nothing left for flags to disagree about."""
+    if assignment is not None:
+        doc = assignment.to_dict()
+    else:
+        # No V/C/s_c to draw with, but params.n still feeds the cyclic slot%N proposer.
+        doc = {
+            "params": {
+                "n": len(topology.nodes),
+                "seed": config.seed,
+                "num_slots": config.num_slots,
+            },
+            "slots": [],
+        }
+    peer_lists = compute_peer_lists(topology)
+    doc["run"] = _run_section(config)
+    doc["peers"] = [peer_lists.get(node.num, []) for node in topology.nodes]
+    return doc
+
+
+def _simnet_params(run_dir: Path) -> dict[str, Any]:
+    """Inputs for the simnet (synctest) backend: three per-run paths and nothing else —
+    the scenario itself is schedule.json's run section, which both backends read. The
+    harness picks this up as JSON via SIMRUN_PARAMS."""
+    return {
+        "topology": str((run_dir / "topology.json").resolve()),
+        "schedule": str((run_dir / "schedule.json").resolve()),
+        "csv": str((run_dir / "simnet_arrivals.csv").resolve()),
+    }
 
 
 def _build_topology(config: SimConfig, assignment: schedule.Assignment | None) -> Topology:
@@ -397,6 +346,7 @@ def _build_topology(config: SimConfig, assignment: schedule.Assignment | None) -
             assignment=assignment,
             super_node_fraction=tc.super_node_fraction,
             min_latency_ms=tc.min_node_to_node_latency_ms,
+            latency_multiple=tc.latency_multiple,
         )
     if tc.type == "random":
         return generate_random_topology(
@@ -405,12 +355,14 @@ def _build_topology(config: SimConfig, assignment: schedule.Assignment | None) -
             seed=tc.seed,
             super_node_fraction=tc.super_node_fraction,
             min_latency_ms=tc.min_node_to_node_latency_ms,
+            latency_multiple=tc.latency_multiple,
         )
     return generate_ring_topology(
         num_nodes=tc.num_nodes,
         seed=tc.seed,
         super_node_fraction=tc.super_node_fraction,
         min_latency_ms=tc.min_node_to_node_latency_ms,
+        latency_multiple=tc.latency_multiple,
     )
 
 
@@ -430,23 +382,21 @@ def _create_run_dir(output_dir: Path, config: SimConfig) -> Path:
 
 
 def prepare_run_dir(config: SimConfig, output_dir: Path) -> Path:
-    """Create a unique run dir and write topology.json, config.yaml, and
-    shadow.yaml — everything except the Go binary and the shadow run itself.
-    Shared by run_simulation and --dry-run."""
+    """Create a unique run dir and write topology.json, schedule.json, config.yaml, and
+    shadow.yaml — everything except the Go binary and the shadow run itself. Shared by
+    run_simulation and --dry-run."""
     assignment = _schedule_assignment(config)
     topology = _build_topology(config, assignment)
-    peer_lists = compute_peer_lists(topology)
+    doc = build_schedule_doc(config, assignment, topology)
 
     run_dir = _create_run_dir(output_dir, config)
     topology.save(run_dir / "topology.json")
-    schedule_path = ""
-    if assignment is not None:
-        schedule_path = str((run_dir / "schedule.json").resolve())
-        write_json_atomic(run_dir / "schedule.json", assignment.to_dict())
+    schedule_path = str((run_dir / "schedule.json").resolve())
+    write_json_atomic(run_dir / "schedule.json", doc)
     with open(run_dir / "config.yaml", "w") as f:
         yaml.dump(config.model_dump(), f, default_flow_style=False, sort_keys=False)
     write_shadow_config(
-        generate_shadow_yaml(config, topology, peer_lists, schedule_path), run_dir / "shadow.yaml"
+        generate_shadow_yaml(config, topology, schedule_path), run_dir / "shadow.yaml"
     )
     return run_dir
 
@@ -487,20 +437,15 @@ def _convert_to_parquet(run_dir: Path) -> None:
         print(f"WARNING: parquet conversion failed ({e}); analyze from the raw logs")
 
 
-def run_simnet(config: SimConfig, run_dir: Path) -> Path:
-    """Run the in-process simnet backend on run_dir/topology.json under synctest —
-    the only clock under which simnet's timing is meaningful (a plain binary on the
-    OS clock measures scheduler latency, not the network) — with the same scenario
-    knobs as the Shadow run, logging to simnet.log. synctest runs only under
-    `go test`, so the backend is the TestRun harness driven via -tags simnetrun and
-    a SIMRUN_PARAMS JSON. Returns the arrival CSV path."""
-    csv_path = run_dir / "simnet_arrivals.csv"
-    params = _simnet_params(config)
-    params["topology"] = str((run_dir / "topology.json").resolve())
-    params["csv"] = str(csv_path.resolve())
-    schedule_path = run_dir / "schedule.json"
-    if schedule_path.exists():
-        params["schedule"] = str(schedule_path.resolve())
+def run_simnet(run_dir: Path) -> Path:
+    """Run the in-process simnet backend on run_dir's topology.json + schedule.json under
+    synctest — the only clock under which simnet's timing is meaningful (a plain binary on
+    the OS clock measures scheduler latency, not the network) — logging to simnet.log. It
+    reads the same schedule.json the Shadow hosts do, so the two runs share one scenario.
+    synctest runs only under `go test`, so the backend is the TestRun harness driven via
+    -tags simnetrun and a SIMRUN_PARAMS JSON. Returns the arrival CSV path."""
+    params = _simnet_params(run_dir)
+    csv_path = Path(params["csv"])
     params_path = run_dir / "simnet_params.json"
     write_json_atomic(params_path, params)
 
@@ -526,7 +471,7 @@ def run_comparison(config: SimConfig, output_dir: Path) -> dict[str, Any]:
     pubs, arrs, node_nums = check_arrivals.load_run(run_dir)
     shadow_res = check_arrivals.analyze(pubs, arrs, node_nums)
 
-    csv_path = run_simnet(config, run_dir)
+    csv_path = run_simnet(run_dir)
     simnet_delays = check_arrivals.delays_from_csv(csv_path)
 
     comparison: dict[str, Any] = {

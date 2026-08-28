@@ -1,6 +1,13 @@
-"""TDD for the pure runner helpers (GML + shadow.yaml generation)."""
+"""TDD for the pure runner helpers (GML, shadow.yaml, and the schedule.json run section)."""
+
+import json
+from pathlib import Path
 
 from simctl import config, runner, topology
+
+# The Go contract fixture: a schedule.json build_schedule_doc actually produced, parsed by
+# schedule/run_test.go. Both halves below drive it from _fixture_config.
+_RUN_FIXTURE = Path(__file__).parent.parent / "schedule" / "testdata" / "run_schedule.json"
 
 
 def _toy_topology() -> topology.Topology:
@@ -38,7 +45,7 @@ def test_generate_gml_has_bandwidth_and_edges():
 def test_generate_shadow_yaml_structure():
     topo = _toy_topology()
     cfg = config.SimConfig(topology=config.TopologyConfig(num_nodes=3, degree=2))
-    sh = runner.generate_shadow_yaml(cfg, topo, runner.compute_peer_lists(topo))
+    sh = runner.generate_shadow_yaml(cfg, topo, "/run/schedule.json")
 
     assert set(sh["hosts"]) == {"node0", "node1", "node2"}
     h0 = sh["hosts"]["node0"]
@@ -46,64 +53,160 @@ def test_generate_shadow_yaml_structure():
     proc = h0["processes"][0]
     assert proc["path"] == "./slot-sim-node"
     assert proc["start_time"] == "0 sec"
-
-    args = proc["args"]
-    for token in (
-        "-node-num=0", "-num-nodes=3", "-num-slots=5", "-slot=12s",
-        "-block-size=131072", "-verify-delay=10ms", "-offset=0ms",
-        "-jitter=2000ms", "-D=8", "-Dlo=6", "-Dhi=12", "-startup=60s",
-        "-peer-nums=1,2",
-    ):
-        assert token in args, f"missing {token} in {args!r}"
+    assert proc["args"] == "-node-num=0 -schedule=/run/schedule.json"
 
     assert sh["network"]["use_shortest_path"] is True
     assert sh["network"]["graph"]["type"] == "gml"
     assert sh["general"]["stop_time"].endswith("min")
 
 
-def test_host_args_attestations_toggle():
-    # With attestations off, the host still gets -schedule (for the proposer schedule) but
-    # -attestations=false so the Go binary runs block-only on the same network.
-    cfg_off = config.SimConfig(
-        attestation=config.AttestationConfig(enabled=False),
+def test_host_args_are_only_the_two_flags():
+    # Every scenario knob rides schedule.json, so a host gets its number and that path.
+    assert runner._host_args(3, "/run/schedule.json") == "-node-num=3 -schedule=/run/schedule.json"
+
+
+def test_simnet_params_are_the_three_run_paths(tmp_path):
+    p = runner._simnet_params(tmp_path)
+    assert set(p) == {"topology", "schedule", "csv"}
+    assert p["topology"] == str((tmp_path / "topology.json").resolve())
+    assert p["schedule"] == str((tmp_path / "schedule.json").resolve())
+    assert p["csv"] == str((tmp_path / "simnet_arrivals.csv").resolve())
+
+
+def _fixture_config() -> config.SimConfig:
+    """The config behind both halves of the run-section contract: every optional block on
+    (sync excepted — decoupled replaces it) and every knob off its default, so a dropped
+    field or a missed seconds→ms conversion shows up as a wrong value."""
+    return config.SimConfig(
+        topology=config.TopologyConfig(
+            num_nodes=12, degree=5, seed=3, super_node_fraction=0.5,
+            latency_multiple=2.0, min_node_to_node_latency_ms=1,
+        ),
+        gossipsub=config.GossipsubParams(D=7, Dlow=5, Dhigh=11),
+        attestation=config.AttestationConfig(
+            enabled=False, validators=24, committees=1, committee_size=2, subscribe_floor=2,
+            attestation_due_ms=3500, aggregate_due_ms=7500, prep_ms=25,
+            verify_delay_ms=11, per_item_ms=0.02, batch_window_ms=9, batch_max_items=250,
+            transport="partial",
+            partial=config.PartialConfig(
+                publish_interval_ms=30, max_peers_per_attestation=4,
+                max_iwant_per_position=7, attestation_data_size=160,
+                signature_size=112, disable_metadata_gossip=True,
+            ),
+        ),
+        data_columns=config.DataColumnsConfig(
+            num_columns=4, custody_floor=2, full_custody_fraction=0.5,
+            column_backbone_floor=3, verify_service_ms=5,
+            verify_parallelism_super=12, verify_parallelism_regular=3,
+        ),
+        decoupled_consensus=config.DecoupledConsensusConfig(
+            ac_vote_size=6, ac_slots_per_finality_slot=2, fs_subnets=3, fs_aggregators=2,
+            finality_slot_aggregation_fraction=40, fc_vote_offset_ms=1500,
+            validator_segregation=True, round_aggregation_fraction=70,
+        ),
+        epbs=config.EPBSConfig(
+            consensus_block_size=3072, payload_offset_ms=400, payload_jitter_ms=600,
+            ptc_size=5, ptc_due_ms=8500,
+        ),
+        num_slots=4, slot_duration_seconds=10, block_size=65536,
+        verify_delay_ms=12, offset_ms=100, jitter_ms=1500,
+        startup_seconds=45, dial_stagger_seconds=2, mesh_join_stagger_seconds=20,
+        drain_seconds=25, seed=5,
     )
-    args_off = runner._host_args(cfg_off, 0, 3, [1, 2], "/run/schedule.json")
-    assert "-schedule=/run/schedule.json" in args_off
-    assert "-attestations=false" in args_off
-
-    cfg_on = config.SimConfig(attestation=config.AttestationConfig())
-    args_on = runner._host_args(cfg_on, 0, 3, [1, 2], "/run/schedule.json")
-    assert "-attestations=true" in args_on
 
 
-def test_simnet_params_carry_attest_flag():
-    # The simnet backend learns whether to attest from the same enabled flag.
-    cfg = config.SimConfig(attestation=config.AttestationConfig(enabled=False))
-    assert runner._simnet_params(cfg)["attest"] is False
-    cfg_on = config.SimConfig(attestation=config.AttestationConfig())
-    assert runner._simnet_params(cfg_on)["attest"] is True
-
-
-def test_simnet_params_match_scenario():
-    # The simnet backend (a synctest go-test harness) takes the same scenario knobs
-    # as a Shadow host; topology and csv paths are added per-run by run_simnet.
-    assert runner._simnet_params(config.SimConfig()) == {
-        "latency_multiple": 1.0,
-        "num_slots": 5,
-        "slot_seconds": 12,
-        "block_size": 131072,
-        "verify_ms": 10,
-        "offset_ms": 0,
-        "jitter_ms": 2000,
-        "d": 8, "dlo": 6, "dhi": 12,
-        "seed": 1,
-        # ePBS is on by default: block_size sizes the payload, the big message.
+def test_run_section_is_total_and_scaled():
+    # The whole object, verbatim: `run` is TOTAL (Go has no per-field defaults), and the
+    # seconds fields are the ones a missed *1000 would silently break by 1000x.
+    assert runner._run_section(_fixture_config()) == {
+        "slot_ms": 10000,
+        "block_size": 65536,
+        "verify_ms": 12,
+        "offset_ms": 100,
+        "jitter_ms": 1500,
+        "d": 7, "dlo": 5, "dhi": 11,
+        "startup_ms": 45000,
+        "dial_stagger_ms": 2000,
+        "mesh_join_stagger_ms": 20000,
+        "drain_ms": 25000,
+        "rpc_log_node": -1,
         "epbs": True,
-        "consensus_block_size": 2048,
-        "payload_offset_ms": 500,
-        "payload_jitter_ms": 500,
-        "ptc_due_ms": 9000,
+        "consensus_block_size": 3072,
+        "payload_offset_ms": 400,
+        "payload_jitter_ms": 600,
+        "ptc_due_ms": 8500,
+        "attest": False,
+        "att_due_ms": 3500,
+        "agg_due_ms": 7500,
+        "prep_ms": 25,
+        "att_verify_ms": 11,
+        "att_per_item_ms": 0.02,
+        "att_batch_window_ms": 9,
+        "att_batch_max": 250,
+        "sync": False,
+        "decoupled": True,
+        "k": 2,
+        "fc_vote_offset_ms": 1500,
+        "fc_agg_fraction": 40,
+        "fc_segregated": True,
+        "fc_round_agg_fraction": 70,
+        "col_verify_service_ms": 5,
+        "col_verify_super": 12,
+        "col_verify_regular": 3,
+        "transport": "partial",
+        "partial_publish_interval_ms": 30,
+        "partial_max_peers_per_attestation": 4,
+        "partial_max_iwant_per_position": 7,
+        "partial_attestation_data_size": 160,
+        "partial_signature_size": 112,
+        "partial_disable_metadata_gossip": True,
     }
+
+
+def test_run_section_phase_flags_off_by_default():
+    # A plain block-only config still writes every key, with the inert ones explicit.
+    r = runner._run_section(config.SimConfig())
+    assert r["attest"] is False and r["sync"] is False and r["decoupled"] is False
+    assert r["fc_segregated"] is False and r["transport"] == "classic"
+    assert r["col_verify_regular"] == 4 and r["partial_signature_size"] == 96
+    assert r["rpc_log_node"] == -1  # never 0: that names node 0
+
+
+def test_run_section_flips_attest_and_sync():
+    on = config.SimConfig(
+        attestation=config.AttestationConfig(), sync=config.SyncConfig(size=8, subnets=2)
+    )
+    r = runner._run_section(on)
+    assert r["attest"] is True and r["sync"] is True
+
+
+def test_committed_go_run_fixture_is_current():
+    # schedule/run_test.go parses this exact file; regenerate it if the merge changes.
+    cfg = _fixture_config()
+    assignment = runner._schedule_assignment(cfg)
+    topo = runner._build_topology(cfg, assignment)
+    got = runner.build_schedule_doc(cfg, assignment, topo)
+    assert got == json.loads(_RUN_FIXTURE.read_text()), "stale run fixture; regenerate it"
+
+
+def test_build_schedule_doc_block_only():
+    # No attestation block ⇒ no Python Assignment, but the FILE still exists: params.n
+    # feeds the cyclic slot%N proposer, and run + peers carry the rest.
+    cfg = config.SimConfig(topology=config.TopologyConfig(num_nodes=3, degree=2), num_slots=2)
+    doc = runner.build_schedule_doc(cfg, None, _toy_topology())
+    assert doc["params"] == {"n": 3, "seed": 1, "num_slots": 2}
+    assert doc["slots"] == []
+    assert doc["peers"] == [[1, 2], [0, 2], [0, 1]]
+    assert doc["run"]["slot_ms"] == 12000
+
+
+def test_build_schedule_doc_merges_the_assignment():
+    cfg = _attest_config(validators=24, committees=1, committee_size=2, subscribe_floor=2)
+    assignment = runner._schedule_assignment(cfg)
+    doc = runner.build_schedule_doc(cfg, assignment, _toy_topology())
+    assert doc["params"]["v"] == 24  # the draw survives the merge
+    assert doc["slots"] and doc["run"]["attest"] is True
+    assert doc["peers"] == [[1, 2], [0, 2], [0, 1]]
 
 
 def _attest_config(**att_over) -> config.SimConfig:
@@ -119,47 +222,6 @@ def test_schedule_assignment_carries_aggregator_knobs():
     a = runner._schedule_assignment(cfg)
     assert a.params.target_aggregators == 4
     assert len(a.slots[0].aggregators) == cfg.attestation.committees  # one set per committee
-
-
-def test_attestation_run_args_include_aggregate_due():
-    cfg = _attest_config(aggregate_due_ms=8000)
-    topo = _toy_topology()
-    sh = runner.generate_shadow_yaml(cfg, topo, runner.compute_peer_lists(topo), "schedule.json")
-    args = sh["hosts"]["node0"]["processes"][0]["args"]
-    assert "-att-due=4000ms" in args
-    assert "-agg-due=8000ms" in args
-
-
-def test_simnet_params_include_aggregate_due():
-    p = runner._simnet_params(_attest_config(aggregate_due_ms=8000))
-    assert p["att_due_ms"] == 4000
-    assert p["agg_due_ms"] == 8000
-
-
-def test_host_args_include_sync_flag():
-    on = config.SimConfig(
-        attestation=config.AttestationConfig(), sync=config.SyncConfig(size=8, subnets=2)
-    )
-    assert "-sync=true" in runner._host_args(on, 0, 8, [1], "/s.json")
-    off = config.SimConfig(
-        attestation=config.AttestationConfig(), sync=config.SyncConfig(enabled=False)
-    )
-    assert "-sync=false" in runner._host_args(off, 0, 8, [1], "/s.json")
-    # No sync block ⇒ no -sync flag (the Go binary defaults it off).
-    none = config.SimConfig(attestation=config.AttestationConfig())
-    assert "-sync" not in runner._host_args(none, 0, 8, [1], "/s.json")
-
-
-def test_simnet_params_carry_sync_flag():
-    on = config.SimConfig(
-        attestation=config.AttestationConfig(), sync=config.SyncConfig(size=8, subnets=2)
-    )
-    assert runner._simnet_params(on)["sync"] is True
-    # Off or absent ⇒ no sync key (the simnet backend defaults Sync false).
-    off = config.SimConfig(
-        attestation=config.AttestationConfig(), sync=config.SyncConfig(enabled=False)
-    )
-    assert "sync" not in runner._simnet_params(off)
 
 
 def test_schedule_assignment_carries_sync_knobs():
@@ -191,23 +253,12 @@ def _decoupled_config(**overrides):
     return config.SimConfig(**base)
 
 
-def test_host_args_include_decoupled_flags():
-    on = _decoupled_config()
-    args = runner._host_args(on, 0, 16, [1], "/s.json")
-    assert "-decoupled=true" in args and "-k=2" in args
-    assert "-fc-vote-offset=1000ms" in args and "-fc-agg-fraction=50" in args
-    assert "-att-due=4000ms" in args  # the AC-vote deadline is reused, not a new flag
-    # No decoupled block ⇒ no -decoupled flag (the Go binary defaults it off).
-    none = config.SimConfig(attestation=config.AttestationConfig())
-    assert "-decoupled" not in runner._host_args(none, 0, 8, [1], "/s.json")
-
-
-def test_simnet_params_carry_decoupled_flags():
-    p = runner._simnet_params(_decoupled_config())
-    assert p["decoupled"] is True and p["k"] == 2
-    assert p["fc_vote_offset_ms"] == 1000 and p["fc_agg_fraction"] == 50
-    # Absent ⇒ no decoupled key (the simnet backend defaults it off).
-    assert "decoupled" not in runner._simnet_params(config.SimConfig())
+def test_run_section_carries_decoupled_knobs():
+    r = runner._run_section(_decoupled_config())
+    assert r["decoupled"] is True and r["k"] == 2
+    assert r["fc_vote_offset_ms"] == 1000 and r["fc_agg_fraction"] == 50
+    assert r["att_due_ms"] == 4000  # the AC-vote deadline is the attestation one, reused
+    assert r["fc_segregated"] is False
 
 
 def test_schedule_assignment_carries_decoupled_knobs():
@@ -232,17 +283,9 @@ def _segregated_config():
     )
 
 
-def test_host_args_include_segregation_flags():
-    args = runner._host_args(_segregated_config(), 0, 16, [1], "/s.json")
-    assert "-fc-segregated=true" in args and "-fc-round-agg-fraction=67" in args
-    # Plain decoupled ⇒ no segregation flags (the Go binary defaults them off).
-    assert "-fc-segregated" not in runner._host_args(_decoupled_config(), 0, 16, [1], "/s.json")
-
-
-def test_simnet_params_carry_segregation_keys():
-    p = runner._simnet_params(_segregated_config())
-    assert p["fc_segregated"] is True and p["fc_round_agg_fraction"] == 67
-    assert "fc_segregated" not in runner._simnet_params(_decoupled_config())
+def test_run_section_carries_segregation():
+    r = runner._run_section(_segregated_config())
+    assert r["fc_segregated"] is True and r["fc_round_agg_fraction"] == 67
 
 
 def test_schedule_assignment_carries_segregation():
@@ -253,55 +296,9 @@ def test_schedule_assignment_carries_segregation():
 
 
 def test_stop_time_covers_startup_slots_drain():
-    # startup 120s + 10 slots * 12s + drain/margin > config's 1 min floor.
-    cfg = config.SimConfig(num_slots=10, slot_duration_seconds=12,
-                           startup_seconds=120, stop_time_minutes=1)
-    sh = runner.generate_shadow_yaml(cfg, _toy_topology(), {})
+    # startup 120s + 10 slots * 12s + the run's own 40s drain > the config's 1 min floor.
+    cfg = config.SimConfig(num_slots=10, slot_duration_seconds=12, startup_seconds=120,
+                           drain_seconds=40, stop_time_minutes=1)
+    sh = runner.generate_shadow_yaml(cfg, _toy_topology(), "/run/schedule.json")
     minutes = float(sh["general"]["stop_time"].removesuffix(" min"))
-    assert minutes * 60 >= 120 + 10 * 12 + 12  # startup + run + at least one drain slot
-
-
-def test_host_args_partial_flags():
-    cfg = config.SimConfig(
-        topology=config.TopologyConfig(num_nodes=3),
-        attestation=config.AttestationConfig(
-            transport="partial", partial=config.PartialConfig(publish_interval_ms=50)),
-    )
-    args = runner._host_args(cfg, 0, 3, [1], "/run/schedule.json")
-    for token in (
-        "-transport=partial",
-        "-partial-publish-interval=50ms",
-        "-partial-max-peers-per-attestation=0",
-        "-partial-max-iwant-per-position=10",
-        "-partial-attestation-data-size=128",
-        "-partial-signature-size=96",
-        "-partial-disable-metadata-gossip=false",
-    ):
-        assert token in args, f"missing {token} in {args!r}"
-    # Classic (the default): no transport flags at all — the binary defaults to classic.
-    classic = runner._host_args(
-        config.SimConfig(topology=config.TopologyConfig(num_nodes=3),
-                         attestation=config.AttestationConfig()),
-        0, 3, [1], "/run/schedule.json")
-    assert "-transport" not in classic
-
-
-def test_simnet_params_carry_partial_knobs():
-    cfg = config.SimConfig(
-        topology=config.TopologyConfig(num_nodes=3),
-        attestation=config.AttestationConfig(
-            transport="partial", partial=config.PartialConfig(max_iwant_per_position=5)),
-    )
-    p = runner._simnet_params(cfg)
-    assert p["transport"] == "partial"
-    assert p["partial_publish_interval_ms"] == 20
-    assert p["partial_max_peers_per_attestation"] == 0
-    assert p["partial_max_iwant_per_position"] == 5
-    assert p["partial_attestation_data_size"] == 128
-    assert p["partial_signature_size"] == 96
-    assert p["partial_disable_metadata_gossip"] is False
-    # Classic: no partial keys.
-    classic = runner._simnet_params(
-        config.SimConfig(topology=config.TopologyConfig(num_nodes=3),
-                         attestation=config.AttestationConfig()))
-    assert "transport" not in classic
+    assert minutes * 60 >= 120 + 10 * 12 + 40  # startup + run + the whole drain

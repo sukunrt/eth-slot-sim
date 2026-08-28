@@ -36,27 +36,18 @@ func aggAssignment(n int, subscribers, aggregators [][]int) *schedule.Assignment
 	}
 }
 
-// aggDriver builds the real Driver over a committee-aware netsim with the aggregate phase
-// enabled (P=n-1 ⇒ the global aggregate topic is fully connected, so dissemination is
+// aggFleet sets the aggregate phase on the assignment and builds a committee-aware netsim
+// for it (P=n-1 ⇒ the global aggregate topic is fully connected, so dissemination is
 // one-hop and the test isolates the coverage logic from the dial path).
-func aggDriver(t *testing.T, a *schedule.Assignment, aggDue time.Duration, tr metrics.Tracer) *driver.Driver {
+func aggFleet(t *testing.T, a *schedule.Assignment, aggDueMs int) *netsim.Netsim {
 	t.Helper()
+	a.Run = testRun()
+	a.Run.Attest, a.Run.OffsetMs, a.Run.AttBatchWindowMs = true, 200, 10
+	a.Run.AttDueMs, a.Run.AggDueMs = 4000, aggDueMs
 	n := a.Params.N
-	nw, err := netsim.NewWithSchedule(a, netsim.Config{
+	return fleetNetsim(t, a, netsim.Config{
 		N: n, P: n - 1, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,
 	})
-	if err != nil {
-		t.Fatalf("netsim: %v", err)
-	}
-	t.Cleanup(nw.Close)
-	return driver.New(nw, driver.Config{
-		BlockSize: 1024, SlotDuration: 12 * time.Second, Offset: 200 * time.Millisecond, Jitter: 0,
-		VerifyDelay:       func() time.Duration { return 0 },
-		AttestVerifyDelay: func() time.Duration { return 0 },
-		AttestBatchWindow: 10 * time.Millisecond,
-		D:                 8, Dlo: 6, Dhi: 12, Seed: 1,
-		Schedule: a, Attest: true, AttestationDue: 4 * time.Second, AggregateDue: aggDue,
-	}, tr)
 }
 
 type aggKey struct{ subnet, aggregator int }
@@ -115,14 +106,11 @@ func TestAggregatesDistinctAndCover(t *testing.T) {
 		const n = 6
 		a := aggAssignment(n, [][]int{{0, 1, 2}, {3, 4, 5}}, [][]int{{0, 1}, {0, 3}})
 		rec := metrics.NewRecorder()
-		d := aggDriver(t, a, 8*time.Second, rec)
+		nw := aggFleet(t, a, 8000)
 
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
-		if err := d.BringUp(ctx); err != nil {
-			t.Fatal(err)
-		}
-		d.Run(ctx, time.Now(), 1)
+		runFleet(t, ctx, nw, a, rec)
 
 		assertAggregateCoverage(t, a, rec, 0)
 		// Σ_c |A_c|·(N−1) = 2·5 + 2·5 = 20 (4 distinct aggregates, each reaching N−1).
@@ -139,15 +127,11 @@ func TestAggregatesPublishAtDeadline(t *testing.T) {
 		const n = 6
 		a := aggAssignment(n, [][]int{{0, 1, 2}, {3, 4, 5}}, [][]int{{0, 1}, {0, 3}})
 		tr := &timeTracer{}
-		d := aggDriver(t, a, 8*time.Second, tr)
+		nw := aggFleet(t, a, 8000)
 
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
-		if err := d.BringUp(ctx); err != nil {
-			t.Fatal(err)
-		}
-		runStart := time.Now()
-		d.Run(ctx, runStart, 1)
+		runStart := runFleet(t, ctx, nw, a, tr)
 
 		tr.mu.Lock()
 		defer tr.mu.Unlock()
@@ -174,14 +158,11 @@ func TestAggregatesOffWithoutDuties(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := aggAssignment(6, [][]int{{0, 1, 2}, {3, 4, 5}}, [][]int{{}, {}})
 		rec := metrics.NewRecorder()
-		d := aggDriver(t, a, 8*time.Second, rec)
+		nw := aggFleet(t, a, 8000)
 
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
-		if err := d.BringUp(ctx); err != nil {
-			t.Fatal(err)
-		}
-		d.Run(ctx, time.Now(), 1)
+		runFleet(t, ctx, nw, a, rec)
 
 		if got := aggregateArrivalCount(rec, 0); got != 0 {
 			t.Fatalf("aggregate arrivals with no aggregator duties = %d, want 0", got)
@@ -189,14 +170,19 @@ func TestAggregatesOffWithoutDuties(t *testing.T) {
 	})
 }
 
-// A plan that draws aggregators with no AggregateDue set would silently never publish them —
-// the runner refuses to build instead.
+// A plan that draws aggregators with no agg_due_ms set would silently never publish them —
+// the runner refuses to build instead. Built directly, not through RunNode: a panic inside
+// a RunNode goroutine is invisible to this recover().
 func TestAggregatorsWithoutDeadlinePanic(t *testing.T) {
 	defer func() {
 		if recover() == nil {
-			t.Fatal("want panic: aggregators drawn but AggregateDue unset")
+			t.Fatal("want panic: aggregators drawn but agg_due_ms unset")
 		}
 	}()
 	a := aggAssignment(6, [][]int{{0, 1, 2}, {3, 4, 5}}, [][]int{{0, 1}, {0, 3}})
-	aggDriver(t, a, 0, metrics.NewRecorder())
+	nw := aggFleet(t, a, 0)
+	_, _, err := driver.NewNodeFromSchedule(a, 0, nw.Host(0), nw, metrics.NewRecorder())
+	if err != nil {
+		t.Fatalf("NewNodeFromSchedule: %v", err)
+	}
 }

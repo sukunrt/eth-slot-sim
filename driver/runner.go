@@ -52,7 +52,7 @@ type EPBSParams struct {
 
 // NodeRunner is one node's stateful per-slot orchestrator. It owns the slot loop AND
 // is the node's OnReceive sink, so it can couple block arrival to attestation emit
-// while keeping Node pure. The multi-node Driver builds N; the Shadow binary builds 1.
+// while keeping Node pure. RunNode builds one per node, on either backend.
 type NodeRunner struct {
 	num         int
 	nd          *node.Node
@@ -199,9 +199,8 @@ type slotState struct {
 }
 
 // RunnerConfig is the run-wide half of a runner's construction — identical for every node in a
-// run, so the Driver builds one and hands it to all N runners (the per-node half — num, node,
-// proposer, basePeers — stays positional on NewRunner). Field names mirror driver.Config; the
-// zero value is a block-only runner.
+// run (the per-node half — num, node, proposer, basePeers — stays positional on NewRunner).
+// NewNodeFromSchedule fills it from schedule.Run; the zero value is a block-only runner.
 type RunnerConfig struct {
 	Attest bool // emit attestations; a view set with Attest false ⇒ columns-only
 	Sync   bool // emit sync-committee messages + contributions (members only)
@@ -395,7 +394,7 @@ func (r *NodeRunner) Prepare() {
 // Run paces one setup per slot start from runStart. beginSlot is non-blocking — every slot's work
 // (dials, emits, the finality pre-join, cleanup) runs in goroutines and timers — so the loop never
 // drifts off the slot clock. Round 0's finality warm-up already ran off Prepare (bring-up); slot
-// 0's setup joins it through round0Warmup. It returns at the last slot's end; the Driver then
+// 0's setup joins it through round0Warmup. It returns at the last slot's end; RunNode then
 // drains in-flight receives.
 func (r *NodeRunner) Run(ctx context.Context, runStart time.Time, numSlots int) {
 	r.runCtx = ctx

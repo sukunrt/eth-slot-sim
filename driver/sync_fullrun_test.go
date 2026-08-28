@@ -9,7 +9,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/ethp2p/slot-sim/driver"
 	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/netsim"
 	"github.com/ethp2p/slot-sim/node"
@@ -48,28 +47,18 @@ func genSyncAssignment(n, size, subnets, targetAgg int, seed uint64) *schedule.A
 	}
 }
 
-// syncFullDriver builds the real Driver over a sync-aware netsim with the full sync phase on
-// (messages at attestation_due + contributions at aggregate_due) and attestations off, so the
-// run exercises only the sync traffic on the country-realistic discv5 graph.
-func syncFullDriver(t *testing.T, a *schedule.Assignment, peersP int, rec metrics.Tracer) *driver.Driver {
+// syncFullFleet turns the full sync phase on (messages at att_due + contributions at
+// agg_due, attestations off) and builds a sync-aware netsim for it, so the run exercises
+// only the sync traffic on the country-realistic discv5 graph.
+func syncFullFleet(t *testing.T, a *schedule.Assignment, peersP int) *netsim.Netsim {
 	t.Helper()
+	a.Run = testRun()
+	a.Run.Sync, a.Run.OffsetMs, a.Run.AttBatchWindowMs = true, 200, 10
+	a.Run.AttDueMs, a.Run.AggDueMs = 4000, 8000
 	n := a.Params.N
-	nw, err := netsim.NewWithSchedule(a, netsim.Config{
+	return fleetNetsim(t, a, netsim.Config{
 		N: n, P: peersP, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,
 	})
-	if err != nil {
-		t.Fatalf("netsim: %v", err)
-	}
-	t.Cleanup(nw.Close)
-	return driver.New(nw, driver.Config{
-		BlockSize: 1024, SlotDuration: 12 * time.Second, Offset: 200 * time.Millisecond, Jitter: 0,
-		VerifyDelay:       func() time.Duration { return 0 },
-		AttestVerifyDelay: func() time.Duration { return 0 },
-		AttestBatchWindow: 10 * time.Millisecond,
-		D:                 8, Dlo: 6, Dhi: 12, Seed: 1,
-		Schedule: a, Attest: false, Sync: true,
-		AttestationDue: 4 * time.Second, AggregateDue: 8 * time.Second,
-	}, rec)
 }
 
 // A sized sync run produces the headline outputs: the per-subnet message arrival CDF +
@@ -82,13 +71,10 @@ func TestSyncFullRunOutputs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := genSyncAssignment(16, 8, 2, 2, 42) // 8 members, 2 subnets (4 each), 2 aggregators/subnet
 		rec := metrics.NewRecorder()
-		d := syncFullDriver(t, a, 6, rec)
+		nw := syncFullFleet(t, a, 6)
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
-		if err := d.BringUp(ctx); err != nil {
-			t.Fatal(err)
-		}
-		d.Run(ctx, time.Now(), 1)
+		runFleet(t, ctx, nw, a, rec)
 
 		assertSyncCoverageNoLeakage(t, a, rec, 0)
 		assertSyncContributionCoverage(t, a, rec, 0)
@@ -147,13 +133,10 @@ func TestSyncRunDeterministic(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			a := genSyncAssignment(16, 8, 2, 2, 42)
 			rec := metrics.NewRecorder()
-			d := syncFullDriver(t, a, 6, rec)
+			nw := syncFullFleet(t, a, 6)
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
-			if err := d.BringUp(ctx); err != nil {
-				t.Fatal(err)
-			}
-			d.Run(ctx, time.Now(), 1)
+			runFleet(t, ctx, nw, a, rec)
 			for _, ar := range rec.Arrivals() {
 				keys = append(keys, fmt.Sprintf("%d,%d,%d,%d",
 					ar.Node, ar.ID.Kind, ar.ID.Subnet, ar.ID.Attester))

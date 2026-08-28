@@ -6,7 +6,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/ethp2p/slot-sim/driver"
 	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/netsim"
 	"github.com/ethp2p/slot-sim/node"
@@ -25,27 +24,18 @@ func syncContribAssignment(n int, members, aggregators [][]int) *schedule.Assign
 	}
 }
 
-// syncContribDriver builds the real Driver over a sync-aware netsim with the contribution phase
-// on and attestations off (P=n-1 ⇒ the global contribution topic is one-hop, isolating coverage
-// from the dial path).
-func syncContribDriver(t *testing.T, a *schedule.Assignment, aggDue time.Duration, tr metrics.Tracer) *driver.Driver {
+// syncContribFleet turns the contribution phase on (attestations off) and builds a sync-aware
+// netsim for it (P=n-1 ⇒ the global contribution topic is one-hop, isolating coverage from
+// the dial path).
+func syncContribFleet(t *testing.T, a *schedule.Assignment, aggDueMs int) *netsim.Netsim {
 	t.Helper()
+	a.Run = testRun()
+	a.Run.Sync, a.Run.OffsetMs, a.Run.AttBatchWindowMs = true, 200, 10
+	a.Run.AggDueMs = aggDueMs
 	n := a.Params.N
-	nw, err := netsim.NewWithSchedule(a, netsim.Config{
+	return fleetNetsim(t, a, netsim.Config{
 		N: n, P: n - 1, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,
 	})
-	if err != nil {
-		t.Fatalf("netsim: %v", err)
-	}
-	t.Cleanup(nw.Close)
-	return driver.New(nw, driver.Config{
-		BlockSize: 1024, SlotDuration: 12 * time.Second, Offset: 200 * time.Millisecond, Jitter: 0,
-		VerifyDelay:       func() time.Duration { return 0 },
-		AttestVerifyDelay: func() time.Duration { return 0 },
-		AttestBatchWindow: 10 * time.Millisecond,
-		D:                 8, Dlo: 6, Dhi: 12, Seed: 1,
-		Schedule: a, Attest: false, Sync: true, AggregateDue: aggDue,
-	}, tr)
 }
 
 type syncContribKey struct{ subnet, aggregator int }
@@ -101,14 +91,11 @@ func TestSyncContributionsDistinctAndCover(t *testing.T) {
 		const n = 6
 		a := syncContribAssignment(n, [][]int{{0, 1, 2}, {3, 4, 5}}, [][]int{{0, 1}, {3, 4}})
 		rec := metrics.NewRecorder()
-		d := syncContribDriver(t, a, 8*time.Second, rec)
+		nw := syncContribFleet(t, a, 8000)
 
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
-		if err := d.BringUp(ctx); err != nil {
-			t.Fatal(err)
-		}
-		d.Run(ctx, time.Now(), 1)
+		runFleet(t, ctx, nw, a, rec)
 
 		assertSyncContributionCoverage(t, a, rec, 0)
 		// 4 distinct contributions, each reaching N−1 ⇒ (2+2)·(n−1) arrivals.
@@ -124,15 +111,11 @@ func TestSyncContributionsPublishAtDeadline(t *testing.T) {
 		const n = 6
 		a := syncContribAssignment(n, [][]int{{0, 1, 2}, {3, 4, 5}}, [][]int{{0, 1}, {3, 4}})
 		tr := &timeTracer{}
-		d := syncContribDriver(t, a, 8*time.Second, tr)
+		nw := syncContribFleet(t, a, 8000)
 
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
-		if err := d.BringUp(ctx); err != nil {
-			t.Fatal(err)
-		}
-		runStart := time.Now()
-		d.Run(ctx, runStart, 1)
+		runStart := runFleet(t, ctx, nw, a, tr)
 
 		tr.mu.Lock()
 		defer tr.mu.Unlock()

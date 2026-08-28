@@ -222,11 +222,29 @@ class SimConfig(BaseModel):
     offset_ms: int = 0
     jitter_ms: int = 2000
     startup_seconds: int = 60
+    # Bring-up cadence, shared by both backends via schedule.json's run section: a node
+    # dials within dial_stagger_seconds, joins within mesh_join_stagger_seconds more, then
+    # settles until startup_seconds (slot 0). drain_seconds keeps the receive loops alive
+    # after the last slot for the dissemination tail (a 1 MiB block outlasts a 12 s slot).
+    dial_stagger_seconds: int = 1
+    mesh_join_stagger_seconds: int = 30
+    drain_seconds: int = 30
     stop_time_minutes: float = 5.0
     # Shadow's own log level (shadow accepts error|warning|info|debug|trace).
     log_level: Literal["error", "warning", "info", "debug", "trace"] = "info"
     seed: int = 1  # validator rng seed (combined per-node with node number)
     rpc_log_node: int = -1  # node-num to enable gossipsub debug RPC logging on (-1 = off)
+
+    @model_validator(mode="after")
+    def _check_startup_window(self) -> "SimConfig":
+        # A worst-case-staggered node joins at mesh_join_stagger_seconds and must still have
+        # a settle window before slot 0, else it publishes into an unformed mesh.
+        if self.startup_seconds <= self.mesh_join_stagger_seconds:
+            raise ValueError(
+                f"startup_seconds ({self.startup_seconds}) must exceed "
+                f"mesh_join_stagger_seconds ({self.mesh_join_stagger_seconds})"
+            )
+        return self
 
     @model_validator(mode="after")
     def _check_data_columns(self) -> "SimConfig":

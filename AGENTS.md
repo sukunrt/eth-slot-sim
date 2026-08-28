@@ -24,28 +24,38 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   modeled as sleep: fixed per-hop (block), width-P semaphore (columns), batched
   single-server queues (floods).
 - `schedule/` — Go consumer of `schedule.json`. **Generation lives in Python**
-  (`simctl/schedule.py`); Go only reads it. This is the topology seam: validators → nodes →
+  (`simctl/schedule.py` for the draw, `simctl/runner.py:build_schedule_doc` for the merge);
+  Go only reads it. This is the topology seam: validators → nodes →
   committees/subnets/custody/finality membership are all drawn once, in Python, so both
-  backends run the identical plan.
+  backends run the identical plan. The file also carries `run` (`schedule.Run`: every
+  scenario knob, a TOTAL object — Go has no per-field defaults) and `peers` (each node's
+  long-lived neighbours), so it is the ONLY input either backend needs.
 - `metrics/` — `Tracer` (publish/receive events), `MsgID` = Kind + `node.Identity`
   (identity policy lives on the registry entries; `roundtrip_test.go` pins publish vs
   receive sides), in-memory `Recorder` for tests, `SlogTracer` for Shadow runs, CSV dump.
 - `driver/` — orchestration: slot clock, `NodeRunner` per node (block→vote coupling, DA
-  gate, deadlines, finality timers). The multi-node `Driver` runs N runners in-process;
-  the Shadow binary runs exactly one.
+  gate, deadlines, finality timers). **`driver/fromschedule.go` is the one config seam**:
+  `NewNodeFromSchedule` turns `schedule.Run` into node + runner knobs (cross-checks are
+  errors there), and `RunNode` is the whole node lifecycle — build, dial, join, settle, run,
+  drain — which BOTH backends call, so they cannot drift.
 - `netsim/` — in-process fabric (latency-shaped in-memory links) implementing
-  `driver.Fabric`.
-- `cmd/slot-sim-node/` — the one-process-per-node binary for Shadow runs; flags mirror the
-  Python config.
+  `driver.Backend`.
+- `cmd/slot-sim-node/` — the one-process-per-node binary for Shadow runs; two flags only
+  (`-node-num`, `-schedule`) plus the QUIC/DNS Shadow backend, then one `RunNode` call.
 - `simnetrun/` — sized in-process comparison run, build-tagged: compiled only with
-  `-tags simnetrun` (driven by simctl, not by the normal test suite). Uses
+  `-tags simnetrun` (driven by simctl, not by the normal test suite). Its params are three
+  paths (topology, schedule, csv); the scenario rides schedule.json. Uses
   `testing/synctest`.
 
 ## Python side
 
 - `simctl/` — the CLI (`uv run simctl ...`): pydantic config (`config.py`), schedule
-  generation (`schedule.py`), Shadow topology (`topology.py`), local/remote run
-  orchestration (`runner.py`, `remote.py`). Configs in `configs/*.yaml`.
+  generation (`schedule.py`), Shadow topology (`topology.py`, which bakes
+  `latency_multiple` into topology.json), local/remote run orchestration (`runner.py`,
+  `remote.py`). Configs in `configs/*.yaml`. `runner.py:_run_section` +
+  `build_schedule_doc` write schedule.json's `run` + `peers` on EVERY run (block-only
+  included) — the one place a scenario knob is spelled out. Adding a knob = config field +
+  `_run_section` + `schedule.Run` + its use in `fromschedule.go`.
 - `analysis/check_arrivals.py` — parses Shadow slog output / simnet CSV into coverage +
   delay CDFs per message kind. **Contract with Go**: kind ints 1..9 and the MsgID field
   encoding (pinned by `node/registry_test.go` + `metrics/roundtrip_test.go`); don't
@@ -74,7 +84,7 @@ Both read the same `schedule.json`, so results are comparable by construction.
 ## Commands
 
 ```bash
-go test ./...        # full Go suite (e2e full-runs included, ~10s)
+go test ./...        # full Go suite (e2e full-runs included, ~25s)
 go vet ./...
 uv run pytest        # Python suite
 uv run simctl run --config configs/<x>.yaml   # Shadow run (add --remote sukun@ethp2p)
@@ -88,9 +98,10 @@ go generate ./pb     # after editing .proto files
 - Comment style is deliberately dense: invariants and "why", at the declaration site.
 - Feature phases are opt-in and layered: block-only → +columns → +attestations/aggregates →
   +sync → decoupled (which replaces attestation/sync emit). Mutual exclusion is enforced in
-  `driver.New` and `cmd/slot-sim-node/main.go`. ePBS is a send-path mode, not a phase: ON by
-  default, it splits the block into consensus block + execution payload (columns ride the
-  payload; votes gate on the consensus block alone) and composes with every phase.
+  `driver.NewNodeFromSchedule`, once, for both backends. ePBS is a send-path mode, not a
+  phase: ON by default, it splits the block into consensus block + execution payload
+  (columns ride the payload; votes gate on the consensus block alone) and composes with
+  every phase.
 
 The design/results markdowns (`*-spec.md`, `improvements.md`, `run.md`) were removed once
 their content was implemented or superseded; see the repo history.

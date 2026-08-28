@@ -6,9 +6,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/ethp2p/slot-sim/driver"
 	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/netsim"
+	"github.com/ethp2p/slot-sim/schedule"
 )
 
 // A block larger than gossipsub's default 1 MiB max message size must still
@@ -24,6 +24,11 @@ func TestLargeBlockDisseminates(t *testing.T) {
 			numSlots  = 1
 			blockSize = 1024 * 1024 // 1 MiB — over the pubsub 1 MiB default once enveloped
 		)
+		a := &schedule.Assignment{
+			Params: schedule.Params{N: n, Seed: 99, NumSlots: numSlots},
+			Run:    testRun(),
+		}
+		a.Run.BlockSize, a.Run.SlotMs, a.Run.JitterMs = blockSize, int(slotDur/time.Millisecond), 1000
 		nw, err := netsim.New(netsim.Config{
 			N: n, P: 4, SuperFrac: 0.0, Seed: 1,
 			MinLatency: 10 * time.Millisecond, MaxLatency: 50 * time.Millisecond,
@@ -32,20 +37,12 @@ func TestLargeBlockDisseminates(t *testing.T) {
 			t.Fatalf("netsim: %v", err)
 		}
 		t.Cleanup(nw.Close)
+		attachPeers(a, nw)
 
 		rec := metrics.NewRecorder()
-		d := driver.New(nw, driver.Config{
-			BlockSize: blockSize, SlotDuration: slotDur, Jitter: time.Second,
-			VerifyDelay: func() time.Duration { return 0 },
-			D:           8, Dlo: 6, Dhi: 12, Seed: 99,
-		}, rec)
-
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
-		if err := d.BringUp(ctx); err != nil {
-			t.Fatal(err)
-		}
-		d.Run(ctx, time.Now(), numSlots)
+		runFleet(t, ctx, nw, a, rec)
 
 		if want := numSlots * (n - 1); len(rec.Arrivals()) != want {
 			t.Fatalf("1 MiB block: got %d arrivals, want %d — large block not disseminating "+
@@ -54,7 +51,7 @@ func TestLargeBlockDisseminates(t *testing.T) {
 	})
 }
 
-// N nodes, cyclic proposer, multi-slot run driven by the Driver. Every
+// N nodes, cyclic proposer, multi-slot run driven by the RunNode fleet. Every
 // non-proposer receives each block exactly once, and the arrival spread is
 // multi-hop.
 func TestNNodesCyclicDissemination(t *testing.T) {
@@ -67,6 +64,12 @@ func TestNNodesCyclicDissemination(t *testing.T) {
 			slotDur  = 12 * time.Second
 			numSlots = 5
 		)
+		a := &schedule.Assignment{
+			Params: schedule.Params{N: n, Seed: 99, NumSlots: numSlots},
+			Run:    testRun(),
+		}
+		a.Run.BlockSize, a.Run.SlotMs = 16*1024, int(slotDur/time.Millisecond)
+		a.Run.JitterMs, a.Run.VerifyMs = 1000, 10
 		nw, err := netsim.New(netsim.Config{
 			N: n, P: 20, SuperFrac: 0.20, Seed: 1,
 			MinLatency: 10 * time.Millisecond, MaxLatency: 150 * time.Millisecond,
@@ -75,20 +78,12 @@ func TestNNodesCyclicDissemination(t *testing.T) {
 			t.Fatalf("netsim: %v", err)
 		}
 		t.Cleanup(nw.Close)
+		attachPeers(a, nw)
 
 		rec := metrics.NewRecorder()
-		d := driver.New(nw, driver.Config{
-			BlockSize: 16 * 1024, SlotDuration: slotDur, Jitter: time.Second,
-			VerifyDelay: func() time.Duration { return 10 * time.Millisecond },
-			D:           8, Dlo: 6, Dhi: 12, Seed: 99,
-		}, rec)
-
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
-		if err := d.BringUp(ctx); err != nil {
-			t.Fatal(err)
-		}
-		d.Run(ctx, time.Now(), numSlots)
+		runFleet(t, ctx, nw, a, rec)
 
 		arr := rec.Arrivals()
 

@@ -44,6 +44,69 @@ type Params struct {
 	PTCSize int `json:"ptc_size,omitempty"`
 }
 
+// Run is the scenario: every knob the two backends need to execute the plan, written by
+// simctl for every run (block-only included). It is a TOTAL object — Python writes every
+// key with an explicit value, and Go has no per-field defaults, because an omitted key
+// unmarshals to a zero that is a wrong value (ColVerifyRegular 0, PartialSignatureSize 0),
+// not a default. Durations are milliseconds. RPCLogNode's off value is -1: 0 names node 0.
+type Run struct {
+	SlotMs    int `json:"slot_ms"`
+	BlockSize int `json:"block_size"`
+	VerifyMs  int `json:"verify_ms"`
+	OffsetMs  int `json:"offset_ms"`
+	JitterMs  int `json:"jitter_ms"`
+
+	D   int `json:"d"`
+	Dlo int `json:"dlo"`
+	Dhi int `json:"dhi"`
+
+	// Bring-up cadence: a node dials within DialStaggerMs, joins within MeshJoinStaggerMs
+	// more, then settles until programStart + StartupMs (slot 0). DrainMs keeps the receive
+	// loops alive after the last slot to capture the dissemination tail.
+	StartupMs         int `json:"startup_ms"`
+	DialStaggerMs     int `json:"dial_stagger_ms"`
+	MeshJoinStaggerMs int `json:"mesh_join_stagger_ms"`
+	DrainMs           int `json:"drain_ms"`
+
+	RPCLogNode int `json:"rpc_log_node"` // node to log gossipsub RPCs on; -1 = off
+
+	EPBS               bool `json:"epbs"`
+	ConsensusBlockSize int  `json:"consensus_block_size"`
+	PayloadOffsetMs    int  `json:"payload_offset_ms"`
+	PayloadJitterMs    int  `json:"payload_jitter_ms"`
+	PTCDueMs           int  `json:"ptc_due_ms"`
+
+	Attest           bool    `json:"attest"`
+	AttDueMs         int     `json:"att_due_ms"`
+	AggDueMs         int     `json:"agg_due_ms"`
+	PrepMs           int     `json:"prep_ms"`
+	AttVerifyMs      int     `json:"att_verify_ms"`
+	AttPerItemMs     float64 `json:"att_per_item_ms"` // fractional: 0.01 ⇒ 10µs
+	AttBatchWindowMs int     `json:"att_batch_window_ms"`
+	AttBatchMax      int     `json:"att_batch_max"`
+
+	Sync bool `json:"sync"`
+
+	Decoupled          bool `json:"decoupled"`
+	K                  int  `json:"k"`
+	FCVoteOffsetMs     int  `json:"fc_vote_offset_ms"`
+	FCAggFraction      int  `json:"fc_agg_fraction"`
+	FCSegregated       bool `json:"fc_segregated"`
+	FCRoundAggFraction int  `json:"fc_round_agg_fraction"`
+
+	ColVerifyServiceMs int `json:"col_verify_service_ms"`
+	ColVerifySuper     int `json:"col_verify_super"`
+	ColVerifyRegular   int `json:"col_verify_regular"`
+
+	Transport                     string `json:"transport"` // classic | partial
+	PartialPublishIntervalMs      int    `json:"partial_publish_interval_ms"`
+	PartialMaxPeersPerAttestation int    `json:"partial_max_peers_per_attestation"`
+	PartialMaxIWantPerPosition    int    `json:"partial_max_iwant_per_position"`
+	PartialAttestationDataSize    int    `json:"partial_attestation_data_size"`
+	PartialSignatureSize          int    `json:"partial_signature_size"`
+	PartialDisableMetadataGossip  bool   `json:"partial_disable_metadata_gossip"`
+}
+
 // AttesterRef is one committee seat: which node publishes, which validator, on which
 // subnet, at which position within the schedule.
 type AttesterRef struct {
@@ -82,6 +145,12 @@ type SlotPlan struct {
 // per-slot committee draws.
 type Assignment struct {
 	Params Params `json:"params"`
+	// Run is the scenario both backends execute; Peers[i] is node i's sorted long-lived
+	// neighbour list, drawn from the same topology Shadow's GML is built from. Both are
+	// written by simctl for every run — a hand-built test assignment may leave Peers nil
+	// (PeersOf then returns nil and the node dials nothing).
+	Run   Run     `json:"run"`
+	Peers [][]int `json:"peers,omitempty"`
 	// SubnetSubscribers[s] = nodes subscribing active subnet s (stable for the run); the
 	// receivers/relayers a publisher dials into.
 	SubnetSubscribers [][]int `json:"subnet_subscribers"`
@@ -141,6 +210,15 @@ func Load(path string) (*Assignment, error) {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	return &a, nil
+}
+
+// PeersOf returns node's long-lived neighbours. Nil for a node outside the table, so an
+// assignment without a peers section dials nothing instead of panicking.
+func (a *Assignment) PeersOf(node int) []int {
+	if node < 0 || node >= len(a.Peers) {
+		return nil
+	}
+	return a.Peers[node]
 }
 
 // Subscribers returns the nodes subscribing subnet (stable for the run) — the expected

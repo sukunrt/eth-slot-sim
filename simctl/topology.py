@@ -201,19 +201,34 @@ def _make_country_nodes(
     return nodes
 
 
+def _latency(
+    latencies: dict[str, dict[str, int]],
+    src: str,
+    dst: str,
+    min_latency_ms: int,
+    latency_multiple: float,
+) -> int:
+    """The one link-latency rule, shared by every generator: the country-pair latency (100 ms
+    for an unknown pair) scaled by latency_multiple, then floored at min_latency_ms. The
+    scaling is baked into topology.json here, so both backends read the same numbers."""
+    lat = latencies.get(src, {}).get(dst, 100) * latency_multiple
+    return max(round(lat), min_latency_ms)
+
+
 def _edges_from_adjacency(
     adj: dict[int, set[int]],
     nodes: list[NodeSpec],
     latencies: dict[str, dict[str, int]],
     min_latency_ms: int,
+    latency_multiple: float,
 ) -> list[Edge]:
     """One directed Edge per adjacency entry with the source→target country latency, so a
-    symmetric adjacency yields both directions. Latency is floored at min_latency_ms."""
+    symmetric adjacency yields both directions."""
     country = {n.num: n.country for n in nodes}
     edges = []
     for u in sorted(adj):
         for v in adj[u]:
-            lat = max(latencies.get(country[u], {}).get(country[v], 100), min_latency_ms)
+            lat = _latency(latencies, country[u], country[v], min_latency_ms, latency_multiple)
             edges.append(Edge(source=u, target=v, latency_ms=lat))
     return edges
 
@@ -226,6 +241,7 @@ def generate_random_topology(
     fanout_nodes: int = 0,
     fanout_node_mesh_peers: int = 1,
     min_latency_ms: int = 0,
+    latency_multiple: float = 1.0,
 ) -> Topology:
     """Generate a random topology with the given parameters.
 
@@ -260,7 +276,7 @@ def generate_random_topology(
                 adjacency[v].add(u)
             attempts += 1
 
-    edges = _edges_from_adjacency(adjacency, nodes, latencies, min_latency_ms)
+    edges = _edges_from_adjacency(adjacency, nodes, latencies, min_latency_ms, latency_multiple)
 
     # Create fanout nodes and connect each to random mesh peers
     fanout_node_nums = set()
@@ -281,9 +297,9 @@ def generate_random_topology(
             fanout_node_nums.add(node_num)
             peers = sorted(fanout_rng.sample(mesh_ids, k=k))
             for peer_num in peers:
-                lat = max(
-                    latencies.get(node.country, {}).get(nodes[peer_num].country, 100),
-                    min_latency_ms,
+                lat = _latency(
+                    latencies, node.country, nodes[peer_num].country,
+                    min_latency_ms, latency_multiple,
                 )
                 edges.append(Edge(source=node_num, target=peer_num, latency_ms=lat))
                 edges.append(Edge(source=peer_num, target=node_num, latency_ms=lat))
@@ -298,6 +314,7 @@ def generate_subnet_topology(
     assignment,
     super_node_fraction: float = 0.0,
     min_latency_ms: int = 0,
+    latency_multiple: float = 1.0,
 ) -> Topology:
     """discv5-biased topology: every node targets K long-lived peers, biased so each subnet's
     subscribers form a connected subgraph (an attestation handed to a couple of them floods to
@@ -332,7 +349,7 @@ def generate_subnet_topology(
         g.group_fill(list(subs), FINALITY_GROUP_DEGREE, rng)
     g.fill(min(k, num_nodes - 1), rng)
 
-    edges = _edges_from_adjacency(g.adj, nodes, latencies, min_latency_ms)
+    edges = _edges_from_adjacency(g.adj, nodes, latencies, min_latency_ms, latency_multiple)
     return Topology(nodes=nodes, edges=edges, fanout_nodes=set())
 
 
@@ -341,6 +358,7 @@ def generate_ring_topology(
     seed: int,
     super_node_fraction: float = 0.0,
     min_latency_ms: int = 0,
+    latency_multiple: float = 1.0,
 ) -> Topology:
     """Generate a ring topology."""
     rng = random.Random(seed)
@@ -354,10 +372,8 @@ def generate_ring_topology(
     edges = []
     for i in range(num_nodes):
         j = (i + 1) % num_nodes
-        src_country = nodes[i].country
-        dst_country = nodes[j].country
-        latency = max(
-            latencies.get(src_country, {}).get(dst_country, 100), min_latency_ms
+        latency = _latency(
+            latencies, nodes[i].country, nodes[j].country, min_latency_ms, latency_multiple
         )
         edges.append(Edge(source=i, target=j, latency_ms=latency))
 
