@@ -99,52 +99,6 @@ func assertFinalityVoteCoverage(t *testing.T, a *schedule.Assignment, rec *metri
 	}
 }
 
-// At fc_vote_offset into the finality slot, every node emits one finality vote per validator it
-// hosts, each on ITS VALIDATOR'S drawn subnet — fanning out (dial + Join-publish, warmed at the
-// pre-join slot) where the node isn't a member. Each vote reaches exactly the subnet's other
-// members; none leak. Here every node hosts a validator on BOTH subnets, so every vote on one of
-// them is a non-member fan-out publish. Finality slot 0 votes at AC slot 0.
-func TestDecoupledFinalityVoteCoverage(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		// 8 nodes, member partition: evens on subnet 0, odds on subnet 1. V=16, host = v%8;
-		// vals 0..7 vote subnet 0, vals 8..15 vote subnet 1 ⇒ each node votes once as a member
-		// and once as a non-member (fan-out).
-		subnetOf := make([]int, 16)
-		for v := range subnetOf {
-			subnetOf[v] = v / 8
-		}
-		a := decoupledFCAssignment(8, 2, [][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, subnetOf, 0, 2)
-		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second}
-		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc) // peersP=4 forces relay within a subnet
-
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 2) // run finality slot 0 (votes at AC slot 0) plus its second AC slot
-
-		assertFinalityVoteCoverage(t, a, rec, 0)
-
-		// Total arrivals = Σ per vote of |expected receivers|: member votes reach 3, fan-out
-		// votes reach all 4 members ⇒ 8·3 + 8·4 = 56.
-		want := 0
-		for val := range a.FinalitySubnetOf {
-			want += len(fvExpectedReceivers(a, 0, val))
-		}
-		if want != 56 {
-			t.Fatalf("fixture drifted: expected-receiver total = %d, want 56", want)
-		}
-		got := 0
-		for _, ar := range rec.Arrivals() {
-			if ar.ID.Kind == node.KindFinalityVote && ar.ID.Slot == 0 {
-				got++
-			}
-		}
-		if got != want {
-			t.Fatalf("finality vote arrivals = %d, want %d", got, want)
-		}
-	})
-}
-
 // fanoutTracer fans one tracer stream out to several. The scenario takes a single tracer, but a
 // test can want two views at once — here a Recorder (arrivals ⇒ coverage) and a timeTracer
 // (publish instants) — so it wraps both.

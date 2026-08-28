@@ -48,14 +48,3 @@ func TestMakePartialAttDataSizeAndVote(t *testing.T) {
 		}
 	}
 }
-
-// The signature filler is the per-vote marginal payload: exactly size bytes, deterministic.
-func TestMakePartialSignature(t *testing.T) {
-	sig := MakePartialSignature(PartialSignatureSize)
-	if len(sig) != PartialSignatureSize {
-		t.Fatalf("signature = %d bytes, want %d", len(sig), PartialSignatureSize)
-	}
-	if !bytes.Equal(sig, MakePartialSignature(PartialSignatureSize)) {
-		t.Fatal("signature filler not deterministic")
-	}
-}

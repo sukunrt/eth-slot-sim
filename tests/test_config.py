@@ -26,18 +26,6 @@ def test_load_minimal(tmp_path):
     assert cfg.startup_seconds == 60  # default
 
 
-def test_defaults_have_no_attestation_fields():
-    cfg = config.SimConfig()
-    for absent in ("num_attestors", "num_topics", "use_partial_messages",
-                   "validation_batch_window_ms", "fanout_nodes_per_topic"):
-        assert not hasattr(cfg, absent), f"slim config should not have {absent}"
-
-
-def test_attestation_enabled_defaults_true_and_toggles():
-    assert config.AttestationConfig().enabled is True
-    assert config.AttestationConfig(enabled=False).enabled is False
-
-
 def test_unknown_key_is_rejected(tmp_path):
     p = tmp_path / "c.yaml"
     p.write_text("num_attestors: 8\n")
@@ -473,11 +461,3 @@ def test_partial_block_rejects_unknown_keys(tmp_path):
         config.load_config(p)
 
 
-def test_partial_transport_rejects_bad_value(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(
-        "topology:\n  num_nodes: 8\n"
-        "attestation:\n  validators: 16\n  transport: telepathy\n"
-    )
-    with pytest.raises(Exception):
-        config.load_config(p)

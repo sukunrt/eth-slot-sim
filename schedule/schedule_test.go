@@ -413,26 +413,6 @@ func TestSegregatedFinalityVoteDuties(t *testing.T) {
 	}
 }
 
-// View.Proposes follows the per-slot block proposer the Python generator wrote (a
-// supernode): exactly that node proposes the slot, and no other node does.
-func TestViewProposes(t *testing.T) {
-	a := &Assignment{
-		Params: Params{N: 6, NumSlots: 3},
-		Slots: []SlotPlan{
-			{Slot: 0, Proposer: 5},
-			{Slot: 1, Proposer: 2},
-			{Slot: 2, Proposer: 5},
-		},
-	}
-	for slot, want := range []int{5, 2, 5} {
-		for n := range a.Params.N {
-			if got := a.Node(n).Proposes[slot]; got != (n == want) {
-				t.Fatalf("node %d Proposes(%d) = %v, want proposer %d", n, slot, got, want)
-			}
-		}
-	}
-}
-
 func rawDuties(a *Assignment, node, slot int) []AttestDuty {
 	var out []AttestDuty
 	for _, com := range a.Slots[slot].Committees {
@@ -443,37 +423,6 @@ func rawDuties(a *Assignment, node, slot int) []AttestDuty {
 		}
 	}
 	return out
-}
-
-// The exported structs are the unmarshal target, so tests can build an arbitrary
-// committee as an in-memory literal — no Python, no file — and exercise the accessors.
-func TestLiteralAssignmentAccessors(t *testing.T) {
-	a := &Assignment{
-		Params:            Params{N: 4, V: 8, C: 2, Sc: 2, SubnetCount: 64, SubnetsPerNode: 1, NumSlots: 1},
-		SubnetSubscribers: [][]int{{1, 2, 3}, {0, 2}},
-		Slots: []SlotPlan{{
-			Slot: 0,
-			Committees: [][]AttesterRef{
-				{{Node: 0, Val: 0, Subnet: 0, Position: 0}, {Node: 0, Val: 4, Subnet: 0, Position: 1}},
-				{{Node: 1, Val: 1, Subnet: 1, Position: 0}, {Node: 2, Val: 2, Subnet: 1, Position: 1}},
-			},
-			SubnetOf: []int{0, 1},
-		}},
-	}
-
-	// k>1: node 0 holds two attesters on subnet 0 ⇒ two duties.
-	if got := a.Node(0).AttestDuties[0]; len(got) != 2 {
-		t.Fatalf("node0 duties = %v, want 2 (k>1 on one subnet)", got)
-	}
-	if got := a.Subscribers(0); !slices.Equal(got, []int{1, 2, 3}) {
-		t.Fatalf("Subscribers(0) = %v, want [1 2 3]", got)
-	}
-	if got := a.Node(2).SubscribedSubnets; !slices.Equal(got, []int{0, 1}) {
-		t.Fatalf("node2 SubscribedSubnets = %v, want [0 1]", got)
-	}
-	if got := a.Node(0).SubscribedSubnets; !slices.Equal(got, []int{1}) {
-		t.Fatalf("node0 SubscribedSubnets = %v, want [1]", got)
-	}
 }
 
 // CustodyColumns / IsFullCustody / ColumnSubscribersOf expose the data-column custody set

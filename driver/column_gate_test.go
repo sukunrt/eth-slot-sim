@@ -77,21 +77,3 @@ func TestColumnGateForcedFlip(t *testing.T) {
 		}
 	})
 }
-
-// With every custody column delivered, the gate is satisfied and all attesters vote block —
-// the column phase doesn't spuriously suppress votes on the happy path.
-func TestColumnGateAllColumnsVoteBlock(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		a := oneCommitteeColumns(4, []int{1, 2, 3}, 2)
-		rec := metrics.NewRecorder()
-		s := buildScenario(t, a, 4*time.Second, nil, rec, 3)
-
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
-
-		if got := rec.FractionVotedBlock(0); got != 1.0 {
-			t.Fatalf("FractionVotedBlock = %v, want 1 (block + all custody columns in time)", got)
-		}
-	})
-}

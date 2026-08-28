@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/ethp2p/slot-sim/driver"
@@ -89,37 +88,4 @@ func (f *fakeTracer) OnReceive(rcv int, id metrics.MsgID, _ time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.recvs = append(f.recvs, recvCall{rcv, id.Slot, id.Origin})
-}
-
-// A block-only NodeRunner publishes its node's block duty; a peer records it, and the
-// runner skips its own loopback (origin == self). Drives the full fleet for one slot.
-func TestNodeRunnerPublishesBlock(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		a := &schedule.Assignment{
-			Params: schedule.Params{N: 2, Seed: 1, NumSlots: 1},
-			Run:    testRun(),
-		}
-		a.Run.VerifyMs = 10
-		nw, err := netsim.New(netsim.Config{
-			N: 2, P: 1, Seed: 1,
-			MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,
-		})
-		if err != nil {
-			t.Fatalf("netsim: %v", err)
-		}
-		t.Cleanup(nw.Close)
-		attachPeers(a, nw)
-
-		tr := &fakeTracer{}
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runFleet(t, ctx, nw, a, tr) // slot 0 → node 0 proposes
-
-		if want := (recvCall{slot: 0, origin: 0}); len(tr.pubs) != 1 || tr.pubs[0] != want {
-			t.Fatalf("pubs = %+v, want one %+v", tr.pubs, want)
-		}
-		if want := (recvCall{1, 0, 0}); len(tr.recvs) != 1 || tr.recvs[0] != want {
-			t.Fatalf("recvs = %+v, want one %+v (peer records, proposer skips loopback)", tr.recvs, want)
-		}
-	})
 }

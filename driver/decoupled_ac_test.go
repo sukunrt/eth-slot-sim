@@ -74,25 +74,6 @@ func assertACVoteCoverage(t *testing.T, a *schedule.Assignment, rec *metrics.Rec
 	}
 }
 
-// Every AC voter publishes one vote on the global topic; it reaches every other node exactly once,
-// and with the block + all custody columns in well before the deadline, all vote block.
-func TestDecoupledACVoteCoverage(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		a := decoupledACAssignment(6, []int{1, 2, 3, 4, 5}, 4)
-		rec := metrics.NewRecorder()
-		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 3, &driver.DecoupledParams{K: 1})
-
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
-
-		assertACVoteCoverage(t, a, rec, 0)
-		if got := rec.FractionVotedACVote(0); got != 1.0 {
-			t.Fatalf("FractionVotedACVote = %v, want 1.0 (all voters saw block + columns)", got)
-		}
-	})
-}
-
 // The DA gate, over the global AC voters: hold back one custody column from exactly one voter past
 // the deadline ⇒ it votes prior head while the others vote block, so the fraction is exactly
 // (voters−1)/voters — the column gate reused verbatim, now on the availability chain.

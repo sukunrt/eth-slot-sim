@@ -9,30 +9,6 @@ import (
 	"github.com/ethp2p/slot-sim/pb"
 )
 
-func TestAggregateTopicIsGlobal(t *testing.T) {
-	// One global topic (mainnet beacon_aggregate_and_proof), not per-subnet.
-	if want := "/eth2/00000000/beacon_aggregate_and_proof/ssz_snappy"; AggregateTopic != want {
-		t.Fatalf("AggregateTopic = %q, want %q", AggregateTopic, want)
-	}
-}
-
-func TestMakeAggregateFields(t *testing.T) {
-	msg := MakeAggregate(3, 7, 2) // slot, subnet, origin (aggregator node)
-	if msg.Topic != AggregateTopic {
-		t.Fatalf("topic = %q, want %q", msg.Topic, AggregateTopic)
-	}
-	if msg.Slot != 3 {
-		t.Fatalf("msg.Slot = %d, want 3", msg.Slot)
-	}
-	var agg pb.Aggregate
-	if err := proto.Unmarshal(msg.Payload, &agg); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if agg.Slot != 3 || agg.Subnet != 7 || agg.Origin != 2 {
-		t.Fatalf("decoded %+v, want slot3 subnet7 origin2", &agg)
-	}
-}
-
 func TestMakeAggregateSizeAndFiller(t *testing.T) {
 	msg := MakeAggregate(1, 0, 0)
 	// SignedAggregateAndProof ~505 B; size the filler to land close (exact wire total

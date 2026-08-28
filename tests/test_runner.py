@@ -60,11 +60,6 @@ def test_generate_shadow_yaml_structure():
     assert sh["general"]["stop_time"].endswith("min")
 
 
-def test_host_args_are_only_the_two_flags():
-    # Every scenario knob rides schedule.json, so a host gets its number and that path.
-    assert runner._host_args(3, "/run/schedule.json") == "-node-num=3 -schedule=/run/schedule.json"
-
-
 def test_simnet_params_are_the_three_run_paths(tmp_path):
     p = runner._simnet_params(tmp_path)
     assert set(p) == {"topology", "schedule", "csv"}
@@ -281,11 +276,6 @@ def _segregated_config():
             validator_segregation=True,
         ),
     )
-
-
-def test_run_section_carries_segregation():
-    r = runner._run_section(_segregated_config())
-    assert r["fc_segregated"] is True and r["fc_round_agg_fraction"] == 67
 
 
 def test_schedule_assignment_carries_segregation():

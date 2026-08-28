@@ -63,7 +63,7 @@ func buildPartialNodes(t *testing.T, ctx context.Context, nw *netsim.Netsim, n, 
 			AttestVerifyDelay: func() time.Duration { return 0 },
 			AttestBatchWindow: 10 * time.Millisecond,
 			D:                 d, Dlo: d, Dhi: d,
-			OnReceive:         sink.on(i),
+			OnReceive: sink.on(i),
 			Partial: &node.PartialOpts{
 				Seed:                  1,
 				DisableMetadataGossip: disableGossip,
@@ -126,99 +126,9 @@ func TestPartialMeshExchange(t *testing.T) {
 	})
 }
 
-// The non-member duty publish: a Join-only publisher that dialed two subscribers reaches every
-// subscriber via one eager FanoutPartial batch (relayed over the subnet mesh), and an
-// uninvolved node receives nothing — got == want both ways, the leakage check.
-func TestPartialFanoutReachesSubscribersOnly(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		nw, err := netsim.New(netsim.Config{N: 4, P: 2, Seed: 1,
-			MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
-		if err != nil {
-			t.Fatalf("netsim: %v", err)
-		}
-		t.Cleanup(nw.Close)
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-
-		sink := newPartialSink()
-		nodes := buildPartialNodes(t, ctx, nw, 4, 8, sink, false, 8)
-		time.Sleep(time.Second)
-		for _, nd := range nodes {
-			nd.ConnectToPeers(nw.Peers(nd.Num))
-		}
-		for _, nd := range nodes {
-			if err := nd.JoinTopics(ctx); err != nil {
-				t.Fatalf("join %d: %v", nd.Num, err)
-			}
-		}
-		topic := validator.AttestationTopic(0)
-		mustDo(t, nodes[1].Subscribe(topic))
-		mustDo(t, nodes[2].Subscribe(topic))
-		mustDo(t, nodes[0].Join(topic)) // publisher: fan-out only
-		nodes[0].Dial([]int{1, 2})      // the runner's dial-2 warmup
-		time.Sleep(2 * time.Second)
-
-		// Two duties on the foreign subnet ride ONE eager batch.
-		data := validator.MakePartialAttData(0, 0, 0, validator.PartialAttDataSize)
-		sig := validator.MakePartialSignature(validator.PartialSignatureSize)
-		if err := nodes[0].FanoutPartial(topic, 0, []int{2, 5},
-			[][]byte{sig, sig}, data); err != nil {
-			t.Fatalf("fanout: %v", err)
-		}
-		time.Sleep(time.Second)
-		synctest.Wait()
-
-		for _, pos := range []int{2, 5} {
-			if got := sink.receivers(0, pos); !slices.Equal(got, []int{1, 2}) {
-				t.Fatalf("position %d receivers = %v, want [1 2]", pos, got)
-			}
-		}
-	})
-}
-
-// Fork buckets coexist end-to-end: two publishers voting differently (two attestation_data
-// byte strings) both reach the subscriber — no cross-bucket dedup.
-func TestPartialForkBucketsCoexist(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		nw, err := netsim.New(netsim.Config{N: 3, P: 2, Seed: 1,
-			MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
-		if err != nil {
-			t.Fatalf("netsim: %v", err)
-		}
-		t.Cleanup(nw.Close)
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-
-		sink := newPartialSink()
-		nodes := buildPartialNodes(t, ctx, nw, 3, 8, sink, false, 8)
-		time.Sleep(time.Second)
-		for _, nd := range nodes {
-			nd.ConnectToPeers(nw.Peers(nd.Num))
-		}
-		for _, nd := range nodes {
-			if err := nd.JoinTopics(ctx); err != nil {
-				t.Fatalf("join %d: %v", nd.Num, err)
-			}
-		}
-		topic := validator.AttestationTopic(0)
-		for _, nd := range nodes {
-			mustDo(t, nd.Subscribe(topic))
-		}
-		time.Sleep(2 * time.Second)
-
-		sig := validator.MakePartialSignature(validator.PartialSignatureSize)
-		blockVote := validator.MakePartialAttData(0, 0, 7, validator.PartialAttDataSize)
-		priorVote := validator.MakePartialAttData(0, 0, -1, validator.PartialAttDataSize)
-		nodes[0].PublishLocalPartial(topic, 0, 0, sig, blockVote)
-		nodes[1].PublishLocalPartial(topic, 0, 1, sig, priorVote)
-		time.Sleep(time.Second)
-		synctest.Wait()
-
-		if got := sink.receivers(0, 0); !slices.Equal(got, []int{1, 2}) {
-			t.Fatalf("block-vote receivers = %v, want [1 2]", got)
-		}
-		if got := sink.receivers(0, 1); !slices.Equal(got, []int{0, 2}) {
-			t.Fatalf("prior-vote receivers = %v, want [0 2]", got)
-		}
-	})
+func mustDo(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
 }

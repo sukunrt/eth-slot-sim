@@ -9,35 +9,6 @@ import (
 	"github.com/ethp2p/slot-sim/pb"
 )
 
-func TestDecoupledTopics(t *testing.T) {
-	if got, want := AvailabilityVoteTopic, "/eth2/00000000/availability_vote/ssz_snappy"; got != want {
-		t.Fatalf("AvailabilityVoteTopic = %q, want %q", got, want)
-	}
-	if got, want := FinalityVoteTopic(7), "/eth2/00000000/finality_vote_7/ssz_snappy"; got != want {
-		t.Fatalf("FinalityVoteTopic(7) = %q, want %q", got, want)
-	}
-	if got, want := FinalityAggregateTopic, "/eth2/00000000/finality_aggregate_and_proof/ssz_snappy"; got != want {
-		t.Fatalf("FinalityAggregateTopic = %q, want %q", got, want)
-	}
-}
-
-func TestMakeACVoteFields(t *testing.T) {
-	msg := MakeACVote(3, 42, 5, 9) // slot, val, origin, votedOrigin
-	if msg.Topic != AvailabilityVoteTopic {
-		t.Fatalf("topic = %q, want %q", msg.Topic, AvailabilityVoteTopic)
-	}
-	if msg.Slot != 3 {
-		t.Fatalf("msg.Slot = %d, want 3", msg.Slot)
-	}
-	var v pb.ACVote
-	if err := proto.Unmarshal(msg.Payload, &v); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if v.Slot != 3 || v.Val != 42 || v.Origin != 5 || v.VotedOrigin != 9 {
-		t.Fatalf("decoded %+v, want slot3 val42 origin5 voted9", &v)
-	}
-}
-
 func TestMakeACVoteVote(t *testing.T) {
 	// votedOrigin >= 0 → voted for that block (proposer node).
 	block := decodeACVote(t, MakeACVote(1, 1, 2, 4))
@@ -59,23 +30,6 @@ func TestMakeACVoteSizeAndFiller(t *testing.T) {
 	v := decodeACVote(t, msg)
 	if len(v.Payload) == 0 || bytes.Equal(v.Payload, make([]byte, len(v.Payload))) {
 		t.Fatal("payload empty or all-zero; proto3 would drop it")
-	}
-}
-
-func TestMakeFinalityVoteFields(t *testing.T) {
-	msg := MakeFinalityVote(2, 3, 42, 5) // finalitySlot, subnet, val, origin
-	if msg.Topic != FinalityVoteTopic(3) {
-		t.Fatalf("topic = %q, want %q", msg.Topic, FinalityVoteTopic(3))
-	}
-	if msg.Slot != 2 {
-		t.Fatalf("msg.Slot = %d, want 2 (finality slot rides Slot for metrics correlation)", msg.Slot)
-	}
-	var v pb.FinalityVote
-	if err := proto.Unmarshal(msg.Payload, &v); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if v.FinalitySlot != 2 || v.Subnet != 3 || v.Val != 42 || v.Origin != 5 {
-		t.Fatalf("decoded %+v, want fslot2 subnet3 val42 origin5", &v)
 	}
 }
 

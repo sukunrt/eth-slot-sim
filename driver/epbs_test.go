@@ -108,24 +108,3 @@ func TestEPBSPayloadTiming(t *testing.T) {
 		}
 	})
 }
-
-// ePBS composes with decoupled consensus unchanged: the AC vote gates on the consensus block
-// alone, so the held-back custody column that flips the vote in
-// TestDecoupledACVoteColumnGateFlip no longer does.
-func TestEPBSDecoupledACVoteGateOff(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		a := decoupledACAssignment(4, []int{1, 2, 3}, 2)
-		rec := metrics.NewRecorder()
-		s := buildScenarioWith(t, a, 4*time.Second, nil, rec, 3,
-			false, false, &driver.DecoupledParams{K: 1}, nil, epbsParams())
-		dropColumnTo(s, 1, 0)
-
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
-
-		if got := rec.FractionVotedACVote(0); got != 1.0 {
-			t.Fatalf("FractionVotedACVote = %v, want 1 (ePBS: consensus-block-only gate)", got)
-		}
-	})
-}

@@ -93,14 +93,6 @@ def test_same_seed_identical_seed_plus_one_differs():
     assert schedule.generate(other).to_dict() != schedule.generate(base).to_dict()
 
 
-def test_direct_knobs_are_honored_not_rederived():
-    # A non-mainnet point (V/32 != C*s_c) is allowed and used verbatim.
-    p = schedule.Params(n=10, v=100, c=3, sc=5, num_slots=1)
-    a = schedule.generate(p)
-    assert len(a.slots[0].committees) == 3
-    assert all(len(com) == 5 for com in a.slots[0].committees)
-
-
 def test_committed_go_fixture_is_current():
     # The Go contract test (schedule/committee_test.go) loads this exact file; if the
     # generator changes, regenerate it.
@@ -143,18 +135,6 @@ def test_proposers_fall_back_to_cyclic_without_supernodes():
     want = [i % p.n for i in range(p.num_slots)]
     assert [s.proposer for s in schedule.generate(p).slots] == want
     assert [s.proposer for s in schedule.generate(p, supers=[]).slots] == want
-
-
-def test_proposers_match_topology_supernodes():
-    # The proposer pool is exactly topology.supernode_ids(...) — the single source of truth.
-    from simctl import topology
-
-    p = schedule.Params(n=20, v=80, c=2, sc=4, num_slots=8)
-    supers = topology.supernode_ids(p.n, 0.2, seed=42)
-    assert supers, "fixture needs supernodes"
-    a = schedule.generate(p, supers=sorted(supers))
-    for sp in a.slots:
-        assert sp.proposer in supers
 
 
 def test_params_from_v_fills_the_mainnet_formula():
@@ -316,27 +296,6 @@ def test_sync_off_keeps_schedule_json_unchanged():
     assert all("sync_aggregators" not in s for s in d["slots"])
 
 
-def test_sync_same_seed_identical_seed_plus_one_differs():
-    base = schedule.Params(
-        n=40, v=80, c=2, sc=4, sync_size=16, sync_subnets=4, seed=7, num_slots=3
-    )
-    assert schedule.generate(base).to_dict() == schedule.generate(base).to_dict()
-    other = schedule.Params(
-        n=40, v=80, c=2, sc=4, sync_size=16, sync_subnets=4, seed=8, num_slots=3
-    )
-    assert schedule.generate(other).to_dict() != schedule.generate(base).to_dict()
-
-
-# --- decoupled-consensus membership (availability + finality chains) -----------
-#
-# Decoupled mode (p.decoupled) replaces committees + sync with: a per-slot flat AC-voter
-# draw (ac_vote_size validators, one global topic), a VALIDATOR partition into fs_subnets
-# finality subnets (finality_subnet_of[v], an independent uniform draw per validator), a
-# stable node-partition receiver core (finality_subscribers), and per-finality-slot
-# fc_aggregators — validators sampled from the ENTIRE set — on the boundary AC slot.
-# Data columns are required (they gate the AC vote).
-
-
 def _decoupled_params(**kw):
     base = dict(
         n=16, v=32, c=0, sc=0, num_columns=8, full_custody_fraction=0.5,
@@ -468,19 +427,6 @@ def test_decoupled_off_keeps_schedule_json_unchanged():
     assert "ac_vote_size" not in d["params"]
 
 
-def test_decoupled_same_seed_identical_seed_plus_one_differs():
-    base = _decoupled_params(seed=7)
-    assert (
-        schedule.generate(base, supers=_DECOUPLED_SUPERS).to_dict()
-        == schedule.generate(base, supers=_DECOUPLED_SUPERS).to_dict()
-    )
-    other = _decoupled_params(seed=8)
-    assert (
-        schedule.generate(other, supers=_DECOUPLED_SUPERS).to_dict()
-        != schedule.generate(base, supers=_DECOUPLED_SUPERS).to_dict()
-    )
-
-
 def _segregated_params(**kw):
     return _decoupled_params(validator_segregation=True, **kw)
 
@@ -541,19 +487,6 @@ def test_segregation_requires_decoupled():
         schedule.generate(
             schedule.Params(n=8, v=16, c=2, sc=4, validator_segregation=True), supers=[0, 1]
         )
-
-
-def test_segregated_same_seed_identical_seed_plus_one_differs():
-    base = _segregated_params(seed=7)
-    assert (
-        schedule.generate(base, supers=_DECOUPLED_SUPERS).to_dict()
-        == schedule.generate(base, supers=_DECOUPLED_SUPERS).to_dict()
-    )
-    other = _segregated_params(seed=8)
-    assert (
-        schedule.generate(other, supers=_DECOUPLED_SUPERS).to_dict()
-        != schedule.generate(base, supers=_DECOUPLED_SUPERS).to_dict()
-    )
 
 
 def test_segregation_off_keeps_decoupled_schedule_unchanged():

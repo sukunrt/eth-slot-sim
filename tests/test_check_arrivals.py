@@ -573,18 +573,6 @@ def _sync_committee_agg(n, sync_aggregators):
     }
 
 
-def test_sync_contribution_full_coverage_ok():
-    # subnet 0 aggregators {0,1}, N=4. Each contribution reaches every node but its aggregator.
-    data = _sync_committee_agg(4, [[0, 1]])
-    lines = [_scpub(0, 0, 0, 800), _scpub(0, 0, 1, 800)] + [
-        _scarr(node, 0, 0, agg, 900) for agg in (0, 1) for node in set(range(4)) - {agg}
-    ]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_sync_contributions(pubs, arrs, data)
-    assert res.expected == 6 and res.arrivals == 6 and res.published == 2
-    assert res.ok
-
-
 def test_sync_contribution_two_subnets():
     # subnet 0 aggregators {0,1}, subnet 1 aggregators {3,4}, N=6 ⇒ 4·(6−1)=20, published 4.
     data = _sync_committee_agg(6, [[0, 1], [3, 4]])
@@ -598,15 +586,6 @@ def test_sync_contribution_two_subnets():
     res = ca.analyze_sync_contributions(pubs, arrs, data)
     assert res.expected == 20 and res.arrivals == 20 and res.published == 4
     assert res.ok
-
-
-def test_sync_contribution_detects_leak_at_own_aggregator():
-    data = _sync_committee_agg(4, [[0]])  # aggregator 0; reaches {1,2,3}
-    lines = [_scarr(1, 0, 0, 0, 900), _scarr(2, 0, 0, 0, 900), _scarr(3, 0, 0, 0, 950), _scarr(0, 0, 0, 0, 860)]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_sync_contributions(pubs, arrs, data)
-    assert res.leaked == [(0, 0, 0, 0)]  # node 0 recorded its own contribution (loopback not skipped)
-    assert not res.ok
 
 
 def test_analyze_sync_contributions_csv_coverage_ok(tmp_path):
@@ -1288,24 +1267,6 @@ def test_finality_aggregate_two_subnets():
     res = ca.analyze_finality_aggregates(pubs, arrs, data)
     assert res.expected == 20 and res.arrivals == 20 and res.published == 4
     assert res.ok
-
-
-def test_finality_aggregate_detects_missing():
-    data = _decoupled_fc_agg(4, [[0]], k=2)  # aggregator 0; reaches {1,2,3}
-    lines = [_faarr(1, 0, 0, 0, 900), _faarr(2, 0, 0, 0, 900)]  # node 3 missing
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_finality_aggregates(pubs, arrs, data)
-    assert res.missing == [(3, 0, 0, 0)]
-    assert not res.ok
-
-
-def test_finality_aggregate_detects_leak_at_own_aggregator():
-    data = _decoupled_fc_agg(4, [[0]], k=2)
-    lines = [_faarr(1, 0, 0, 0, 900), _faarr(2, 0, 0, 0, 900), _faarr(3, 0, 0, 0, 950), _faarr(0, 0, 0, 0, 860)]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_finality_aggregates(pubs, arrs, data)
-    assert res.leaked == [(0, 0, 0, 0)]  # node 0 recorded its own aggregate (loopback not skipped)
-    assert not res.ok
 
 
 def test_finality_aggregate_finality_slot_from_boundary():

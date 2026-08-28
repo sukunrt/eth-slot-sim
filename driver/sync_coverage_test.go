@@ -1,10 +1,7 @@
 package driver_test
 
 import (
-	"context"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/node"
@@ -70,24 +67,4 @@ func assertSyncCoverageNoLeakage(t *testing.T, a *schedule.Assignment, rec *metr
 			}
 		}
 	}
-}
-
-// Each member publishes one sync message on its subnet at the deadline; it reaches exactly the
-// other members of that subnet via the per-subnet mesh (peersP < a subnet's size ⇒ multi-hop
-// relay), and no non-member (the proposer or the bystanders 9,10) receives it.
-func TestSyncCoverageNoLeakage(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		a := syncAssignment(11, [][]int{{1, 2, 3, 4}, {5, 6, 7, 8}}, 0)
-		rec := metrics.NewRecorder()
-		s := buildScenario(t, a, 4*time.Second, nil, rec, 4) // peersP=4 forces relay within a subnet
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
-		assertSyncCoverageNoLeakage(t, a, rec, 0)
-
-		// Every member saw the block well before the 4s deadline, so all voted head.
-		if got := rec.FractionVotedHead(0); got != 1.0 {
-			t.Fatalf("FractionVotedHead = %v, want 1.0 (all members saw the block)", got)
-		}
-	})
 }

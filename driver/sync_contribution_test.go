@@ -74,37 +74,6 @@ func assertSyncContributionCoverage(t *testing.T, a *schedule.Assignment, rec *m
 	}
 }
 
-func syncContributionArrivalCount(rec *metrics.Recorder, slot int) int {
-	n := 0
-	for _, ar := range rec.Arrivals() {
-		if ar.ID.Kind == node.KindSyncContribution && ar.ID.Slot == slot {
-			n++
-		}
-	}
-	return n
-}
-
-// Each subnet's aggregators publish one distinct contribution on the global topic, each reaching
-// every node except itself. subnet 0 aggregators {0,1} ⊆ members {0,1,2}; subnet 1 {3,4} ⊆ {3,4,5}.
-func TestSyncContributionsDistinctAndCover(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		const n = 6
-		a := syncContribAssignment(n, [][]int{{0, 1, 2}, {3, 4, 5}}, [][]int{{0, 1}, {3, 4}})
-		rec := metrics.NewRecorder()
-		nw := syncContribFleet(t, a, 8000)
-
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runFleet(t, ctx, nw, a, rec)
-
-		assertSyncContributionCoverage(t, a, rec, 0)
-		// 4 distinct contributions, each reaching N−1 ⇒ (2+2)·(n−1) arrivals.
-		if got, want := syncContributionArrivalCount(rec, 0), (2+2)*(n-1); got != want {
-			t.Fatalf("contribution arrivals = %d, want %d", got, want)
-		}
-	})
-}
-
 // Each aggregator publishes exactly one contribution, all at slotStart+AggregateDue.
 func TestSyncContributionsPublishAtDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

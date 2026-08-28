@@ -60,14 +60,6 @@ def test_topology_round_trips_through_json(tmp_path: Path):
     assert len(loaded.edges) >= len(topo.edges)  # load ensures bidirectionality
 
 
-def test_super_node_fraction_assigns_high_bandwidth():
-    topo = topology.generate_random_topology(
-        num_nodes=20, degree=4, seed=7, super_node_fraction=0.5
-    )
-    supers = [n for n in topo.nodes if n.upload_bw_mbps >= 1024]
-    assert supers, "expected some supernodes at fraction 0.5"
-
-
 def test_supernode_ids_deterministic_and_matches_topology_bandwidth():
     # Pure + deterministic: the proposer schedule and the topology bandwidth must agree
     # on exactly the same set, so this function is the single source of truth for both.

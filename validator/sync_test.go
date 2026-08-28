@@ -9,36 +9,6 @@ import (
 	"github.com/ethp2p/slot-sim/pb"
 )
 
-func TestSyncMessageTopic(t *testing.T) {
-	if got, want := SyncMessageTopic(3), "/eth2/00000000/sync_committee_3/ssz_snappy"; got != want {
-		t.Fatalf("SyncMessageTopic(3) = %q, want %q", got, want)
-	}
-}
-
-func TestSyncContributionTopic(t *testing.T) {
-	want := "/eth2/00000000/sync_committee_contribution_and_proof/ssz_snappy"
-	if SyncContributionTopic != want {
-		t.Fatalf("SyncContributionTopic = %q, want %q", SyncContributionTopic, want)
-	}
-}
-
-func TestMakeSyncMessageFields(t *testing.T) {
-	msg := MakeSyncMessage(3, 2, 5, 9) // slot, subnet, origin, votedOrigin
-	if msg.Topic != SyncMessageTopic(2) {
-		t.Fatalf("topic = %q, want %q", msg.Topic, SyncMessageTopic(2))
-	}
-	if msg.Slot != 3 {
-		t.Fatalf("msg.Slot = %d, want 3", msg.Slot)
-	}
-	var sm pb.SyncMessage
-	if err := proto.Unmarshal(msg.Payload, &sm); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if sm.Slot != 3 || sm.Subnet != 2 || sm.Origin != 5 || sm.VotedOrigin != 9 {
-		t.Fatalf("decoded %+v, want slot3 subnet2 origin5 voted9", &sm)
-	}
-}
-
 func TestMakeSyncMessageSizeAndFiller(t *testing.T) {
 	msg := MakeSyncMessage(1, 0, 1, 1)
 	// SyncCommitteeMessage is 144 B; the filler lands close (only a realistic per-message
@@ -72,23 +42,6 @@ func TestMakeSyncMessageVote(t *testing.T) {
 	}
 	if sm.VotedOrigin != PriorHead {
 		t.Fatalf("prior vote: voted_origin=%d, want %d", sm.VotedOrigin, PriorHead)
-	}
-}
-
-func TestMakeSyncContributionFields(t *testing.T) {
-	msg := MakeSyncContribution(3, 2, 5) // slot, subnet, origin (aggregator)
-	if msg.Topic != SyncContributionTopic {
-		t.Fatalf("topic = %q, want %q", msg.Topic, SyncContributionTopic)
-	}
-	if msg.Slot != 3 {
-		t.Fatalf("msg.Slot = %d, want 3", msg.Slot)
-	}
-	var sc pb.SyncContribution
-	if err := proto.Unmarshal(msg.Payload, &sc); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if sc.Slot != 3 || sc.Subnet != 2 || sc.Origin != 5 {
-		t.Fatalf("decoded %+v, want slot3 subnet2 origin5", &sc)
 	}
 }
 

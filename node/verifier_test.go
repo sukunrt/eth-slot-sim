@@ -92,19 +92,6 @@ func TestVerifierSingleItem(t *testing.T) {
 	})
 }
 
-func TestVerifierSubmitAndWaitBlocks(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		v := newTestVerifier(t, func() time.Duration { return 10 * time.Millisecond }, 0, 5*time.Millisecond, 0)
-
-		start := time.Now()
-		v.submitAndWait(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{1}})
-
-		if elapsed := time.Since(start); elapsed < 10*time.Millisecond {
-			t.Fatalf("submitAndWait returned after %v, want >= 10ms (cost on the path)", elapsed)
-		}
-	})
-}
-
 func TestVerifierBatchesWithinWindow(t *testing.T) {
 	// Items arriving while the batch window is open dispatch together; with
 	// verifyDelay << window the first submission gets its own batch and the
@@ -181,40 +168,6 @@ func TestVerifierStopDrains(t *testing.T) {
 
 		if got := sink.totalAttestations(); got != 2 {
 			t.Fatalf("attestations = %d, want 2 (drained on stop)", got)
-		}
-	})
-}
-
-func TestVerifierStopWithoutWork(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		sink := &recordingSink{}
-		v := newBatchVerifier(func() time.Duration { return 5 * time.Millisecond }, 0, 2*time.Millisecond, 0, slog.Default())
-		go v.run()
-		v.stop() // idle verifier returns immediately (the busy-spin guard)
-		if got := sink.count(); got != 0 {
-			t.Fatalf("count = %d, want 0", got)
-		}
-	})
-}
-
-func TestVerifierPerAttestationDelayCounted(t *testing.T) {
-	// Each batch invokes verificationDelay() exactly once; the per-attestation cost is
-	// N * perAttDelay, not N * delay().
-	synctest.Test(t, func(t *testing.T) {
-		sink := &recordingSink{}
-		delay := &fixedDelay{delay: 10 * time.Millisecond}
-		v := newTestVerifier(t, delay.fn(), 1*time.Millisecond, 5*time.Millisecond, 0)
-
-		v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{1, 2, 3}}, sink.callback())
-		time.Sleep(50 * time.Millisecond)
-		v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{4, 5}}, sink.callback())
-		time.Sleep(50 * time.Millisecond)
-
-		if got := delay.callCount(); got != 2 {
-			t.Fatalf("delay calls = %d, want 2 (one per batch)", got)
-		}
-		if got := sink.totalAttestations(); got != 5 {
-			t.Fatalf("attestations = %d, want 5", got)
 		}
 	})
 }

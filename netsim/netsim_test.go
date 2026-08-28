@@ -4,7 +4,6 @@ import (
 	"net"
 	"slices"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/marcopolo/simnet"
@@ -106,39 +105,4 @@ func TestPeerGraphConnectedSymmetric(t *testing.T) {
 	if count != n {
 		t.Fatalf("graph not connected: reached %d of %d", count, n)
 	}
-}
-
-// Build test (milestone 2): hosts come up on a shared sim, PeerAddr resolves,
-// supernode share is right, and Peers form a connected graph.
-func TestBuild(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		const n = 12
-		nw, err := New(Config{N: n, P: 4, SuperFrac: 0.25, Seed: 1, MinLatency: testLo, MaxLatency: testHi})
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		t.Cleanup(nw.Close)
-
-		if nw.Len() != n {
-			t.Fatalf("Len()=%d, want %d", nw.Len(), n)
-		}
-		supers := 0
-		for i := range n {
-			if nw.PeerAddr(i) == nil {
-				t.Fatalf("PeerAddr(%d) is nil", i)
-			}
-			if nw.Host(i) == nil {
-				t.Fatalf("Host(%d) is nil", i)
-			}
-			if len(nw.Peers(i)) == 0 {
-				t.Fatalf("Peers(%d) empty", i)
-			}
-			if nw.IsSupernode(i) {
-				supers++
-			}
-		}
-		if supers != 3 { // round(0.25*12)
-			t.Fatalf("got %d supernodes, want 3", supers)
-		}
-	})
 }

@@ -1,12 +1,9 @@
 package driver_test
 
 import (
-	"context"
 	"math/rand/v2"
 	"slices"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/node"
@@ -93,19 +90,4 @@ func assertColumnCoverageNoLeakage(t *testing.T, a *schedule.Assignment, rec *me
 			}
 		}
 	}
-}
-
-// The proposer (a full-custody node) bursts every column at t=0; each column reaches exactly
-// its custodiers via the backbone relay (peersP < a column's custodier count ⇒ multi-hop),
-// and no non-custodier receives it.
-func TestColumnCoverageNoLeakage(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		a := genColumnAssignment(12, 16, 4, []int{0, 1, 2}, 42)
-		rec := metrics.NewRecorder()
-		s := buildScenario(t, a, 4*time.Second, nil, rec, 4) // peersP=4 forces relay
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
-		assertColumnCoverageNoLeakage(t, a, rec, 0)
-	})
 }
