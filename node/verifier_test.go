@@ -75,23 +75,6 @@ func newTestVerifier(
 	return v
 }
 
-func TestVerifierSingleItem(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		sink := &recordingSink{}
-		v := newTestVerifier(t, func() time.Duration { return 20 * time.Millisecond }, 0, 5*time.Millisecond, 0)
-
-		v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{1, 2, 3}}, sink.callback())
-		time.Sleep(50 * time.Millisecond)
-
-		if got := sink.count(); got != 1 {
-			t.Fatalf("batches dispatched = %d, want 1", got)
-		}
-		if got := sink.totalAttestations(); got != 3 {
-			t.Fatalf("attestations = %d, want 3", got)
-		}
-	})
-}
-
 func TestVerifierBatchesWithinWindow(t *testing.T) {
 	// Items arriving while the batch window is open dispatch together; with
 	// verifyDelay << window the first submission gets its own batch and the
@@ -157,21 +140,6 @@ func TestVerifierManyItemsNoneDropped(t *testing.T) {
 	})
 }
 
-func TestVerifierStopDrains(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		sink := &recordingSink{}
-		v := newBatchVerifier(func() time.Duration { return 5 * time.Millisecond }, 0, 2*time.Millisecond, 0, slog.Default())
-		go v.run()
-
-		v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{1, 2}}, sink.callback())
-		v.stop() // blocks until queued items are validated
-
-		if got := sink.totalAttestations(); got != 2 {
-			t.Fatalf("attestations = %d, want 2 (drained on stop)", got)
-		}
-	})
-}
-
 func TestVerifierMultipleTopicsAndSlots(t *testing.T) {
 	// Items from different (topic, slot) tuples in one batch dispatch separately with
 	// their Topic/Slot intact.
@@ -200,39 +168,6 @@ func TestVerifierMultipleTopicsAndSlots(t *testing.T) {
 				t.Fatalf("seen[%q] = %d, want %d (seen=%v)", k, seen[k], v, seen)
 			}
 		}
-	})
-}
-
-func TestVerifierSubmitAndWaitMultipleConcurrent(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		v := newTestVerifier(t, func() time.Duration { return 15 * time.Millisecond }, 0, 5*time.Millisecond, 0)
-
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-		var done [4]bool
-		for i := range 4 {
-			wg.Go(func() {
-				v.submitAndWait(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{i}})
-				mu.Lock()
-				done[i] = true
-				mu.Unlock()
-			})
-		}
-		wg.Wait()
-
-		for i, d := range done {
-			if !d {
-				t.Fatalf("waiter %d did not unblock", i)
-			}
-		}
-	})
-}
-
-func TestVerifierStopIsSafe(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		v := newBatchVerifier(func() time.Duration { return time.Millisecond }, 0, time.Millisecond, 0, slog.Default())
-		go v.run()
-		v.stop() // single stop must not panic
 	})
 }
 

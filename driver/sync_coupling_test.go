@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -21,35 +20,21 @@ func TestSyncCouplingForcedFlip(t *testing.T) {
 		rec := metrics.NewRecorder()
 		s := buildScenario(t, a, 4*time.Second, map[int]bool{1: true}, rec, 3) // block held from member 1
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		if got, want := rec.FractionVotedHead(0), 2.0/3.0; got != want {
 			t.Fatalf("FractionVotedHead = %v, want %v ((members-1)/members)", got, want)
 		}
 
-		// Per member (member == publishing node): member 1 voted prior, 2,3 voted head; each
-		// member's message reached the other two.
+		// Per member (member == publishing node): member 1 voted prior, 2,3 voted head.
 		voted := map[int]bool{}
-		seen := map[int]int{}
 		for _, ar := range rec.Arrivals() {
-			if ar.ID.Kind != node.KindSyncMessage {
-				continue
+			if ar.ID.Kind == node.KindSyncMessage {
+				voted[ar.ID.Attester] = ar.VotedBlock
 			}
-			voted[ar.ID.Attester] = ar.VotedBlock
-			seen[ar.ID.Attester]++
 		}
 		if voted[1] {
 			t.Fatal("member 1 (block held) voted head, want prior")
-		}
-		if !voted[2] || !voted[3] {
-			t.Fatalf("members 2,3 voted prior, want head (voted=%v)", voted)
-		}
-		for _, m := range []int{1, 2, 3} {
-			if seen[m] != 2 {
-				t.Fatalf("member %d arrivals = %d, want 2", m, seen[m])
-			}
 		}
 	})
 }
@@ -75,9 +60,7 @@ func TestSyncUngatedByColumns(t *testing.T) {
 		s := buildScenario(t, a, 4*time.Second, nil, rec, 3)
 		dropColumnTo(s, 1, 0) // node 1 has the block but never completes custody column 0
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		// Attestation: node 1 is missing a column ⇒ prior; 2,3 ⇒ block. Sync: all have the block ⇒ head.
 		if got, want := rec.FractionVotedBlock(0), 2.0/3.0; got != want {

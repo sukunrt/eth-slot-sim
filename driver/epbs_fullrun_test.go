@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"math/rand/v2"
 	"testing"
 	"testing/synctest"
@@ -69,9 +68,7 @@ func TestEPBSDecoupledFullRunOutputs(t *testing.T) {
 		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, FCAggFraction: 50}
 		s := buildScenarioWith(t, a, 4*time.Second, nil, rec, 6, false, false, dc, nil, epbsParams())
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 5)
+		s.run(t, 5)
 
 		assertNoLegacyBlock(t, rec)
 
@@ -110,9 +107,7 @@ func TestEPBSCoupledFullRunOutputs(t *testing.T) {
 		rec := metrics.NewRecorder()
 		s := buildScenarioWith(t, a, 4*time.Second, nil, rec, 6, true, false, nil, nil, epbsParams())
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		assertNoLegacyBlock(t, rec)
 		assertCoverageNoLeakage(t, a, rec, 0)

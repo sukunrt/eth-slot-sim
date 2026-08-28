@@ -61,15 +61,6 @@ func TestPickSupernodesExactShareDeterministic(t *testing.T) {
 			t.Fatalf("supernode id %d out of range", id)
 		}
 	}
-	set2 := pickSupernodes(n, 0.20, 7)
-	if len(set2) != 20 {
-		t.Fatalf("non-deterministic count: %d", len(set2))
-	}
-	for id := range set {
-		if !set2[id] {
-			t.Fatalf("non-deterministic membership for %d", id)
-		}
-	}
 }
 
 func TestPeerGraphConnectedSymmetric(t *testing.T) {

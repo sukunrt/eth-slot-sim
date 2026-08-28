@@ -12,10 +12,22 @@ import pytest
 
 from simctl import schedule
 
-# Params of the committed Go contract-test fixture (schedule/testdata/schedule.json).
-_FIXTURE = Path(__file__).parent.parent / "schedule" / "testdata" / "schedule.json"
+_NO_SUPERS = object()  # "no supers kwarg", distinct from supers=[]
+
+# Params of the committed Go contract-test fixtures (schedule/testdata/*.json).
+_TESTDATA = Path(__file__).parent.parent / "schedule" / "testdata"
 _FIXTURE_PARAMS = schedule.Params(
     n=6, v=12, c=2, sc=3, subnets_per_node=1, subscribe_floor=2, seed=1, num_slots=1
+)
+_DECOUPLED_FIXTURE_PARAMS = schedule.Params(
+    n=12, v=24, c=0, sc=0, num_columns=4, full_custody_fraction=0.5, column_backbone_floor=3,
+    decoupled=True, ac_vote_size=4, ac_slots_per_finality_slot=2, fs_subnets=3, fs_aggregators=2,
+    seed=1, num_slots=4,
+)
+_SEGREGATED_FIXTURE_PARAMS = schedule.Params(
+    n=12, v=24, c=0, sc=0, num_columns=4, full_custody_fraction=0.5, column_backbone_floor=3,
+    decoupled=True, validator_segregation=True, ac_vote_size=4, ac_slots_per_finality_slot=2,
+    fs_subnets=3, fs_aggregators=2, seed=1, num_slots=4,
 )
 
 
@@ -47,11 +59,6 @@ def test_each_slot_has_exactly_c_committees_of_sc():
         assert len({ref.val for ref in attesters}) == p.c * p.sc
 
 
-def test_oversized_committees_raise():
-    with pytest.raises(ValueError):
-        schedule.generate(schedule.Params(n=4, v=8, c=2, sc=8))
-
-
 def test_committee_to_subnet_is_identity_bijection():
     p = schedule.Params(n=8, v=64, c=4, sc=8, num_slots=2)
     a = schedule.generate(p)
@@ -60,11 +67,6 @@ def test_committee_to_subnet_is_identity_bijection():
         for com_idx, com in enumerate(slot.committees):
             for ref in com:
                 assert ref.subnet == com_idx
-
-
-def test_too_many_committees_for_subnets_raise():
-    with pytest.raises(ValueError):
-        schedule.generate(schedule.Params(n=200, v=200, c=65, sc=1, subnet_count=64))
 
 
 def test_subnet_subscribers_meet_floor_and_in_range():
@@ -93,27 +95,19 @@ def test_same_seed_identical_seed_plus_one_differs():
     assert schedule.generate(other).to_dict() != schedule.generate(base).to_dict()
 
 
-def test_committed_go_fixture_is_current():
-    # The Go contract test (schedule/committee_test.go) loads this exact file; if the
-    # generator changes, regenerate it.
-    on_disk = json.loads(_FIXTURE.read_text())
-    assert schedule.generate(_FIXTURE_PARAMS).to_dict() == on_disk, "stale fixture; regenerate it"
-
-
-# Params of the committed decoupled Go contract fixture (schedule/testdata/decoupled_schedule.json).
-_DECOUPLED_FIXTURE = Path(__file__).parent.parent / "schedule" / "testdata" / "decoupled_schedule.json"
-_DECOUPLED_FIXTURE_PARAMS = schedule.Params(
-    n=12, v=24, c=0, sc=0, num_columns=4, full_custody_fraction=0.5, column_backbone_floor=3,
-    decoupled=True, ac_vote_size=4, ac_slots_per_finality_slot=2, fs_subnets=3, fs_aggregators=2,
-    seed=1, num_slots=4,
-)
-
-
-def test_committed_decoupled_fixture_is_current():
-    # The Go contract test (schedule/schedule_test.go) loads this exact file; regenerate if stale.
-    on_disk = json.loads(_DECOUPLED_FIXTURE.read_text())
-    got = schedule.generate(_DECOUPLED_FIXTURE_PARAMS, supers=list(range(8))).to_dict()
-    assert got == on_disk, "stale decoupled fixture; regenerate it"
+@pytest.mark.parametrize("fixture,params,supers", [
+    pytest.param("schedule.json", _FIXTURE_PARAMS, _NO_SUPERS, id="go"),
+    pytest.param("decoupled_schedule.json", _DECOUPLED_FIXTURE_PARAMS, list(range(8)),
+                 id="decoupled"),
+    pytest.param("segregated_schedule.json", _SEGREGATED_FIXTURE_PARAMS, list(range(8)),
+                 id="segregated"),
+])
+def test_committed_fixture_is_current(fixture, params, supers):
+    # The Go contract tests (schedule/committee_test.go, schedule/schedule_test.go) load these
+    # exact files; if the generator changes, regenerate them.
+    on_disk = json.loads((_TESTDATA / fixture).read_text())
+    kwargs = {} if supers is _NO_SUPERS else {"supers": supers}
+    assert schedule.generate(params, **kwargs).to_dict() == on_disk, "stale fixture; regenerate it"
 
 
 def test_proposers_are_supernodes_round_robin():
@@ -212,30 +206,6 @@ def test_column_subscribers_uniform_custody_and_backbone():
         assert sp.proposer in full  # proposers originate all columns ⇒ full-custody
 
 
-def test_full_custody_below_backbone_floor_raises():
-    # F = round(0.5 * 4) = 2 < column_backbone_floor 3 ⇒ generation errors loudly.
-    p = schedule.Params(
-        n=10, v=20, c=1, sc=2, num_columns=16, full_custody_fraction=0.5,
-        column_backbone_floor=3, num_slots=1,
-    )
-    with pytest.raises(ValueError):
-        schedule.generate(p, supers=list(range(4)))
-
-
-def test_columns_require_supernodes():
-    # No supernodes ⇒ no full-custody backbone ⇒ the column network can't relay.
-    p = schedule.Params(n=10, v=20, c=1, sc=2, num_columns=16, num_slots=1)
-    with pytest.raises(ValueError):
-        schedule.generate(p, supers=[])
-
-
-def test_columns_off_keeps_committee_json_unchanged():
-    # num_columns=0 (off) ⇒ no column keys in schedule.json (back-compat with non-column runs).
-    p = schedule.Params(n=8, v=16, c=2, sc=4, num_slots=1)
-    d = schedule.generate(p, supers=[0, 1]).to_dict()
-    assert "column_subscribers" not in d and "full_custody" not in d and "num_columns" not in d
-
-
 # --- sync-committee membership (node-based, stable for the run) ----------------
 #
 # A seeded subset of sync_size member nodes, each assigned one of sync_subnets subnets
@@ -262,16 +232,6 @@ def test_sync_subscribers_partition_even_and_in_range():
         assert subs == sorted(set(subs))
 
 
-def test_sync_size_exceeds_n_raises():
-    with pytest.raises(ValueError):
-        schedule.generate(schedule.Params(n=8, v=16, c=1, sc=2, sync_size=10, sync_subnets=2))
-
-
-def test_sync_subnets_exceeds_size_raises():
-    with pytest.raises(ValueError):
-        schedule.generate(schedule.Params(n=20, v=40, c=1, sc=2, sync_size=4, sync_subnets=8))
-
-
 def test_sync_aggregators_are_subscribers_and_clamped():
     # target > a subnet's member count ⇒ every member aggregates (clamped); else exactly target.
     p = schedule.Params(
@@ -289,11 +249,19 @@ def test_sync_aggregators_are_subscribers_and_clamped():
             assert set(aggs) <= set(subs)
 
 
-def test_sync_off_keeps_schedule_json_unchanged():
-    # sync_subnets=0 (off) ⇒ no sync keys in schedule.json (back-compat with non-sync runs).
-    d = schedule.generate(schedule.Params(n=8, v=16, c=2, sc=4, num_slots=1), supers=[0, 1]).to_dict()
+def test_disabled_phases_keep_schedule_json_unchanged():
+    # columns/sync/decoupled off ⇒ none of their keys in schedule.json (back-compat).
+    p = schedule.Params(n=8, v=16, c=2, sc=4, num_slots=1)
+    d = schedule.generate(p, supers=[0, 1]).to_dict()
+    assert "column_subscribers" not in d and "full_custody" not in d and "num_columns" not in d
     assert "sync_subscribers" not in d
-    assert all("sync_aggregators" not in s for s in d["slots"])
+    assert "finality_subscribers" not in d and "validators_per_subnet" not in d
+    assert "finality_subnet_of" not in d
+    assert "ac_vote_size" not in d["params"]
+    assert all(
+        "sync_aggregators" not in s and "ac_voters" not in s and "finality_aggregators" not in s
+        for s in d["slots"]
+    )
 
 
 def _decoupled_params(**kw):
@@ -307,6 +275,45 @@ def _decoupled_params(**kw):
 
 
 _DECOUPLED_SUPERS = list(range(8))  # F = round(0.5*8) = 4 full-custody nodes (>= backbone floor)
+
+
+def _tiered_params(**kw):
+    return _decoupled_params(dist="tiered", **kw)
+
+
+_RAISE_CASES = [
+    pytest.param(schedule.Params(n=4, v=8, c=2, sc=8), _NO_SUPERS, None,
+                 id="oversized_committees_raise"),
+    pytest.param(schedule.Params(n=200, v=200, c=65, sc=1, subnet_count=64), _NO_SUPERS, None,
+                 id="too_many_committees_for_subnets_raise"),
+    # F = round(0.5 * 4) = 2 < column_backbone_floor 3 ⇒ generation errors loudly.
+    pytest.param(schedule.Params(n=10, v=20, c=1, sc=2, num_columns=16, full_custody_fraction=0.5,
+                                 column_backbone_floor=3, num_slots=1),
+                 list(range(4)), None, id="full_custody_below_backbone_floor_raises"),
+    # No supernodes ⇒ no full-custody backbone ⇒ the column network can't relay.
+    pytest.param(schedule.Params(n=10, v=20, c=1, sc=2, num_columns=16, num_slots=1), [], None,
+                 id="columns_require_supernodes"),
+    pytest.param(schedule.Params(n=8, v=16, c=1, sc=2, sync_size=10, sync_subnets=2),
+                 _NO_SUPERS, None, id="sync_size_exceeds_n_raises"),
+    pytest.param(schedule.Params(n=20, v=40, c=1, sc=2, sync_size=4, sync_subnets=8),
+                 _NO_SUPERS, None, id="sync_subnets_exceeds_size_raises"),
+    pytest.param(_decoupled_params(num_columns=0), _DECOUPLED_SUPERS, None,
+                 id="decoupled_requires_columns"),
+    pytest.param(_decoupled_params(ac_vote_size=100), _DECOUPLED_SUPERS, None,
+                 id="ac_vote_size_exceeds_v_raises"),
+    pytest.param(_decoupled_params(fs_subnets=100), _DECOUPLED_SUPERS, None,
+                 id="fs_subnets_exceeds_n_raises"),
+    pytest.param(schedule.Params(n=8, v=16, c=2, sc=4, validator_segregation=True), [0, 1],
+                 None, id="segregation_requires_decoupled"),
+    pytest.param(_tiered_params(), [], "supernodes", id="tiered_requires_supers"),
+]
+
+
+@pytest.mark.parametrize("params,supers,match", _RAISE_CASES)
+def test_generate_raises(params, supers, match):
+    kwargs = {} if supers is _NO_SUPERS else {"supers": supers}
+    with pytest.raises(ValueError, match=match):
+        schedule.generate(params, **kwargs)
 
 
 def test_finality_subscribers_partition_all_nodes():
@@ -362,25 +369,6 @@ def test_ac_voters_size_and_fresh_per_slot():
     assert len(set(seen)) > 1, "AC voters should be re-drawn per slot"
 
 
-def test_fc_aggregators_on_boundary_only_and_clamped():
-    a = schedule.generate(_decoupled_params(), supers=_DECOUPLED_SUPERS)
-    for sp in a.slots:
-        if sp.slot % 2 == 0:  # finality boundary (k=2)
-            assert sp.finality_aggregators is not None
-            assert len(sp.finality_aggregators) == 2  # fs_subnets
-            for subnet, aggs in enumerate(sp.finality_aggregators):
-                # fs_aggregators VALIDATORS per subnet, sampled from the whole set (clamped to V).
-                assert len(aggs) == min(2, 32)
-                vals = [r.val for r in aggs]
-                assert len(set(vals)) == len(vals)
-                for pos, r in enumerate(aggs):
-                    assert 0 <= r.val < 32
-                    assert r.node == r.val % 16  # the host node carries the duty
-                    assert r.subnet == subnet and r.position == pos
-        else:
-            assert sp.finality_aggregators is None  # only the boundary slot carries them
-
-
 def test_fc_aggregators_sampled_from_entire_validator_set():
     # Aggregator validators are unrelated to subnet membership: with the fixed seed, some
     # sampled validator's host node must fall outside its subnet's stable member set.
@@ -396,35 +384,11 @@ def test_fc_aggregators_sampled_from_entire_validator_set():
     assert outside, "aggregators look member-drawn; they must come from the entire validator set"
 
 
-def test_decoupled_requires_columns():
-    with pytest.raises(ValueError):
-        schedule.generate(_decoupled_params(num_columns=0), supers=_DECOUPLED_SUPERS)
-
-
-def test_ac_vote_size_exceeds_v_raises():
-    with pytest.raises(ValueError):
-        schedule.generate(_decoupled_params(ac_vote_size=100), supers=_DECOUPLED_SUPERS)
-
-
-def test_fs_subnets_exceeds_n_raises():
-    with pytest.raises(ValueError):
-        schedule.generate(_decoupled_params(fs_subnets=100), supers=_DECOUPLED_SUPERS)
-
-
 def test_decoupled_proposers_are_full_custody():
     a = schedule.generate(_decoupled_params(), supers=_DECOUPLED_SUPERS)
     assert a.full_custody is not None
     for sp in a.slots:
         assert sp.proposer in a.full_custody  # proposer originates all columns
-
-
-def test_decoupled_off_keeps_schedule_json_unchanged():
-    # decoupled=False ⇒ no decoupled keys in schedule.json (back-compat).
-    d = schedule.generate(schedule.Params(n=8, v=16, c=2, sc=4, num_slots=1), supers=[0, 1]).to_dict()
-    assert "finality_subscribers" not in d and "validators_per_subnet" not in d
-    assert "finality_subnet_of" not in d
-    assert all("ac_voters" not in s and "finality_aggregators" not in s for s in d["slots"])
-    assert "ac_vote_size" not in d["params"]
 
 
 def _segregated_params(**kw):
@@ -463,15 +427,22 @@ def test_validators_per_round_subnet_counts_the_two_draws():
     assert a.to_dict()["validators_per_round_subnet"] == a.validators_per_round_subnet
 
 
-def test_segregated_fc_aggregators_every_slot_whole_set_and_fresh():
-    a = schedule.generate(_segregated_params(num_slots=8), supers=_DECOUPLED_SUPERS)
+@pytest.mark.parametrize("segregated", [False, True], ids=["boundary_only", "every_slot"])
+def test_fc_aggregators_per_slot_draw(segregated):
+    # Base decoupled: aggregators ride only the finality-boundary slot (k=2). Segregated:
+    # every AC slot is a round and carries a fresh per-subnet draw.
+    params = _segregated_params(num_slots=8) if segregated else _decoupled_params()
+    a = schedule.generate(params, supers=_DECOUPLED_SUPERS)
     seen = []
     for sp in a.slots:
-        # Every AC slot is a round: each carries a fresh per-subnet aggregator draw.
+        if not (segregated or sp.slot % 2 == 0):
+            assert sp.finality_aggregators is None  # only the boundary slot carries them
+            continue
         assert sp.finality_aggregators is not None
         assert len(sp.finality_aggregators) == 2  # fs_subnets
         for subnet, aggs in enumerate(sp.finality_aggregators):
-            assert len(aggs) == min(2, 32)  # fs_aggregators per subnet per round
+            # fs_aggregators VALIDATORS per subnet, sampled from the whole set (clamped to V).
+            assert len(aggs) == min(2, 32)
             vals = [r.val for r in aggs]
             assert len(set(vals)) == len(vals)
             for pos, r in enumerate(aggs):
@@ -479,14 +450,8 @@ def test_segregated_fc_aggregators_every_slot_whole_set_and_fresh():
                 assert r.node == r.val % 16  # the host node carries the duty
                 assert r.subnet == subnet and r.position == pos
         seen.append(tuple(r.val for aggs in sp.finality_aggregators for r in aggs))
-    assert len(set(seen)) > 1, "round aggregators should be re-drawn per AC slot"
-
-
-def test_segregation_requires_decoupled():
-    with pytest.raises(ValueError):
-        schedule.generate(
-            schedule.Params(n=8, v=16, c=2, sc=4, validator_segregation=True), supers=[0, 1]
-        )
+    if segregated:
+        assert len(set(seen)) > 1, "round aggregators should be re-drawn per AC slot"
 
 
 def test_segregation_off_keeps_decoupled_schedule_unchanged():
@@ -498,26 +463,7 @@ def test_segregation_off_keeps_decoupled_schedule_unchanged():
     )
 
 
-# Params of the committed segregated Go contract fixture
-# (schedule/testdata/segregated_schedule.json) — the decoupled fixture + segregation.
-_SEGREGATED_FIXTURE = (
-    Path(__file__).parent.parent / "schedule" / "testdata" / "segregated_schedule.json"
-)
-_SEGREGATED_FIXTURE_PARAMS = schedule.Params(
-    n=12, v=24, c=0, sc=0, num_columns=4, full_custody_fraction=0.5, column_backbone_floor=3,
-    decoupled=True, validator_segregation=True, ac_vote_size=4, ac_slots_per_finality_slot=2,
-    fs_subnets=3, fs_aggregators=2, seed=1, num_slots=4,
-)
-
-
-def test_committed_segregated_fixture_is_current():
-    # The Go contract test (schedule/schedule_test.go) loads this exact file; regenerate if stale.
-    on_disk = json.loads(_SEGREGATED_FIXTURE.read_text())
-    got = schedule.generate(_SEGREGATED_FIXTURE_PARAMS, supers=list(range(8))).to_dict()
-    assert got == on_disk, "stale segregated fixture; regenerate it"
-
-
-def test_aggregators_seeded_vary_across_slots_and_with_seed():
+def test_aggregators_seeded_vary_across_slots():
     base = schedule.Params(
         n=40, v=80, c=2, sc=4, subscribe_floor=20, target_aggregators=4, seed=7, num_slots=4
     )
@@ -525,22 +471,12 @@ def test_aggregators_seeded_vary_across_slots_and_with_seed():
     # Different slots draw different aggregators (not all identical across slots).
     per_slot = [tuple(s.aggregators[0]) for s in a.slots]
     assert len(set(per_slot)) > 1, "aggregators should be re-drawn per slot"
-    # Same seed ⇒ identical; seed+1 ⇒ differs.
-    assert schedule.generate(base).slots[0].aggregators == a.slots[0].aggregators
-    other = schedule.Params(
-        n=40, v=80, c=2, sc=4, subscribe_floor=20, target_aggregators=4, seed=8, num_slots=4
-    )
-    assert schedule.generate(other).slots[0].aggregators != a.slots[0].aggregators
 
 
 # --- validator distribution (the Dist seam; skewed-validators-spec.md) ----------
 #
 # tiered/explicit replace the uniform v % N map: per-node counts ride schedule.json
 # (validator_counts), validator ids are contiguous by node, and V is emergent (Σ counts).
-
-
-def _tiered_params(**kw):
-    return _decoupled_params(dist="tiered", **kw)
 
 
 def test_tiered_counts_tiers_sum_and_emergent_v():
@@ -597,15 +533,6 @@ def test_tiered_super_mean_calibrated():
     assert 0.85 * 200 <= mean <= 1.15 * 200, mean
 
 
-def test_tiered_requires_supers():
-    try:
-        schedule.generate(_tiered_params(), supers=[])
-    except ValueError as e:
-        assert "supernodes" in str(e)
-    else:
-        raise AssertionError("expected ValueError")
-
-
 def test_explicit_counts_verbatim_and_length_checked():
     counts = tuple(range(1, 17))  # node i hosts i+1 validators
     a = schedule.generate(
@@ -613,14 +540,10 @@ def test_explicit_counts_verbatim_and_length_checked():
     )
     assert a.validator_counts == list(counts)
     assert a.params.v == sum(counts)
-    try:
+    with pytest.raises(ValueError, match="length N"):
         schedule.generate(
             _decoupled_params(dist="explicit", explicit_counts=(1, 2)), supers=_DECOUPLED_SUPERS
         )
-    except ValueError as e:
-        assert "length N" in str(e)
-    else:
-        raise AssertionError("expected ValueError")
 
 
 def test_uniform_keeps_schedule_json_unchanged():

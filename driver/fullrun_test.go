@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -29,9 +28,7 @@ func TestFullRunCoverageNoLeakage(t *testing.T) {
 		rec := metrics.NewRecorder()
 		s := buildScenario(t, a, 4*time.Second, nil, rec, 6)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		assertCoverageNoLeakage(t, a, rec, 0)
 	})
@@ -58,9 +55,7 @@ func TestFullRunKGreaterThanOne(t *testing.T) {
 		rec := metrics.NewRecorder()
 		s := buildScenario(t, a, 4*time.Second, nil, rec, 3)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		assertCoverageNoLeakage(t, a, rec, 0)
 
@@ -89,9 +84,7 @@ func TestFullRunDeterministic(t *testing.T) {
 			a := genAssignment(16, 24, 2, 6, 2, 5, 99)
 			rec := metrics.NewRecorder()
 			s := buildScenario(t, a, 4*time.Second, nil, rec, 6)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			s.run(t, ctx, 1)
+			s.run(t, 1)
 			got = rec.Arrivals()
 		})
 		return got

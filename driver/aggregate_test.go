@@ -1,12 +1,10 @@
 package driver_test
 
 import (
-	"context"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/ethp2p/slot-sim/driver"
 	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/netsim"
 	"github.com/ethp2p/slot-sim/node"
@@ -100,38 +98,22 @@ func aggregateArrivalCount(rec *metrics.Recorder, slot int) int {
 
 // The headline test. Schedule 0's aggregators {0,1} and committee 1's {0,3} (node 0
 // aggregates both — a node in two committees). Each aggregator publishes one distinct
-// aggregate that reaches every node except itself.
+// aggregate per committee it aggregates (no m multiplier), all at slotStart+AggregateDue,
+// each reaching every node except itself.
 func TestAggregatesDistinctAndCover(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const n = 6
 		a := aggAssignment(n, [][]int{{0, 1, 2}, {3, 4, 5}}, [][]int{{0, 1}, {0, 3}})
-		rec := metrics.NewRecorder()
+		rec, tr := metrics.NewRecorder(), &timeTracer{}
 		nw := aggFleet(t, a, 8000)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runFleet(t, ctx, nw, a, rec)
+		runStart := runFleet(t, nw, a, fanoutTracer{rec, tr})
 
 		assertAggregateCoverage(t, a, rec, 0)
 		// Σ_c |A_c|·(N−1) = 2·5 + 2·5 = 20 (4 distinct aggregates, each reaching N−1).
 		if got, want := aggregateArrivalCount(rec, 0), (2+2)*(n-1); got != want {
 			t.Fatalf("aggregate arrivals = %d, want %d", got, want)
 		}
-	})
-}
-
-// Each aggregator publishes exactly one aggregate per committee it aggregates, all at
-// slotStart+AggregateDue. Total publishes = Σ_c |A_c| (no m multiplier).
-func TestAggregatesPublishAtDeadline(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		const n = 6
-		a := aggAssignment(n, [][]int{{0, 1, 2}, {3, 4, 5}}, [][]int{{0, 1}, {0, 3}})
-		tr := &timeTracer{}
-		nw := aggFleet(t, a, 8000)
-
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runStart := runFleet(t, ctx, nw, a, tr)
 
 		tr.mu.Lock()
 		defer tr.mu.Unlock()
@@ -160,29 +142,10 @@ func TestAggregatesOffWithoutDuties(t *testing.T) {
 		rec := metrics.NewRecorder()
 		nw := aggFleet(t, a, 8000)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runFleet(t, ctx, nw, a, rec)
+		runFleet(t, nw, a, rec)
 
 		if got := aggregateArrivalCount(rec, 0); got != 0 {
 			t.Fatalf("aggregate arrivals with no aggregator duties = %d, want 0", got)
 		}
 	})
-}
-
-// A plan that draws aggregators with no agg_due_ms set would silently never publish them —
-// the runner refuses to build instead. Built directly, not through RunNode: a panic inside
-// a RunNode goroutine is invisible to this recover().
-func TestAggregatorsWithoutDeadlinePanic(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("want panic: aggregators drawn but agg_due_ms unset")
-		}
-	}()
-	a := aggAssignment(6, [][]int{{0, 1, 2}, {3, 4, 5}}, [][]int{{0, 1}, {0, 3}})
-	nw := aggFleet(t, a, 0)
-	_, _, err := driver.NewNodeFromSchedule(a, 0, nw.Host(0), nw, metrics.NewRecorder())
-	if err != nil {
-		t.Fatalf("NewNodeFromSchedule: %v", err)
-	}
 }

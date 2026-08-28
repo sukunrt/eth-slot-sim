@@ -50,9 +50,11 @@ func attachPeers(a *schedule.Assignment, nw *netsim.Netsim) {
 // runFleet runs one driver.RunNode goroutine per node and waits for them all, returning
 // the runStart they shared (programStart + startup) — the origin every publish-instant
 // assertion is relative to.
-func runFleet(t *testing.T, ctx context.Context, be driver.Backend,
+func runFleet(t *testing.T, be driver.Backend,
 	a *schedule.Assignment, tracer metrics.Tracer) time.Time {
 	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	programStart := time.Now()
 	var wg sync.WaitGroup
 	for i := range a.Params.N {
@@ -64,28 +66,4 @@ func runFleet(t *testing.T, ctx context.Context, be driver.Backend,
 	}
 	wg.Wait()
 	return programStart.Add(time.Duration(a.Run.StartupMs) * time.Millisecond)
-}
-
-type recvCall struct {
-	node, slot, origin int
-}
-
-// fakeTracer records calls; concurrency-safe (publish/receive fire from
-// separate goroutines).
-type fakeTracer struct {
-	mu    sync.Mutex
-	pubs  []recvCall // node field unused for publishes
-	recvs []recvCall
-}
-
-func (f *fakeTracer) OnPublish(id metrics.MsgID, _ bool, _ time.Time) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.pubs = append(f.pubs, recvCall{slot: id.Slot, origin: id.Origin})
-}
-
-func (f *fakeTracer) OnReceive(rcv int, id metrics.MsgID, _ time.Time) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.recvs = append(f.recvs, recvCall{rcv, id.Slot, id.Origin})
 }

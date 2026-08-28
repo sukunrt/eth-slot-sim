@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -124,9 +123,7 @@ func TestSegregatedFullRunOutputs(t *testing.T) {
 		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, Segregated: true, RoundAggFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 5)
+		s.run(t, 5)
 
 		// AC: unchanged under segregation — each slot's votes flood the global topic, all vote block.
 		assertACVoteCoverage(t, a, rec, 1)
@@ -221,9 +218,7 @@ func TestSegregatedRunDeterministic(t *testing.T) {
 			rec := metrics.NewRecorder()
 			dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, Segregated: true, RoundAggFraction: 67}
 			s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
-			s.run(t, ctx, 5)
+			s.run(t, 5)
 			for _, ar := range rec.Arrivals() {
 				keys = append(keys, fmt.Sprintf("%d,%d,%d,%d,%d",
 					ar.Node, ar.ID.Kind, ar.ID.Slot, ar.ID.Subnet, ar.ID.Attester))

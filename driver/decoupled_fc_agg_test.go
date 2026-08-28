@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"slices"
 	"sync"
 	"testing"
@@ -145,6 +144,8 @@ func assertFinalityAggregateCoverage(t *testing.T, a *schedule.Assignment, rec *
 // NON-member of the subnet it aggregates (vals 3 and 2 — hosts 3 and 2 sit on the opposite
 // partition), exercising the pre-join Subscribe path end-to-end. Measured on a settled finality
 // slot (1), so the aggregator's pre-join (at AC slot k−1+...) and cross-slot timer have run.
+// Publishes land at exactly finalitySlotStart(1) + fcAggFraction%·k·slotDur = runStart + 36s —
+// the deadline arithmetic, and the boundary-armed timer surviving the intervening endSlots.
 func TestDecoupledFinalityAggregateCoverageAndSize(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
@@ -152,9 +153,9 @@ func TestDecoupledFinalityAggregateCoverageAndSize(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := decoupledFCAggAssignment(8, 8, 2,
 			[][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, [][]int{{0, 3}, {1, 2}}, 5)
-		rec := metrics.NewRecorder()
+		rec, tr := metrics.NewRecorder(), &timeTracer{}
 		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, FCAggFraction: 50}
-		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
+		s := buildDecoupledScenario(t, a, 4*time.Second, nil, fanoutTracer{rec, tr}, 4, dc)
 
 		// Capture the wire size of each finality-slot-1 aggregate at node 4 (a non-aggregator that
 		// receives all of them on the global topic). Re-marshal the decoded message: proto3 is
@@ -176,9 +177,7 @@ func TestDecoupledFinalityAggregateCoverageAndSize(t *testing.T) {
 			orig(r)
 		}
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 5)
+		runStart := s.run(t, 5)
 
 		assertFinalityAggregateCoverage(t, a, rec, 1)
 
@@ -207,27 +206,8 @@ func TestDecoupledFinalityAggregateCoverageAndSize(t *testing.T) {
 				}
 			}
 		}
-	})
-}
 
-// Each finality-slot-1 aggregate publishes at exactly finalitySlotStart(1) + fcAggFraction%·k·slotDur
-// = runStart + (1·2·12s) + (50%·2·12s) = runStart + 36s — proving the deadline arithmetic and that
-// the aggregate timer (armed at the boundary, k/2 slots earlier) survived the intervening endSlots.
-func TestDecoupledFinalityAggregatePublishInstant(t *testing.T) {
-	if raceEnabled {
-		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
-	}
-	synctest.Test(t, func(t *testing.T) {
-		a := decoupledFCAggAssignment(8, 8, 2,
-			[][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, [][]int{{0, 3}, {1, 2}}, 5)
-		tr := &timeTracer{}
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, FCAggFraction: 50}
-		s := buildDecoupledScenario(t, a, 4*time.Second, nil, tr, 4, dc)
-
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runStart := s.run(t, ctx, 5)
-
+		// runStart + (1·2·12s) + (50%·2·12s) = runStart + 36s.
 		wantAt := runStart.Add(36 * time.Second)
 		aggs := 0
 		tr.mu.Lock()
@@ -269,9 +249,7 @@ func TestDecoupledFinalityAggregatePreJoin(t *testing.T) {
 			nd.Network = recorders[i]
 		}
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runStart := s.run(t, ctx, 5)
+		runStart := s.run(t, 5)
 
 		// Aggregator host 1 pre-joined extra subnet-0 members during the run; node 4 (a member
 		// of subnet 0, neither an aggregator nor a fan-out voter) dialed nothing during the run.

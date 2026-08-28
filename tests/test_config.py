@@ -26,19 +26,6 @@ def test_load_minimal(tmp_path):
     assert cfg.startup_seconds == 60  # default
 
 
-def test_unknown_key_is_rejected(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text("num_attestors: 8\n")
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_attestation_aggregate_defaults():
-    a = config.AttestationConfig()
-    assert a.target_aggregators == 16  # TARGET_AGGREGATORS_PER_COMMITTEE
-    assert a.aggregate_due_ms == 8000  # AGGREGATE_DUE (6667 bp of a 12 s slot)
-
-
 def test_attestation_loads_aggregate_overrides(tmp_path):
     p = tmp_path / "c.yaml"
     p.write_text(
@@ -51,16 +38,7 @@ def test_attestation_loads_aggregate_overrides(tmp_path):
     assert cfg.attestation.aggregate_due_ms == 9000
 
 
-# --- data columns -------------------------------------------------------------
-
-
-def test_data_columns_defaults():
-    dc = config.DataColumnsConfig()
-    assert dc.enabled is True
-    assert dc.num_columns == 128 and dc.blobs == 6 and dc.custody_floor == 8
-    assert dc.full_custody_fraction == 0.5 and dc.column_backbone_floor == 3
-    assert dc.per_subnet_floor == 0 and dc.verify_service_ms == 3
-    assert dc.verify_parallelism_super == 16 and dc.verify_parallelism_regular == 4
+# --- yaml helpers -------------------------------------------------------------
 
 
 def _columns_yaml(num_nodes, validators, super_frac, body="  num_columns: 32\n"):
@@ -74,54 +52,6 @@ def _columns_yaml(num_nodes, validators, super_frac, body="  num_columns: 32\n")
     )
 
 
-def test_data_columns_loads(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(_columns_yaml(20, 40, 0.25))
-    cfg = config.load_config(p)
-    assert cfg.data_columns.num_columns == 32 and cfg.data_columns.enabled is True
-
-
-def test_data_columns_require_supernodes(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(_columns_yaml(20, 40, 0.0))  # no supernodes ⇒ no backbone
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_data_columns_require_v_at_least_n(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(_columns_yaml(50, 40, 0.25))  # V=40 < N=50
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_data_columns_require_attestation(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(
-        "topology:\n  num_nodes: 20\n  super_node_fraction: 0.25\n"
-        "data_columns:\n  num_columns: 32\n"
-    )
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_data_columns_disabled_skips_validation(tmp_path):
-    # enabled=False ⇒ the column requirements (supernodes, V≥N, attestation) don't apply.
-    p = tmp_path / "c.yaml"
-    p.write_text("topology:\n  num_nodes: 20\ndata_columns:\n  enabled: false\n")
-    cfg = config.load_config(p)
-    assert cfg.data_columns.enabled is False
-
-
-# --- sync committee -----------------------------------------------------------
-
-
-def test_sync_defaults():
-    sc = config.SyncConfig()
-    assert sc.enabled is True
-    assert sc.size == 512 and sc.subnets == 4 and sc.target_aggregators == 16
-
-
 def _sync_yaml(num_nodes, validators, body="  size: 8\n  subnets: 2\n", attest="  enabled: true\n"):
     return (
         "topology:\n"
@@ -130,62 +60,6 @@ def _sync_yaml(num_nodes, validators, body="  size: 8\n  subnets: 2\n", attest="
         f"  validators: {validators}\n" + attest
         + "sync:\n" + body
     )
-
-
-def test_sync_loads(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(_sync_yaml(16, 16))
-    cfg = config.load_config(p)
-    assert cfg.sync.size == 8 and cfg.sync.subnets == 2 and cfg.sync.enabled is True
-
-
-def test_sync_requires_attestation(tmp_path):
-    # sync reuses the attestation deadlines, so the attestation block must be present.
-    p = tmp_path / "c.yaml"
-    p.write_text("topology:\n  num_nodes: 16\nsync:\n  size: 8\n  subnets: 2\n")
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_sync_allows_attestation_disabled(tmp_path):
-    # A sync run with attestations off is allowed (disseminate+measure sync, no attestations).
-    p = tmp_path / "c.yaml"
-    p.write_text(_sync_yaml(16, 16, attest="  enabled: false\n"))
-    cfg = config.load_config(p)
-    assert cfg.sync.enabled is True and cfg.attestation.enabled is False
-
-
-def test_sync_size_exceeds_n_raises(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(_sync_yaml(16, 16, "  size: 20\n  subnets: 2\n"))
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_sync_subnets_exceed_size_raises(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(_sync_yaml(16, 16, "  size: 4\n  subnets: 8\n"))
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_sync_disabled_skips_validation(tmp_path):
-    # enabled=False ⇒ sync requirements (attestation present, size≤N) don't apply.
-    p = tmp_path / "c.yaml"
-    p.write_text("topology:\n  num_nodes: 16\nsync:\n  enabled: false\n  size: 99\n  subnets: 2\n")
-    cfg = config.load_config(p)
-    assert cfg.sync.enabled is False
-
-
-# --- decoupled consensus ------------------------------------------------------
-
-
-def test_decoupled_defaults():
-    dc = config.DecoupledConsensusConfig()
-    assert dc.enabled is True
-    assert dc.ac_vote_size == 512 and dc.ac_slots_per_finality_slot == 10
-    assert dc.fs_subnets == 40 and dc.fs_aggregators == 16
-    assert dc.finality_slot_aggregation_fraction == 50 and dc.fc_vote_offset_ms == 1000
 
 
 def _decoupled_yaml(num_nodes=16, validators=32, super_frac=0.5, dc_body=None,
@@ -206,6 +80,38 @@ def _decoupled_yaml(num_nodes=16, validators=32, super_frac=0.5, dc_body=None,
     )
 
 
+def _segregated_body(extra=""):
+    return (
+        "  ac_vote_size: 8\n  ac_slots_per_finality_slot: 2\n  fs_subnets: 2\n  fs_aggregators: 2\n"
+        "  validator_segregation: true\n" + extra
+    )
+
+
+# --- loads tests (parsed values) ----------------------------------------------
+
+
+def test_data_columns_loads(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text(_columns_yaml(20, 40, 0.25))
+    cfg = config.load_config(p)
+    assert cfg.data_columns.num_columns == 32 and cfg.data_columns.enabled is True
+
+
+def test_sync_loads(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text(_sync_yaml(16, 16))
+    cfg = config.load_config(p)
+    assert cfg.sync.size == 8 and cfg.sync.subnets == 2 and cfg.sync.enabled is True
+
+
+def test_sync_allows_attestation_disabled(tmp_path):
+    # A sync run with attestations off is allowed (disseminate+measure sync, no attestations).
+    p = tmp_path / "c.yaml"
+    p.write_text(_sync_yaml(16, 16, attest="  enabled: false\n"))
+    cfg = config.load_config(p)
+    assert cfg.sync.enabled is True and cfg.attestation.enabled is False
+
+
 def test_decoupled_loads(tmp_path):
     p = tmp_path / "c.yaml"
     p.write_text(_decoupled_yaml())
@@ -214,134 +120,12 @@ def test_decoupled_loads(tmp_path):
     assert cfg.decoupled_consensus.ac_vote_size == 8 and cfg.decoupled_consensus.fs_subnets == 2
 
 
-def test_decoupled_requires_attestation_block(tmp_path):
-    # decoupled reuses attestation V + attestation_due_ms, so the block must be present.
-    p = tmp_path / "c.yaml"
-    p.write_text(
-        "topology:\n  num_nodes: 16\n  super_node_fraction: 0.5\n"
-        "data_columns:\n  num_columns: 8\n"
-        "decoupled_consensus:\n  ac_vote_size: 8\n  fs_subnets: 2\n"
-    )
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_decoupled_requires_columns_enabled(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(_decoupled_yaml(columns=""))  # no data_columns block
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_decoupled_requires_supernodes(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(_decoupled_yaml(super_frac=0.0))
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_decoupled_requires_v_at_least_n(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(_decoupled_yaml(num_nodes=50, validators=40))  # V < N
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_decoupled_ac_vote_size_exceeds_v_raises(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(_decoupled_yaml(dc_body="  ac_vote_size: 99\n  fs_subnets: 2\n"))
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_decoupled_fs_subnets_exceeds_n_raises(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(_decoupled_yaml(dc_body="  ac_vote_size: 8\n  fs_subnets: 99\n"))
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_decoupled_rejects_attestation_emit(tmp_path):
-    # decoupled replaces attestations; the old attestation emit must be off.
-    p = tmp_path / "c.yaml"
-    p.write_text(_decoupled_yaml(attest_enabled=True))
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_decoupled_rejects_sync(tmp_path):
-    # decoupled and sync are mutually exclusive (both replace the finality/attestation phases).
-    p = tmp_path / "c.yaml"
-    p.write_text(_decoupled_yaml(extra="sync:\n  size: 8\n  subnets: 2\n"))
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_decoupled_vote_offset_must_precede_aggregation(tmp_path):
-    # fc_vote_offset_ms must be < finality_slot_aggregation_fraction% · k · slot (votes precede agg).
-    body = (
-        "  ac_vote_size: 8\n  ac_slots_per_finality_slot: 2\n  fs_subnets: 2\n  fs_aggregators: 2\n"
-        "  finality_slot_aggregation_fraction: 50\n  fc_vote_offset_ms: 20000\n"  # 20s > 50%·2·12s=12s
-    )
-    p = tmp_path / "c.yaml"
-    p.write_text(_decoupled_yaml(dc_body=body))
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_decoupled_disabled_skips_validation(tmp_path):
-    # enabled=False ⇒ decoupled requirements don't apply.
-    p = tmp_path / "c.yaml"
-    p.write_text("topology:\n  num_nodes: 16\ndecoupled_consensus:\n  enabled: false\n  fs_subnets: 99\n")
-    cfg = config.load_config(p)
-    assert cfg.decoupled_consensus.enabled is False
-
-
-# --- validator segregation ----------------------------------------------------
-
-
-def _segregated_body(extra=""):
-    return (
-        "  ac_vote_size: 8\n  ac_slots_per_finality_slot: 2\n  fs_subnets: 2\n  fs_aggregators: 2\n"
-        "  validator_segregation: true\n" + extra
-    )
-
-
-def test_segregation_defaults():
-    dc = config.DecoupledConsensusConfig()
-    assert dc.validator_segregation is False
-    assert dc.round_aggregation_fraction == 67
-
-
 def test_segregated_loads(tmp_path):
     p = tmp_path / "c.yaml"
     p.write_text(_decoupled_yaml(dc_body=_segregated_body()))
     cfg = config.load_config(p)
     assert cfg.decoupled_consensus.validator_segregation is True
     assert cfg.decoupled_consensus.round_aggregation_fraction == 67
-
-
-def test_segregation_requires_enabled(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(_decoupled_yaml(dc_body="  enabled: false\n" + _segregated_body()))
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
-def test_round_fraction_bounds(tmp_path):
-    for frac in (0, 100):
-        p = tmp_path / "c.yaml"
-        p.write_text(_decoupled_yaml(dc_body=_segregated_body(f"  round_aggregation_fraction: {frac}\n")))
-        with pytest.raises(Exception):
-            config.load_config(p)
-
-
-def test_vote_offset_must_precede_round_deadline(tmp_path):
-    # Per-AC-slot bound: fc_vote_offset_ms < round_aggregation_fraction% · slot (67%·12s = 8040ms).
-    p = tmp_path / "c.yaml"
-    p.write_text(_decoupled_yaml(dc_body=_segregated_body("  fc_vote_offset_ms: 9000\n")))
-    with pytest.raises(Exception):
-        config.load_config(p)
 
 
 def test_base_fraction_ignored_when_segregated(tmp_path):
@@ -353,20 +137,6 @@ def test_base_fraction_ignored_when_segregated(tmp_path):
     )
     cfg = config.load_config(p)
     assert cfg.decoupled_consensus.validator_segregation is True
-
-
-def test_validator_distribution_tiered_needs_supers(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(
-        "topology:\n"
-        "  num_nodes: 12\n"
-        "attestation:\n"
-        "  enabled: false\n"
-        "validator_distribution:\n"
-        "  type: tiered\n"
-    )
-    with pytest.raises(ValueError, match="super_node_fraction"):
-        config.load_config(p)
 
 
 def test_validator_distribution_tiered_loads_with_defaults(tmp_path):
@@ -386,37 +156,6 @@ def test_validator_distribution_tiered_loads_with_defaults(tmp_path):
     assert (vd.super.min, vd.super.max, vd.super.mean) == (1, 1000, 200.0)
 
 
-def test_validator_distribution_explicit_checks_length(tmp_path):
-    p = tmp_path / "c.yaml"
-    p.write_text(
-        "topology:\n"
-        "  num_nodes: 12\n"
-        "attestation:\n"
-        "  enabled: false\n"
-        "validator_distribution:\n"
-        "  type: explicit\n"
-        "  counts: [1, 2, 3]\n"
-    )
-    with pytest.raises(ValueError, match="length num_nodes"):
-        config.load_config(p)
-
-
-# --- partial-message transport --------------------------------------------------
-
-
-def test_partial_transport_defaults():
-    a = config.AttestationConfig()
-    assert a.transport == "classic"
-    assert a.partial is None
-    p = config.PartialConfig()
-    assert p.publish_interval_ms == 20
-    assert p.max_peers_per_attestation == 0  # 0 ⇒ 2·D
-    assert p.max_iwant_per_position == 10
-    assert p.attestation_data_size == 128
-    assert p.signature_size == 96
-    assert p.disable_metadata_gossip is False
-
-
 def test_partial_transport_loads(tmp_path):
     p = tmp_path / "c.yaml"
     p.write_text(
@@ -430,17 +169,6 @@ def test_partial_transport_loads(tmp_path):
     assert cfg.attestation.partial.signature_size == 48
 
 
-def test_partial_transport_needs_a_phase(tmp_path):
-    # The transport carries attestation-class floods: it needs attestations or decoupled on.
-    p = tmp_path / "c.yaml"
-    p.write_text(
-        "topology:\n  num_nodes: 8\n"
-        "attestation:\n  enabled: false\n  validators: 16\n  transport: partial\n"
-    )
-    with pytest.raises(Exception):
-        config.load_config(p)
-
-
 def test_partial_transport_with_decoupled(tmp_path):
     # Decoupled on (attestations replaced): partial governs the finality votes.
     p = tmp_path / "c.yaml"
@@ -450,14 +178,141 @@ def test_partial_transport_with_decoupled(tmp_path):
     assert cfg.attestation.transport == "partial"
 
 
-def test_partial_block_rejects_unknown_keys(tmp_path):
+# --- pure model defaults ------------------------------------------------------
+
+
+@pytest.mark.parametrize("factory,want", [
+    pytest.param(config.AttestationConfig,
+                 {"target_aggregators": 16,  # TARGET_AGGREGATORS_PER_COMMITTEE
+                  "aggregate_due_ms": 8000},  # AGGREGATE_DUE (6667 bp of a 12 s slot)
+                 id="attestation_aggregate"),
+    pytest.param(config.DataColumnsConfig,
+                 {"enabled": True, "num_columns": 128, "blobs": 6, "custody_floor": 8,
+                  "full_custody_fraction": 0.5, "column_backbone_floor": 3,
+                  "per_subnet_floor": 0, "verify_service_ms": 3,
+                  "verify_parallelism_super": 16, "verify_parallelism_regular": 4},
+                 id="data_columns"),
+    pytest.param(config.SyncConfig,
+                 {"enabled": True, "size": 512, "subnets": 4, "target_aggregators": 16},
+                 id="sync"),
+    pytest.param(config.DecoupledConsensusConfig,
+                 {"enabled": True, "ac_vote_size": 512, "ac_slots_per_finality_slot": 10,
+                  "fs_subnets": 40, "fs_aggregators": 16,
+                  "finality_slot_aggregation_fraction": 50, "fc_vote_offset_ms": 1000},
+                 id="decoupled"),
+    pytest.param(config.DecoupledConsensusConfig,
+                 {"validator_segregation": False, "round_aggregation_fraction": 67},
+                 id="segregation"),
+    pytest.param(config.AttestationConfig,
+                 {"transport": "classic", "partial": None},
+                 id="partial_transport"),
+    pytest.param(config.PartialConfig,
+                 {"publish_interval_ms": 20,
+                  "max_peers_per_attestation": 0,  # 0 ⇒ 2·D
+                  "max_iwant_per_position": 10, "attestation_data_size": 128,
+                  "signature_size": 96, "disable_metadata_gossip": False},
+                 id="partial"),
+])
+def test_model_defaults(factory, want):
+    m = factory()
+    for field, value in want.items():
+        assert getattr(m, field) == value, field
+
+
+# --- enabled=False skips the phase's validation -------------------------------
+
+
+@pytest.mark.parametrize("yaml_body,attr", [
+    pytest.param("topology:\n  num_nodes: 20\ndata_columns:\n  enabled: false\n",
+                 "data_columns", id="data_columns"),
+    pytest.param("topology:\n  num_nodes: 16\nsync:\n  enabled: false\n  size: 99\n  subnets: 2\n",
+                 "sync", id="sync"),
+    pytest.param("topology:\n  num_nodes: 16\n"
+                 "decoupled_consensus:\n  enabled: false\n  fs_subnets: 99\n",
+                 "decoupled_consensus", id="decoupled"),
+])
+def test_disabled_skips_validation(tmp_path, yaml_body, attr):
     p = tmp_path / "c.yaml"
-    p.write_text(
-        "topology:\n  num_nodes: 8\n"
-        "attestation:\n  validators: 16\n  transport: partial\n"
-        "  partial:\n    bogus_knob: 1\n"
-    )
-    with pytest.raises(Exception):
+    p.write_text(yaml_body)
+    cfg = config.load_config(p)
+    assert getattr(cfg, attr).enabled is False
+
+
+# --- invalid configs raise ----------------------------------------------------
+
+_VOTE_OFFSET_BODY = (
+    "  ac_vote_size: 8\n  ac_slots_per_finality_slot: 2\n  fs_subnets: 2\n  fs_aggregators: 2\n"
+    "  finality_slot_aggregation_fraction: 50\n  fc_vote_offset_ms: 20000\n"  # 20s > 50%·2·12s=12s
+)
+
+_RAISE_CASES = [
+    pytest.param("num_attestors: 8\n", None, id="unknown_key_is_rejected"),
+    # no supernodes ⇒ no backbone
+    pytest.param(_columns_yaml(20, 40, 0.0), None, id="data_columns_require_supernodes"),
+    # V=40 < N=50
+    pytest.param(_columns_yaml(50, 40, 0.25), None, id="data_columns_require_v_at_least_n"),
+    pytest.param("topology:\n  num_nodes: 20\n  super_node_fraction: 0.25\n"
+                 "data_columns:\n  num_columns: 32\n",
+                 None, id="data_columns_require_attestation"),
+    # sync reuses the attestation deadlines, so the attestation block must be present.
+    pytest.param("topology:\n  num_nodes: 16\nsync:\n  size: 8\n  subnets: 2\n",
+                 None, id="sync_requires_attestation"),
+    pytest.param(_sync_yaml(16, 16, "  size: 20\n  subnets: 2\n"),
+                 None, id="sync_size_exceeds_n_raises"),
+    pytest.param(_sync_yaml(16, 16, "  size: 4\n  subnets: 8\n"),
+                 None, id="sync_subnets_exceed_size_raises"),
+    pytest.param(_decoupled_yaml(columns=""), None, id="decoupled_requires_columns_enabled"),
+    pytest.param(_decoupled_yaml(dc_body="  ac_vote_size: 99\n  fs_subnets: 2\n"),
+                 None, id="decoupled_ac_vote_size_exceeds_v_raises"),
+    pytest.param(_decoupled_yaml(dc_body="  ac_vote_size: 8\n  fs_subnets: 99\n"),
+                 None, id="decoupled_fs_subnets_exceeds_n_raises"),
+    # decoupled replaces attestations; the old attestation emit must be off.
+    pytest.param(_decoupled_yaml(attest_enabled=True),
+                 None, id="decoupled_rejects_attestation_emit"),
+    # decoupled and sync are mutually exclusive (both replace the finality/attestation phases).
+    pytest.param(_decoupled_yaml(extra="sync:\n  size: 8\n  subnets: 2\n"),
+                 None, id="decoupled_rejects_sync"),
+    # fc_vote_offset_ms must be < finality_slot_aggregation_fraction% · k · slot.
+    pytest.param(_decoupled_yaml(dc_body=_VOTE_OFFSET_BODY),
+                 None, id="decoupled_vote_offset_must_precede_aggregation"),
+    pytest.param(_decoupled_yaml(dc_body="  enabled: false\n" + _segregated_body()),
+                 None, id="segregation_requires_enabled"),
+    pytest.param(_decoupled_yaml(dc_body=_segregated_body("  round_aggregation_fraction: 0\n")),
+                 None, id="round_fraction_bounds_0"),
+    pytest.param(_decoupled_yaml(dc_body=_segregated_body("  round_aggregation_fraction: 100\n")),
+                 None, id="round_fraction_bounds_100"),
+    # Per-AC-slot bound: fc_vote_offset_ms < round_aggregation_fraction% · slot (67%·12s = 8040ms).
+    pytest.param(_decoupled_yaml(dc_body=_segregated_body("  fc_vote_offset_ms: 9000\n")),
+                 None, id="vote_offset_must_precede_round_deadline"),
+    pytest.param("topology:\n"
+                 "  num_nodes: 12\n"
+                 "attestation:\n"
+                 "  enabled: false\n"
+                 "validator_distribution:\n"
+                 "  type: tiered\n",
+                 "super_node_fraction", id="validator_distribution_tiered_needs_supers"),
+    pytest.param("topology:\n"
+                 "  num_nodes: 12\n"
+                 "attestation:\n"
+                 "  enabled: false\n"
+                 "validator_distribution:\n"
+                 "  type: explicit\n"
+                 "  counts: [1, 2, 3]\n",
+                 "length num_nodes", id="validator_distribution_explicit_checks_length"),
+    # The transport carries attestation-class floods: it needs attestations or decoupled on.
+    pytest.param("topology:\n  num_nodes: 8\n"
+                 "attestation:\n  enabled: false\n  validators: 16\n  transport: partial\n",
+                 None, id="partial_transport_needs_a_phase"),
+    pytest.param("topology:\n  num_nodes: 8\n"
+                 "attestation:\n  validators: 16\n  transport: partial\n"
+                 "  partial:\n    bogus_knob: 1\n",
+                 None, id="partial_block_rejects_unknown_keys"),
+]
+
+
+@pytest.mark.parametrize("yaml_body,match", _RAISE_CASES)
+def test_invalid_config_raises(tmp_path, yaml_body, match):
+    p = tmp_path / "c.yaml"
+    p.write_text(yaml_body)
+    with pytest.raises(Exception, match=match):  # match=None means no filtering
         config.load_config(p)
-
-

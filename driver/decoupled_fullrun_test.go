@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -95,9 +94,7 @@ func TestDecoupledFullRunOutputs(t *testing.T) {
 		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, FCAggFraction: 50}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 5)
+		s.run(t, 5)
 
 		// AC: each slot's votes flood the global topic (N−1 each), and with block + all custody
 		// columns in time, all vote block.
@@ -170,9 +167,7 @@ func TestDecoupledRunDeterministic(t *testing.T) {
 			rec := metrics.NewRecorder()
 			dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, FCAggFraction: 50}
 			s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
-			s.run(t, ctx, 5)
+			s.run(t, 5)
 			for _, ar := range rec.Arrivals() {
 				keys = append(keys, fmt.Sprintf("%d,%d,%d,%d,%d",
 					ar.Node, ar.ID.Kind, ar.ID.Slot, ar.ID.Subnet, ar.ID.Attester))

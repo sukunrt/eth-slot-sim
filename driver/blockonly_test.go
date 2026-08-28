@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -25,9 +24,7 @@ func TestBlockOnlyKeepsScheduleDropsAttestations(t *testing.T) {
 		})
 
 		tr := &timeTracer{}
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runFleet(t, ctx, nw, a, tr)
+		runFleet(t, nw, a, tr)
 
 		tr.mu.Lock()
 		defer tr.mu.Unlock()

@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"maps"
 	"testing"
 	"testing/synctest"
@@ -38,9 +37,7 @@ func TestBlockProposerFollowsSchedule(t *testing.T) {
 		tr := &timeTracer{}
 		s := buildScenario(t, a, 4*time.Second, nil, tr, 3)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runStart := s.run(t, ctx, 2)
+		runStart := s.run(t, 2)
 
 		tr.mu.Lock()
 		defer tr.mu.Unlock()
@@ -90,9 +87,7 @@ func TestBlockPublishJitterWindow(t *testing.T) {
 			attachPeers(a, nw)
 
 			tr := &timeTracer{}
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
-			runStart := runFleet(t, ctx, nw, a, tr)
+			runStart := runFleet(t, nw, a, tr)
 
 			tr.mu.Lock()
 			defer tr.mu.Unlock()

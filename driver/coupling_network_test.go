@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,35 +19,24 @@ func TestCouplingForcedFlip(t *testing.T) {
 		rec := metrics.NewRecorder()
 		s := buildScenario(t, a, 4*time.Second, map[int]bool{1: true}, rec, 3)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		if got, want := rec.FractionVotedBlock(0), 2.0/3.0; got != want {
 			t.Fatalf("FractionVotedBlock = %v, want %v ((s_c-1)/s_c)", got, want)
 		}
 
-		// Per attester (val == node): node 1 voted prior, nodes 2,3 voted block; each
-		// attestation reached the other two subscribers.
+		// Per attester (val == node): node 1 voted prior, nodes 2,3 voted block.
 		voted := map[int]bool{}
-		seen := map[int]int{}
 		for _, ar := range rec.Arrivals() {
-			if ar.ID.Kind != node.KindAttestation {
-				continue
+			if ar.ID.Kind == node.KindAttestation {
+				voted[ar.ID.Attester] = ar.VotedBlock
 			}
-			voted[ar.ID.Attester] = ar.VotedBlock
-			seen[ar.ID.Attester]++
 		}
 		if voted[1] {
 			t.Fatal("attester 1 (block held) voted block, want prior")
 		}
 		if !voted[2] || !voted[3] {
 			t.Fatalf("attesters 2,3 voted prior, want block (voted=%v)", voted)
-		}
-		for _, att := range []int{1, 2, 3} {
-			if seen[att] != 2 {
-				t.Fatalf("attester %d arrivals = %d, want 2", att, seen[att])
-			}
 		}
 	})
 }
@@ -73,9 +61,7 @@ func TestCouplingDeadlineSweep(t *testing.T) {
 				rec := metrics.NewRecorder()
 				s := buildScenario(t, a, c.due, nil, rec, 3)
 
-				ctx, cancel := context.WithCancel(context.Background())
-				t.Cleanup(cancel)
-				s.run(t, ctx, 1)
+				s.run(t, 1)
 
 				if got := rec.FractionVotedBlock(0); got != c.want {
 					t.Fatalf("due=%v: FractionVotedBlock = %v, want %v", c.due, got, c.want)

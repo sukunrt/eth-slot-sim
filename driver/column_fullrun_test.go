@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -22,9 +21,7 @@ func TestColumnFullRunOutputs(t *testing.T) {
 		a := genColumnAssignment(16, 16, 4, []int{0, 1, 2}, 42)
 		rec := metrics.NewRecorder()
 		s := buildScenario(t, a, 4*time.Second, nil, rec, 5) // peersP=5 forces relay
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		assertColumnCoverageNoLeakage(t, a, rec, 0)
 
@@ -68,9 +65,7 @@ func TestColumnGateOutcomeSummary(t *testing.T) {
 		s := buildScenario(t, a, 4*time.Second, nil, rec, 3)
 		dropColumnTo(s, 1, 0)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		custody := map[int][]int{}
 		for nd := range a.Params.N {
@@ -81,6 +76,18 @@ func TestColumnGateOutcomeSummary(t *testing.T) {
 		}
 		if got, want := rec.FractionVotedBlock(0), 2.0/3.0; got != want {
 			t.Fatalf("FractionVotedBlock = %v, want %v", got, want)
+		}
+		voted := map[int]bool{}
+		for _, ar := range rec.Arrivals() {
+			if ar.ID.Kind == node.KindAttestation {
+				voted[ar.ID.Attester] = ar.VotedBlock
+			}
+		}
+		if voted[1] {
+			t.Fatal("attester 1 (custody column held back) voted block, want prior head")
+		}
+		if !voted[2] || !voted[3] {
+			t.Fatalf("attesters 2,3 voted prior, want block (voted=%v)", voted)
 		}
 	})
 }

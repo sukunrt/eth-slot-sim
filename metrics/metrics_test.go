@@ -35,47 +35,54 @@ func TestPercentile(t *testing.T) {
 	}
 }
 
-func TestRecorderDelay(t *testing.T) {
+// The Recorder's core: arrivals join their publish on MsgID, carrying identity, per-node
+// delay, and the publisher's vote. AggregateID's literal shape pins the aggregator-in-
+// Attester, Origin: -1 convention.
+func TestRecorderJoinsPublishAndReceive(t *testing.T) {
 	r := NewRecorder()
 	t0 := time.Unix(1000, 0)
+	aggID := AggregateID(2, 5, 7) // slot2 subnet5 aggregator-node7
+	if want := (MsgID{node.KindAggregate, node.Identity{Slot: 2, Subnet: 5, Attester: 7, Origin: -1}}); aggID != want {
+		t.Fatalf("AggregateID = %+v, want %+v", aggID, want)
+	}
 	r.OnPublish(BlockID(1, 0), false, t0)
+	r.OnPublish(AttestID(1, 3, 7, 5), true, t0) // slot1 subnet3 attester7 origin5, voted block
+	r.OnPublish(aggID, false, t0)
 	r.OnReceive(1, BlockID(1, 0), t0.Add(5*time.Millisecond))
 	r.OnReceive(2, BlockID(1, 0), t0.Add(12*time.Millisecond))
-
-	arr := r.Arrivals()
-	if len(arr) != 2 {
-		t.Fatalf("got %d arrivals, want 2", len(arr))
-	}
-	byNode := map[int]time.Duration{}
-	for _, a := range arr {
-		if a.ID.Kind != node.KindBlock || a.ID.Slot != 1 || a.ID.Origin != 0 {
-			t.Fatalf("arrival id = %+v, want block slot1 origin0", a.ID)
-		}
-		byNode[a.Node] = a.Delay
-	}
-	if byNode[1] != 5*time.Millisecond || byNode[2] != 12*time.Millisecond {
-		t.Fatalf("delays = %v, want node1=5ms node2=12ms", byNode)
-	}
-}
-
-// An attestation arrival carries its identity (subnet, attester) and the publisher's
-// vote (joined from the publish record).
-func TestRecorderAttestationVote(t *testing.T) {
-	r := NewRecorder()
-	t0 := time.Unix(1000, 0)
-	r.OnPublish(AttestID(1, 3, 7, 5), true, t0) // slot1 subnet3 attester7 origin5, voted block
 	r.OnReceive(9, AttestID(1, 3, 7, 5), t0.Add(2*time.Millisecond))
+	r.OnReceive(9, aggID, t0.Add(4*time.Millisecond))
 
 	arr := r.Arrivals()
-	if len(arr) != 1 {
-		t.Fatalf("got %d arrivals, want 1", len(arr))
+	if len(arr) != 4 {
+		t.Fatalf("got %d arrivals, want 4", len(arr))
 	}
-	a := arr[0]
-	if a.ID.Kind != node.KindAttestation || a.ID.Subnet != 3 || a.ID.Attester != 7 || a.ID.Origin != 5 {
-		t.Fatalf("arrival id = %+v, want attestation subnet3 attester7 origin5", a.ID)
+	blockDelay := map[int]time.Duration{}
+	for _, a := range arr {
+		switch a.ID.Kind {
+		case node.KindBlock:
+			if a.ID.Slot != 1 || a.ID.Origin != 0 {
+				t.Fatalf("arrival id = %+v, want block slot1 origin0", a.ID)
+			}
+			blockDelay[a.Node] = a.Delay
+		case node.KindAttestation:
+			if a.ID.Subnet != 3 || a.ID.Attester != 7 || a.ID.Origin != 5 {
+				t.Fatalf("arrival id = %+v, want attestation subnet3 attester7 origin5", a.ID)
+			}
+			if !a.VotedBlock {
+				t.Fatal("VotedBlock = false, want true (joined from publish)")
+			}
+		case node.KindAggregate:
+			if a.ID != aggID || a.Delay != 4*time.Millisecond {
+				t.Fatalf("arrival = %+v, want aggregate subnet5 aggregator7 delay4ms", a)
+			}
+		}
 	}
-	if !a.VotedBlock {
-		t.Fatal("VotedBlock = false, want true (joined from publish)")
+	if blockDelay[1] != 5*time.Millisecond || blockDelay[2] != 12*time.Millisecond {
+		t.Fatalf("delays = %v, want node1=5ms node2=12ms", blockDelay)
+	}
+	if r.Orphans() != 0 {
+		t.Fatalf("orphans = %d, want 0", r.Orphans())
 	}
 }
 
@@ -145,32 +152,6 @@ func TestRecorderFinalityCoverageAtDeadline(t *testing.T) {
 	r.OnReceive(1, FinalityVoteID(1, 0, 10, 0), t0.Add(5*time.Second)) // after the 4 s deadline
 	if got, want := r.FinalityCoverageAtDeadline(1, 0, []int{0, 1}, 4*time.Second), 0.5; got != want {
 		t.Fatalf("FinalityCoverageAtDeadline = %v, want %v (1 of 2 vote→aggregator pairs in time)", got, want)
-	}
-}
-
-// An aggregate's identity is (slot, subnet, aggregator) — the aggregator node (in Attester)
-// makes each aggregator's aggregate distinct (no dedup). Delay joins to the publish record.
-func TestRecorderAggregate(t *testing.T) {
-	r := NewRecorder()
-	t0 := time.Unix(1000, 0)
-	id := AggregateID(2, 5, 7) // slot2 subnet5 aggregator-node7
-	want := MsgID{node.KindAggregate, node.Identity{Slot: 2, Subnet: 5, Attester: 7, Origin: -1}}
-	if id != want {
-		t.Fatalf("AggregateID = %+v, want %+v", id, want)
-	}
-	r.OnPublish(id, false, t0)
-	r.OnReceive(9, id, t0.Add(4*time.Millisecond))
-
-	arr := r.Arrivals()
-	if len(arr) != 1 {
-		t.Fatalf("got %d arrivals, want 1", len(arr))
-	}
-	if a := arr[0]; a.ID.Kind != node.KindAggregate || a.ID.Subnet != 5 ||
-		a.ID.Attester != 7 || a.Delay != 4*time.Millisecond {
-		t.Fatalf("arrival = %+v, want aggregate subnet5 aggregator7 delay4ms", a)
-	}
-	if r.Orphans() != 0 {
-		t.Fatalf("orphans = %d, want 0", r.Orphans())
 	}
 }
 

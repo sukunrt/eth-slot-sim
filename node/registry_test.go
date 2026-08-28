@@ -98,8 +98,8 @@ func TestPartialKindFor(t *testing.T) {
 	for _, topic := range []string{
 		validator.BlockTopic,
 		validator.AggregateTopic,
-		validator.ColumnTopic(2),                  // a non-partial prefix family
-		validator.AvailabilityVoteTopic,           // AC votes stay classic (locked)
+		validator.ColumnTopic(2),                          // a non-partial prefix family
+		validator.AvailabilityVoteTopic,                   // AC votes stay classic (locked)
 		validator.AttestationTopicPrefix + "x/ssz_snappy", // malformed subnet
 		"/unknown/topic",
 	} {

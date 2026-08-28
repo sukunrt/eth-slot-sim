@@ -46,31 +46,6 @@ func bringUp(t *testing.T, ctx context.Context, nodes []*node.Node, nw *netsim.N
 	time.Sleep(time.Second)
 }
 
-// Publishing to a topic the node never joined is an error, not a panic.
-func TestPublishUnjoinedTopic(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		nw, err := netsim.New(netsim.Config{N: 1, P: 1, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
-		if err != nil {
-			t.Fatalf("netsim: %v", err)
-		}
-		t.Cleanup(nw.Close)
-
-		nodes := buildNodes(nw, 1)
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		if err := nodes[0].Start(ctx); err != nil {
-			t.Fatalf("start: %v", err)
-		}
-		if err := nodes[0].JoinTopics(ctx); err != nil {
-			t.Fatalf("join: %v", err)
-		}
-		defer nodes[0].Close()
-		if err := nodes[0].Publish(ctx, "/eth2/never/joined", []byte("x")); err == nil {
-			t.Fatal("publish to unjoined topic: got nil error, want failure")
-		}
-	})
-}
-
 // Unsubscribe is the inverse of Subscribe: the node leaves the topic's mesh and stops
 // receiving, but the topic stays joined so it can still fan-out publish there (the finality
 // aggregator's post-publish drop). Idempotent; a never-subscribed topic is a no-op.

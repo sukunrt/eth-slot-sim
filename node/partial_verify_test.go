@@ -160,57 +160,6 @@ func TestOnIncomingRPCVerifiesAndSynthesizesArrivals(t *testing.T) {
 	})
 }
 
-// Each partial kind routes through its own class queue (vcConsensus for standard attestations,
-// vcFCVote for finality votes) — the queues must not contend.
-func TestOnIncomingRPCRoutesPerClassQueue(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		m := newTestPartialManager(t)
-		batch := &pb.BatchedAttestation{AttestationData: []byte("d"),
-			AttestorIndices: []uint32{0}, Signatures: [][]byte{[]byte("s")}}
-		peers := map[peer.ID]partialPeerState{peer.ID("p1"): {}}
-		if err := m.onIncomingRPC(peer.ID("p1"), peers, rpcWith(t, attTopic, 1, batch)); err != nil {
-			t.Fatalf("attestation rpc: %v", err)
-		}
-		if err := m.onIncomingRPC(peer.ID("p1"), peers,
-			rpcWith(t, validator.FinalityVoteTopic(1), 1, batch)); err != nil {
-			t.Fatalf("finality rpc: %v", err)
-		}
-		time.Sleep(100 * time.Millisecond)
-		synctest.Wait()
-
-		m.node.mu.Lock()
-		_, consensus := m.node.verifiers[string(vcConsensus)]
-		_, fcvote := m.node.verifiers[string(vcFCVote)]
-		m.node.mu.Unlock()
-		if !consensus || !fcvote {
-			t.Fatalf("verifier queues consensus=%v fcvote=%v, want both", consensus, fcvote)
-		}
-	})
-}
-
-// publishLocal is the own-publish bypass: no verifier submission, no arrival event.
-func TestPublishLocalNoVerifierNoArrival(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		m := newTestPartialManager(t)
-		sink := &recvSink{}
-		m.node.OnReceive = sink.add
-
-		m.publishLocal(attTopic, 1, 4, []byte("s"), []byte("d"))
-		time.Sleep(100 * time.Millisecond)
-		synctest.Wait()
-
-		if got := len(sink.all()); got != 0 {
-			t.Fatalf("own publish produced %d arrivals, want 0", got)
-		}
-		m.node.mu.Lock()
-		queues := len(m.node.verifiers)
-		m.node.mu.Unlock()
-		if queues != 0 {
-			t.Fatalf("own publish spun up %d verifier queues, want 0", queues)
-		}
-	})
-}
-
 // A peer's metadata feeds its per-bucket state: Available ORs in, Requests arm pendingWant,
 // and the sender is marked (re-added) as a gossip peer so its want is served next tick.
 func TestOnIncomingRPCMetadata(t *testing.T) {

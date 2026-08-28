@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"slices"
 	"sync"
 	"testing"
@@ -80,6 +79,8 @@ func assertRoundAggregateCoverage(t *testing.T, a *schedule.Assignment, rec *met
 // the subnet's whole draw count (here cell = 2 vs subnet total 4: a wrong source doubles the
 // bitfield). One aggregator per subnet is a NON-member (vals 3 and 2 — hosts on the opposite
 // partition), exercising the per-slot pre-join Subscribe. Measured on a settled slot (2).
+// Publishes land at exactly slotStart(2) + roundAggFraction%·slotDur = runStart + 24s + 8.04s —
+// the per-AC-slot deadline arithmetic (a per-fslot deadline would land at 67%·k·12s instead).
 func TestSegregatedRoundAggregateCoverageAndCellSize(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
@@ -88,9 +89,9 @@ func TestSegregatedRoundAggregateCoverageAndCellSize(t *testing.T) {
 		aggs := [][]int{{0, 3}, {1, 2}} // per subnet, drawn fresh-but-identical each slot
 		a := segregatedAggAssignment(8, 8, 2,
 			[][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, [][][]int{aggs, aggs, aggs, aggs, aggs}, 5)
-		rec := metrics.NewRecorder()
+		rec, tr := metrics.NewRecorder(), &timeTracer{}
 		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, Segregated: true, RoundAggFraction: 67}
-		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
+		s := buildDecoupledScenario(t, a, 4*time.Second, nil, fanoutTracer{rec, tr}, 4, dc)
 
 		// Capture the wire size of each slot-2 aggregate at node 4 (a non-aggregator member that
 		// receives all of them on the global topic); proto3 re-marshal is canonical.
@@ -110,9 +111,7 @@ func TestSegregatedRoundAggregateCoverageAndCellSize(t *testing.T) {
 			orig(r)
 		}
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 5)
+		runStart := s.run(t, 5)
 
 		assertRoundAggregateCoverage(t, a, rec, 2)
 		assertRoundAggregateCoverage(t, a, rec, 3) // the next round floods independently
@@ -144,27 +143,6 @@ func TestSegregatedRoundAggregateCoverageAndCellSize(t *testing.T) {
 				}
 			}
 		}
-	})
-}
-
-// Each slot-2 round aggregate publishes at exactly slotStart(2) + roundAggFraction%·slotDur =
-// runStart + 24s + 8.04s — the per-AC-slot deadline arithmetic (a per-fslot deadline would land
-// at 67%·k·12s instead).
-func TestSegregatedRoundAggregatePublishInstant(t *testing.T) {
-	if raceEnabled {
-		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
-	}
-	synctest.Test(t, func(t *testing.T) {
-		aggs := [][]int{{0, 3}, {1, 2}}
-		a := segregatedAggAssignment(8, 8, 2,
-			[][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, [][][]int{aggs, aggs, aggs, aggs, aggs}, 5)
-		tr := &timeTracer{}
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, Segregated: true, RoundAggFraction: 67}
-		s := buildDecoupledScenario(t, a, 4*time.Second, nil, tr, 4, dc)
-
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runStart := s.run(t, ctx, 5)
 
 		wantAt := runStart.Add(24*time.Second + 67*12*time.Second/100)
 		aggsSeen := 0
@@ -208,9 +186,7 @@ func TestSegregatedRoundAggregatePreJoin(t *testing.T) {
 			nd.Network = recorders[i]
 		}
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runStart := s.run(t, ctx, 5)
+		runStart := s.run(t, 5)
 
 		// Aggregator host 1 pre-joined extra subnet-0 members during slot 1 (the slot before its
 		// round); node 4 (a member, never an aggregator, votes only on its own subnet) dialed
@@ -261,9 +237,7 @@ func TestSegregatedConsecutiveRoundsSameSubnetKeepsSubscription(t *testing.T) {
 		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, Segregated: true, RoundAggFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 5)
+		s.run(t, 5)
 
 		// Host 1 holds EVERY subnet-0 vote of both rounds: slot 2 (round 0) and slot 3 (round 1).
 		// Slot 3's votes arrive AFTER slot 2's teardown fired — only the sparing keeps them coming.

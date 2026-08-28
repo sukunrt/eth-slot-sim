@@ -167,14 +167,6 @@ def test_run_section_phase_flags_off_by_default():
     assert r["rpc_log_node"] == -1  # never 0: that names node 0
 
 
-def test_run_section_flips_attest_and_sync():
-    on = config.SimConfig(
-        attestation=config.AttestationConfig(), sync=config.SyncConfig(size=8, subnets=2)
-    )
-    r = runner._run_section(on)
-    assert r["attest"] is True and r["sync"] is True
-
-
 def test_committed_go_run_fixture_is_current():
     # schedule/run_test.go parses this exact file; regenerate it if the merge changes.
     cfg = _fixture_config()

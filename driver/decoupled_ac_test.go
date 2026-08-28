@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -84,9 +83,7 @@ func TestDecoupledACVoteColumnGateFlip(t *testing.T) {
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 3, &driver.DecoupledParams{K: 1})
 		dropColumnTo(s, 1, 0) // voter 1 never completes custody (missing column 0)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		if got, want := rec.FractionVotedACVote(0), 2.0/3.0; got != want {
 			t.Fatalf("FractionVotedACVote = %v, want %v (voter 1 missing a custody column)", got, want)

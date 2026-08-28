@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -48,9 +47,7 @@ func TestAttestationsFireAtDeadline(t *testing.T) {
 		tr := &timeTracer{}
 		s := buildScenario(t, a, due, map[int]bool{1: true, 2: true, 3: true}, tr, 3)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runStart := s.run(t, ctx, 1)
+		runStart := s.run(t, 1)
 
 		tr.mu.Lock()
 		defer tr.mu.Unlock()

@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -40,9 +39,7 @@ func TestLargeBlockDisseminates(t *testing.T) {
 		attachPeers(a, nw)
 
 		rec := metrics.NewRecorder()
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runFleet(t, ctx, nw, a, rec)
+		runFleet(t, nw, a, rec)
 
 		if want := numSlots * (n - 1); len(rec.Arrivals()) != want {
 			t.Fatalf("1 MiB block: got %d arrivals, want %d — large block not disseminating "+
@@ -81,9 +78,7 @@ func TestNNodesCyclicDissemination(t *testing.T) {
 		attachPeers(a, nw)
 
 		rec := metrics.NewRecorder()
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runFleet(t, ctx, nw, a, rec)
+		runFleet(t, nw, a, rec)
 
 		arr := rec.Arrivals()
 

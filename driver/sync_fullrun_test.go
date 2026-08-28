@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -72,9 +71,7 @@ func TestSyncFullRunOutputs(t *testing.T) {
 		a := genSyncAssignment(16, 8, 2, 2, 42) // 8 members, 2 subnets (4 each), 2 aggregators/subnet
 		rec := metrics.NewRecorder()
 		nw := syncFullFleet(t, a, 6)
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runFleet(t, ctx, nw, a, rec)
+		runFleet(t, nw, a, rec)
 
 		assertSyncCoverageNoLeakage(t, a, rec, 0)
 		assertSyncContributionCoverage(t, a, rec, 0)
@@ -134,9 +131,7 @@ func TestSyncRunDeterministic(t *testing.T) {
 			a := genSyncAssignment(16, 8, 2, 2, 42)
 			rec := metrics.NewRecorder()
 			nw := syncFullFleet(t, a, 6)
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
-			runFleet(t, ctx, nw, a, rec)
+			runFleet(t, nw, a, rec)
 			for _, ar := range rec.Arrivals() {
 				keys = append(keys, fmt.Sprintf("%d,%d,%d,%d",
 					ar.Node, ar.ID.Kind, ar.ID.Subnet, ar.ID.Attester))

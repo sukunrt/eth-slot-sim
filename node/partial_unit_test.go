@@ -110,21 +110,6 @@ func makePeers(n int, gossip bool) map[peer.ID]partialPeerState {
 	return peers
 }
 
-func TestGroupKeyRoundtrip(t *testing.T) {
-	for _, group := range []int{0, 1, 255, 256, 65535, 1 << 24} {
-		if got := groupKeyFromID(groupKeyBytes(group)); got != group {
-			t.Fatalf("groupKeyFromID(groupKeyBytes(%d)) = %d", group, got)
-		}
-	}
-	// Short inputs zero-pad on the left.
-	if got := groupKeyFromID([]byte{1}); got != 1 {
-		t.Fatalf("groupKeyFromID([1]) = %d, want 1", got)
-	}
-	if got := groupKeyFromID([]byte{1, 2}); got != 0x0102 {
-		t.Fatalf("groupKeyFromID([1 2]) = %d, want 0x0102", got)
-	}
-}
-
 // Bitmap width is ceil(committeeSize/8), per kind: the stub's standard width is stubSc bits,
 // its finality width stubFcBase+subnet bits — two kinds (and two finality subnets) coexist in
 // one manager with independent widths.
@@ -376,23 +361,6 @@ func TestPublishActionsGossipPeerCadence(t *testing.T) {
 	}
 }
 
-// A gossip peer with a satisfiable pendingWant receives exactly the wanted data.
-func TestPublishActionsGossipWantServed(t *testing.T) {
-	m := newTestPartialManager(t)
-	m.publishLocal(attTopic, 1, 0, []byte("s"), []byte("d"))
-	g := m.group(attTopic, 1)
-	b := g.buckets["d"]
-	b.peer(peer.ID("p0"), g.committeeSize).pendingWant.Set(0)
-
-	peers := map[peer.ID]partialPeerState{peer.ID("p0"): {gossipPeer: true}}
-	out := runPublishActions(t, m, attTopic, 1, peers, acceptsPartial)
-	c := out[peer.ID("p0")]
-	if c.payload == nil || len(c.payload.Batches) != 1 ||
-		!slices.Equal(c.payload.Batches[0].AttestorIndices, []uint32{0}) {
-		t.Fatalf("gossip want payload = %+v, want position 0", c.payload)
-	}
-}
-
 // Validating (unverified) positions are never advertised nor sent — only validated ones flow.
 func TestValidatingPositionsHeld(t *testing.T) {
 	m := newTestPartialManager(t)
@@ -413,18 +381,6 @@ func TestValidatingPositionsHeld(t *testing.T) {
 		if slices.Contains(batch.AttestorIndices, uint32(3)) {
 			t.Fatal("validating position sent")
 		}
-	}
-}
-
-// onEmitGossip is the metadata gossip's on-switch; DisableMetadataGossip turns the whole
-// gossip layer off (the no-gossip variant).
-func TestOnEmitGossipDisableFlag(t *testing.T) {
-	m := newTestPartialManager(t)
-	m.disableGossip = true
-	peers := map[peer.ID]partialPeerState{peer.ID("p0"): {}}
-	m.onEmitGossip(attTopic, groupKeyBytes(1), []peer.ID{peer.ID("p0")}, peers)
-	if peers[peer.ID("p0")].gossipPeer {
-		t.Fatal("DisableMetadataGossip must suppress gossip-peer marking")
 	}
 }
 

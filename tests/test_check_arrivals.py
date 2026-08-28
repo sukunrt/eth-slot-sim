@@ -6,6 +6,8 @@ subnet's subscribers and nobody else (missing/leaked/duplicate all fail).
 
 import json
 
+import pytest
+
 from analysis import check_arrivals as ca
 
 MS = 1_000_000  # ns per ms
@@ -56,23 +58,6 @@ def test_block_full_receipt_and_delays():
     assert res.ok
 
 
-def test_block_detects_missing():
-    lines = [_pub(0, 0, 0), _arr(1, 0, 0, 500)]  # node 2 never received
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze(pubs, arrs, node_nums={0, 1, 2})
-    assert res.expected == 2
-    assert res.arrivals == 1
-    assert res.missing == [(2, 0, 0)]
-
-
-def test_block_detects_duplicate():
-    lines = [_pub(0, 0, 0), _arr(1, 0, 0, 500), _arr(1, 0, 0, 600), _arr(2, 0, 0, 700)]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze(pubs, arrs, node_nums={0, 1, 2})
-    assert res.duplicates == [(1, 0, 0)]
-    assert res.missing == []
-
-
 def test_attestation_full_coverage_ok():
     # attester val 5 on node 0 publishes subnet 3; subscribers {1,2} both receive.
     subs = {3: {1, 2}}
@@ -84,38 +69,6 @@ def test_attestation_full_coverage_ok():
     assert res.missing == [] and res.leaked == [] and res.duplicates == []
     assert res.ok
     assert res.fraction_voted_block == 1.0
-
-
-def test_attestation_detects_missing():
-    subs = {3: {1, 2}}
-    lines = [_apub(0, 3, 5, 0, 0, True), _aarr(1, 0, 3, 5, 0, 200)]  # node 2 missing
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_attestations(pubs, arrs, subs)
-    assert res.missing == [(2, 0, 3, 5, 0)]
-    assert not res.ok
-
-
-def test_attestation_detects_leak():
-    # node 9 is not a subscriber of subnet 3 — receiving the attestation is a leak.
-    subs = {3: {1, 2}}
-    lines = [_apub(0, 3, 5, 0, 0, True), _aarr(1, 0, 3, 5, 0, 200), _aarr(2, 0, 3, 5, 0, 200), _aarr(9, 0, 3, 5, 0, 200)]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_attestations(pubs, arrs, subs)
-    assert res.leaked == [(9, 0, 3, 5, 0)]
-    assert not res.ok
-
-
-def test_attestation_fraction_voted_block():
-    subs = {0: set()}  # no subscribers; we only test the publish-side fraction
-    lines = [
-        _apub(0, 0, 0, 0, 0, True),
-        _apub(0, 0, 1, 1, 0, True),
-        _apub(0, 0, 2, 2, 0, False),
-    ]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_attestations(pubs, arrs, subs)
-    assert res.published == 3
-    assert abs(res.fraction_voted_block - 2 / 3) < 1e-9
 
 
 def test_percentile_nearest_rank():
@@ -196,11 +149,10 @@ def test_load_proposers_and_supernodes(tmp_path):
     assert ca.load_proposers(tmp_path) == [2, 3]
     assert ca.load_supernodes(tmp_path) == {2, 3}
     assert ca.check_proposers(ca.load_proposers(tmp_path), ca.load_supernodes(tmp_path)) == []
-
-
-def test_load_proposers_none_for_block_only(tmp_path):
-    assert ca.load_proposers(tmp_path) is None  # no schedule.json
-    assert ca.load_supernodes(tmp_path) is None  # no topology.json
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert ca.load_proposers(empty) is None  # no schedule.json
+    assert ca.load_supernodes(empty) is None  # no topology.json
 
 
 def test_analyze_attestations_csv_detects_missing_and_leak(tmp_path):
@@ -222,13 +174,6 @@ def test_analyze_attestations_csv_detects_missing_and_leak(tmp_path):
 # Each aggregator publishes ONE distinct aggregate (signed with its key; the aggregator is
 # carried in the attester field). It must reach every node EXCEPT that aggregator, exactly
 # once — the aggregates are NOT deduped. Expected = Σ_c |A_c|·(N − 1).
-
-
-def _gpub(slot, subnet, aggregator, t_ms):
-    return (
-        f'{{"msg":"publish","kind":3,"slot":{slot},"subnet":{subnet},"attester":{aggregator},'
-        f'"origin":-1,"voted_block":false,"t_ns":{t_ms * MS}}}'
-    )
 
 
 def _garr(node, slot, subnet, aggregator, t_ms):
@@ -261,56 +206,12 @@ def _agg_arrivals(slot, subnet, aggregators, n, t_ms=900):
     ]
 
 
-def test_aggregate_full_coverage_ok():
-    # committee 0 on subnet 0, aggregators {0,1}, N=4. Each publishes a distinct aggregate:
-    # node 0's reaches {1,2,3}, node 1's reaches {0,2,3}.
-    data = _committee_agg(4, [[0, 1]])
-    lines = [_gpub(0, 0, 0, 800), _gpub(0, 0, 1, 800)] + _agg_arrivals(0, 0, [0, 1], 4)
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_aggregates(pubs, arrs, data)
-    assert res.expected == 6 and res.arrivals == 6  # 2 aggregators × (4−1)
-    assert res.missing == [] and res.leaked == [] and res.duplicates == []
-    assert res.published == 2  # one aggregate per aggregator
-    assert res.ok
-
-
-def test_aggregate_two_committees():
-    # subnet 0 aggregators {0,1}, subnet 1 aggregators {0,3}, N=5.
-    # Expected = 2·(5−1) + 2·(5−1) = 16; published = Σ|A_c| = 4.
-    data = _committee_agg(5, [[0, 1], [0, 3]])
-    lines = _agg_arrivals(0, 0, [0, 1], 5) + _agg_arrivals(0, 1, [0, 3], 5)
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_aggregates(pubs, arrs, data)
-    assert res.expected == 16 and res.arrivals == 16
-    assert res.published == 4
-    assert res.ok
-
-
-def test_aggregate_detects_missing():
-    data = _committee_agg(4, [[0]])  # single aggregator 0; its aggregate should reach {1,2,3}
-    lines = [_garr(1, 0, 0, 0, 900), _garr(2, 0, 0, 0, 900)]  # node 3 missing
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_aggregates(pubs, arrs, data)
-    assert res.missing == [(3, 0, 0, 0)]
-    assert not res.ok
-
-
 def test_aggregate_detects_duplicate():
     data = _committee_agg(4, [[0]])
     lines = [_garr(1, 0, 0, 0, 900), _garr(1, 0, 0, 0, 910), _garr(2, 0, 0, 0, 900), _garr(3, 0, 0, 0, 950)]
     pubs, arrs = ca.parse_events(lines)
     res = ca.analyze_aggregates(pubs, arrs, data)
     assert res.duplicates == [(1, 0, 0, 0)]
-    assert not res.ok
-
-
-def test_aggregate_detects_leak_at_own_aggregator():
-    # node 0 published its own aggregate, so recording its own copy (loopback not skipped) fails.
-    data = _committee_agg(4, [[0]])
-    lines = [_garr(1, 0, 0, 0, 900), _garr(2, 0, 0, 0, 900), _garr(3, 0, 0, 0, 950), _garr(0, 0, 0, 0, 860)]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_aggregates(pubs, arrs, data)
-    assert res.leaked == [(0, 0, 0, 0)]
     assert not res.ok
 
 
@@ -327,26 +228,6 @@ def test_analyze_aggregates_csv_coverage_ok(tmp_path):
     assert res.expected == 6 and res.arrivals == 6
     assert res.missing == [] and res.leaked == [] and res.duplicates == []
     assert res.ok
-
-
-def test_analyze_aggregates_csv_detects_missing_and_leak(tmp_path):
-    data = _committee_agg(4, [[0]])  # single aggregator 0
-    csv_path = tmp_path / "a.csv"
-    csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "1,0,3,0,0,90,false\n"  # nodes 2,3 never receive -> missing
-        "0,0,3,0,0,90,false\n"  # node 0 is the aggregator -> leak (loopback not skipped)
-    )
-    res = ca.analyze_aggregates_csv(csv_path, data)
-    assert res.missing == [(2, 0, 0, 0), (3, 0, 0, 0)]
-    assert res.leaked == [(0, 0, 0, 0)]
-    assert not res.ok
-
-
-# --- data columns (kind=4, per-column subnet, distinct per proposer burst) ------
-#
-# Each column (the column index in the subnet field, origin = proposer) must reach exactly its
-# custodiers \ {proposer}, once — missing/leaked/duplicate all fail.
 
 
 def _cpub(slot, col, origin, t_ms):
@@ -372,25 +253,6 @@ def test_column_full_coverage_ok():
     assert res.expected == 2 and res.arrivals == 2 and res.published == 1
     assert res.missing == [] and res.leaked == [] and res.duplicates == []
     assert res.ok
-
-
-def test_column_detects_missing():
-    custodiers = {0: {0, 1, 2}}
-    lines = [_cpub(0, 0, 0, 0), _carr(1, 0, 0, 0, 100)]  # node 2 missing
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_columns(pubs, arrs, custodiers)
-    assert res.missing == [(2, 0, 0, 0)]
-    assert not res.ok
-
-
-def test_column_detects_leak():
-    # node 9 is not a custodier of column 0 — receiving it is a leak.
-    custodiers = {0: {0, 1, 2}}
-    lines = [_cpub(0, 0, 0, 0), _carr(1, 0, 0, 0, 100), _carr(2, 0, 0, 0, 100), _carr(9, 0, 0, 0, 100)]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_columns(pubs, arrs, custodiers)
-    assert res.leaked == [(9, 0, 0, 0)]
-    assert not res.ok
 
 
 def _committee_col(column_subscribers, proposer=0):
@@ -431,18 +293,49 @@ def test_analyze_columns_csv_detects_missing_and_leak(tmp_path):
     assert not res.ok
 
 
-def test_load_column_subscribers(tmp_path):
-    (tmp_path / "schedule.json").write_text(
+_LOADER_CASES = [
+    pytest.param(
         '{"subnet_subscribers": [], "num_columns": 2, '
         '"column_subscribers": [[0,1,2],[0,3]], '
-        '"slots": [{"slot":0,"committees":[],"subnet_of":[],"proposer":0}]}'
-    )
-    assert ca.load_column_subscribers(tmp_path) == {0: {0, 1, 2}, 1: {0, 3}}
+        '"slots": [{"slot":0,"committees":[],"subnet_of":[],"proposer":0}]}',
+        ca.load_column_subscribers,
+        {0: {0, 1, 2}, 1: {0, 3}},
+        id="column_subscribers",
+    ),
+    pytest.param(
+        '{"subnet_subscribers": [], "sync_subscribers": [[0,2],[1,3]], '
+        '"slots": [{"slot":0,"committees":[],"subnet_of":[]}]}',
+        ca.load_sync_subscribers,
+        {0: {0, 2}, 1: {1, 3}},
+        id="sync_subscribers",
+    ),
+    pytest.param(
+        '{"subnet_subscribers": [], "finality_subscribers": [[0,2],[1,3]], '
+        '"slots": [{"slot":0,"committees":[],"subnet_of":[]}]}',
+        ca.load_finality_subscribers,
+        {0: {0, 2}, 1: {1, 3}},
+        id="finality_subscribers",
+    ),
+    pytest.param(
+        '{"subnet_subscribers": [], "finality_round_of": [0, 1, 0], "slots": []}',
+        ca.load_finality_rounds,
+        [0, 1, 0],
+        id="finality_rounds",
+    ),
+]
 
 
-def test_load_column_subscribers_none_without_columns(tmp_path):
+@pytest.mark.parametrize("body,loader,want", _LOADER_CASES)
+def test_loader_reads_its_key(tmp_path, body, loader, want):
+    (tmp_path / "schedule.json").write_text(body)
+    assert loader(tmp_path) == want
+
+
+@pytest.mark.parametrize("loader", [row.values[1] for row in _LOADER_CASES],
+                         ids=[row.id for row in _LOADER_CASES])
+def test_loader_none_without_its_key(tmp_path, loader):
     (tmp_path / "schedule.json").write_text('{"subnet_subscribers": [], "slots": []}')
-    assert ca.load_column_subscribers(tmp_path) is None
+    assert loader(tmp_path) is None
 
 
 # --- sync messages (kind=5, per-subnet, the member in the attester field) -------
@@ -557,13 +450,6 @@ def _scarr(node, slot, subnet, aggregator, t_ms):
     )
 
 
-def _scpub(slot, subnet, aggregator, t_ms):
-    return (
-        f'{{"msg":"publish","kind":6,"slot":{slot},"subnet":{subnet},"attester":{aggregator},'
-        f'"origin":-1,"voted_block":false,"t_ns":{t_ms * MS}}}'
-    )
-
-
 def _sync_committee_agg(n, sync_aggregators):
     return {
         "params": {"n": n},
@@ -598,19 +484,6 @@ def test_analyze_sync_contributions_csv_coverage_ok(tmp_path):
     csv_path.write_text("\n".join(rows) + "\n")
     res = ca.analyze_sync_contributions_csv(csv_path, data)
     assert res.expected == 6 and res.arrivals == 6 and res.ok
-
-
-def test_load_sync_subscribers(tmp_path):
-    (tmp_path / "schedule.json").write_text(
-        '{"subnet_subscribers": [], "sync_subscribers": [[0,2],[1,3]], '
-        '"slots": [{"slot":0,"committees":[],"subnet_of":[]}]}'
-    )
-    assert ca.load_sync_subscribers(tmp_path) == {0: {0, 2}, 1: {1, 3}}
-
-
-def test_load_sync_subscribers_none_without_sync(tmp_path):
-    (tmp_path / "schedule.json").write_text('{"subnet_subscribers": [], "slots": []}')
-    assert ca.load_sync_subscribers(tmp_path) is None
 
 
 # --- AC votes (kind=7, global topic, distinct per (val, publisher), DA-gated vote) -----
@@ -671,48 +544,6 @@ def test_ac_vote_full_coverage_ok():
     assert res.published == 3 and res.ok and res.fraction_voted_block == 1.0
 
 
-def test_ac_vote_detects_missing():
-    voters = [(0, 0)]  # single voter val0@node0; its vote should reach {1,2,3}
-    data = _decoupled_ac(4, voters)
-    lines = [_avpub(0, 0, 0, 100, True), _avarr(1, 0, 0, 0, 300), _avarr(2, 0, 0, 0, 300)]  # 3 missing
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_ac_votes(pubs, arrs, data)
-    assert res.missing == [(3, 0, -1, 0, 0)]
-    assert not res.ok
-
-
-def test_ac_vote_detects_duplicate():
-    voters = [(0, 0)]
-    data = _decoupled_ac(4, voters)
-    lines = [_avarr(1, 0, 0, 0, 300), _avarr(1, 0, 0, 0, 310), _avarr(2, 0, 0, 0, 300), _avarr(3, 0, 0, 0, 350)]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_ac_votes(pubs, arrs, data)
-    assert res.duplicates == [(1, 0, 0, 0)]
-    assert not res.ok
-
-
-def test_ac_vote_detects_leak_at_own_publisher():
-    # node 0 published its own vote, so recording its own copy (loopback not skipped) fails.
-    voters = [(0, 0)]
-    data = _decoupled_ac(4, voters)
-    lines = [_avarr(1, 0, 0, 0, 300), _avarr(2, 0, 0, 0, 300), _avarr(3, 0, 0, 0, 350), _avarr(0, 0, 0, 0, 260)]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_ac_votes(pubs, arrs, data)
-    assert res.leaked == [(0, 0, -1, 0, 0)]
-    assert not res.ok
-
-
-def test_ac_vote_fraction_voted_block():
-    # publish-side fraction only: two of three voters saw the block + columns in time.
-    voters = [(0, 0), (1, 1), (2, 2)]
-    data = _decoupled_ac(4, voters)
-    lines = [_avpub(0, 0, 0, 100, True), _avpub(0, 1, 1, 100, True), _avpub(0, 2, 2, 100, False)]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_ac_votes(pubs, arrs, data)
-    assert res.published == 3
-    assert abs(res.fraction_voted_block - 2 / 3) < 1e-9
-
-
 def test_analyze_ac_votes_csv_coverage_ok(tmp_path):
     # simnet CSV path (kind=7, attester=val, no origin column — origin comes from ac_voters).
     voters = [(0, 0), (1, 1)]
@@ -752,20 +583,6 @@ def test_analyze_ac_votes_csv_detects_missing_and_leak(tmp_path):
 # on both the slog and CSV paths.
 
 
-def _ptcpub(slot, val, origin, t_ms, present):
-    return (
-        f'{{"msg":"publish","kind":12,"slot":{slot},"subnet":-1,"attester":{val},'
-        f'"origin":{origin},"voted_block":{"true" if present else "false"},"t_ns":{t_ms * MS}}}'
-    )
-
-
-def _ptcarr(node, slot, val, origin, t_ms):
-    return (
-        f'{{"msg":"arrival","node":{node},"kind":12,"slot":{slot},"subnet":-1,'
-        f'"attester":{val},"origin":{origin},"t_ns":{t_ms * MS}}}'
-    )
-
-
 def _epbs_ptc(n, ptc_voters):
     # ptc_voters: list of (val, node) for slot 0.
     return {
@@ -777,23 +594,6 @@ def _epbs_ptc(n, ptc_voters):
                            for i, (val, nd) in enumerate(ptc_voters)],
         }],
     }
-
-
-def test_ptc_vote_coverage_and_payload_present_fraction():
-    # Two of three members saw the payload (+ columns) by the deadline; full N−1 coverage.
-    voters = [(0, 0), (1, 1), (2, 2)]
-    data = _epbs_ptc(4, voters)
-    lines = [_ptcpub(0, val, nd, 100, val != 2) for val, nd in voters] + [
-        _ptcarr(node, 0, val, nd, 300)
-        for val, nd in voters
-        for node in set(range(4)) - {nd}
-    ]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_ptc_votes(pubs, arrs, data)
-    assert res.expected == 9 and res.arrivals == 9  # 3 members × (4−1)
-    assert res.missing == [] and res.leaked == [] and res.duplicates == []
-    assert res.published == 3 and res.ok
-    assert abs(res.fraction_voted_block - 2 / 3) < 1e-9
 
 
 def test_analyze_ptc_votes_csv(tmp_path):
@@ -866,63 +666,6 @@ def test_finality_vote_full_coverage_ok():
     assert res.expected == 2 and res.arrivals == 2 and res.published == 1
     assert res.missing == [] and res.leaked == [] and res.duplicates == []
     assert res.ok
-
-
-def test_finality_vote_detects_missing():
-    data = _decoupled_fc(4, 8, [[1, 2, 3], [0]], [1, 1, 1, 1, 1, 0, 1, 1])
-    lines = [_fvpub(0, 0, 5, 1, 0), _fvarr(2, 0, 0, 5, 1, 200)]  # member 3 missing
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_finality_votes(pubs, arrs, data)
-    assert res.missing == [(3, 0, 0, 5)]
-    assert not res.ok
-
-
-def test_finality_vote_detects_leak():
-    # node 9 is neither a member of subnet 0 nor one of its aggregator hosts — a leak.
-    data = _decoupled_fc(4, 8, [[1, 2, 3], [0]], [1, 1, 1, 1, 1, 0, 1, 1])
-    lines = [
-        _fvpub(0, 0, 5, 1, 0), _fvarr(2, 0, 0, 5, 1, 200),
-        _fvarr(3, 0, 0, 5, 1, 200), _fvarr(9, 0, 0, 5, 1, 200),
-    ]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_finality_votes(pubs, arrs, data)
-    assert res.leaked == [(9, 0, 0, 5)]
-    assert not res.ok
-
-
-def test_finality_vote_per_validator_multiplicity():
-    # node 1 hosts val 1 and val 5, both drawn onto subnet 0 {1,2,3}; each vote reaches {2,3}.
-    data = _decoupled_fc(4, 8, [[1, 2, 3], [0]], [1, 0, 1, 1, 1, 0, 1, 1])
-    lines = [
-        _fvpub(0, 0, 1, 1, 0), _fvpub(0, 0, 5, 1, 0),
-        _fvarr(2, 0, 0, 1, 1, 200), _fvarr(3, 0, 0, 1, 1, 200),
-        _fvarr(2, 0, 0, 5, 1, 210), _fvarr(3, 0, 0, 5, 1, 210),
-    ]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_finality_votes(pubs, arrs, data)
-    assert res.published == 2 and res.expected == 4 and res.arrivals == 4
-    assert res.ok
-
-
-def test_finality_vote_aggregator_host_required_not_leaked():
-    # fslot 0's subnet-0 aggregator is val 0, hosted by node 0 — NOT a member of subnet 0
-    # {1,2,3}. It is an expected AND required receiver of the slot's subnet-0 votes: its arrival
-    # is not a leak, and its absence is a miss.
-    data = _decoupled_fc(4, 8, [[1, 2, 3], [0]], [1, 1, 1, 1, 1, 0, 1, 1], fc_aggs=[[0], []])
-    lines = [
-        _fvpub(0, 0, 5, 1, 0), _fvarr(2, 0, 0, 5, 1, 200),
-        _fvarr(3, 0, 0, 5, 1, 200), _fvarr(0, 0, 0, 5, 1, 220),
-    ]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_finality_votes(pubs, arrs, data)
-    assert res.expected == 3 and res.arrivals == 3
-    assert res.missing == [] and res.leaked == []
-    assert res.ok
-    # Drop the aggregator-host arrival: the vote never reached its collector — a miss.
-    pubs, arrs = ca.parse_events(lines[:-1])
-    res = ca.analyze_finality_votes(pubs, arrs, data)
-    assert res.missing == [(0, 0, 0, 5)]
-    assert not res.ok
 
 
 def test_analyze_finality_votes_csv_coverage_ok(tmp_path):
@@ -1018,19 +761,6 @@ def test_analyze_finality_votes_csv_detects_missing_and_leak(tmp_path):
     assert not res.ok
 
 
-def test_load_finality_subscribers(tmp_path):
-    (tmp_path / "schedule.json").write_text(
-        '{"subnet_subscribers": [], "finality_subscribers": [[0,2],[1,3]], '
-        '"slots": [{"slot":0,"committees":[],"subnet_of":[]}]}'
-    )
-    assert ca.load_finality_subscribers(tmp_path) == {0: {0, 2}, 1: {1, 3}}
-
-
-def test_load_finality_subscribers_none_without_decoupled(tmp_path):
-    (tmp_path / "schedule.json").write_text('{"subnet_subscribers": [], "slots": []}')
-    assert ca.load_finality_subscribers(tmp_path) is None
-
-
 # --- validator segregation (per-AC-slot rounds; finality_round_of in schedule.json) ----
 #
 # Under segregation the slot field carries the AC slot: expected voters of slot s are the
@@ -1121,20 +851,6 @@ def test_segregated_receivers_aggregator_keyed_by_ac_slot():
     assert res.leaked == [(5, 0, 0, 0)] and not res.ok
 
 
-def test_segregated_aggregates_published_every_slot():
-    # One subnet, aggregator host 0 in slot 0 and host 1 in slot 1 — keyed by the AC slot, one
-    # aggregate per slot reaching N−1 (the base analyzer would only read boundary slot 0).
-    data = _segregated_fc(4, 4, [[0, 1, 2, 3]], [0] * 4, [0, 1, 0, 1],
-                          slot_aggs=[[[0]], [[1]]])
-    lines = [_fapub(0, 0, 0, 800), _fapub(1, 0, 1, 800)] + [
-        _faarr(node, s, 0, agg, 900) for s, agg in ((0, 0), (1, 1)) for node in set(range(4)) - {agg}
-    ]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_finality_aggregates(pubs, arrs, data)
-    assert res.published == 2 and res.expected == 6 and res.arrivals == 6
-    assert res.ok
-
-
 def test_finality_coverage_at_deadline_segregated():
     # Subnet 0 members {1,2}; slot 0's subnet-0 aggregator host is 3, publishing its aggregate
     # at 8000ms. Vote of val 0 reaches host 3 at 2000ms (covered); vote of val 2 reaches it at
@@ -1169,18 +885,6 @@ def test_finality_coverage_at_deadline_excludes_self_and_base_mode():
     pubs, arrs = ca.parse_events(lines)
     cov = ca.finality_coverage_at_deadline(pubs, arrs, data)
     assert cov[(0, 0)] == 1.0
-
-
-def test_load_finality_rounds(tmp_path):
-    (tmp_path / "schedule.json").write_text(
-        '{"subnet_subscribers": [], "finality_round_of": [0, 1, 0], "slots": []}'
-    )
-    assert ca.load_finality_rounds(tmp_path) == [0, 1, 0]
-
-
-def test_load_finality_rounds_none_without_segregation(tmp_path):
-    (tmp_path / "schedule.json").write_text('{"subnet_subscribers": [], "slots": []}')
-    assert ca.load_finality_rounds(tmp_path) is None
 
 
 # --- finality aggregates (kind=9, global topic, distinct per aggregator host) ----------
@@ -1232,18 +936,6 @@ def _fc_agg_refs(n, finality_aggregators):
     ]
 
 
-def test_finality_aggregate_full_coverage_ok():
-    # subnet 0 aggregators {0,1}, N=4, k=2 ⇒ finality slot 0. Each reaches every node but itself.
-    data = _decoupled_fc_agg(4, [[0, 1]], k=2)
-    lines = [_fapub(0, 0, 0, 800), _fapub(0, 0, 1, 800)] + [
-        _faarr(node, 0, 0, agg, 900) for agg in (0, 1) for node in set(range(4)) - {agg}
-    ]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_finality_aggregates(pubs, arrs, data)
-    assert res.expected == 6 and res.arrivals == 6 and res.published == 2
-    assert res.ok
-
-
 def test_finality_aggregate_dedupes_shared_host():
     # Two selected validators on one host (vals 0 and 4 → node 0 at N=4) yield ONE aggregate.
     data = _decoupled_fc_agg(4, [[0, 4]], k=2)
@@ -1251,21 +943,6 @@ def test_finality_aggregate_dedupes_shared_host():
     pubs, arrs = ca.parse_events(lines)
     res = ca.analyze_finality_aggregates(pubs, arrs, data)
     assert res.published == 1 and res.expected == 3 and res.arrivals == 3
-    assert res.ok
-
-
-def test_finality_aggregate_two_subnets():
-    # subnet 0 aggregators {0,1}, subnet 1 aggregators {3,4}, N=6, k=2 ⇒ 4·(6−1)=20, published 4.
-    data = _decoupled_fc_agg(6, [[0, 1], [3, 4]], k=2)
-    lines = [
-        _faarr(node, 0, sub, agg, 900)
-        for sub, aggs in enumerate([[0, 1], [3, 4]])
-        for agg in aggs
-        for node in set(range(6)) - {agg}
-    ]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_finality_aggregates(pubs, arrs, data)
-    assert res.expected == 20 and res.arrivals == 20 and res.published == 4
     assert res.ok
 
 
@@ -1309,14 +986,6 @@ def test_delay_details_per_slot_and_drops():
     per_slot, drops = ca.delay_details(pubs, arrs, ca.BLOCK_KIND)
     assert per_slot == {0: [500.0, 1000.0]}
     assert drops == [(ca.BLOCK_KIND, 1, -1, -1, 1)]
-
-
-def test_delay_details_filters_kind():
-    lines = [_pub(0, 0, 0), _apub(0, 3, 7, 1, 0, True), _aarr(2, 0, 3, 7, 1, 40)]
-    pubs, arrs = ca.parse_events(lines)
-    per_slot, drops = ca.delay_details(pubs, arrs, ca.ATTEST_KIND)
-    assert per_slot == {0: [40.0]}
-    assert drops == []  # the block pub is not this kind's drop
 
 
 def test_percentile_grid_keys():

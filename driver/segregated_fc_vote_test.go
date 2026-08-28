@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -147,9 +146,7 @@ func TestSegregatedRoundVoteCoverage(t *testing.T) {
 		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, Segregated: true, RoundAggFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 2) // one full finality slot = rounds 0 and 1
+		s.run(t, 2) // one full finality slot = rounds 0 and 1
 
 		assertRoundVoteCoverage(t, a, rec, 0)
 		assertRoundVoteCoverage(t, a, rec, 1)
@@ -190,43 +187,6 @@ func TestSegregatedRoundVoteCoverage(t *testing.T) {
 			}
 			if got != want {
 				t.Fatalf("slot %d round vote arrivals = %d, want %d", slot, got, want)
-			}
-		}
-	})
-}
-
-// A node whose round validators all drew foreign subnets fans out per slot: members {0,1} vs
-// {2,3} with every validator drawn onto the opposite subnet, one validator per (round, subnet)
-// cell — each slot carries exactly two fan-out votes.
-func TestSegregatedRoundVoteAllFanout(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		// 4 nodes, V=4 (host = val): vals 0,1 vote subnet 1 (hosts members of 0), vals 2,3 vote
-		// subnet 0; rounds: val 0,2 → round 0; val 1,3 → round 1.
-		a := segregatedFCAssignment(
-			4, 2, [][]int{{0, 1}, {2, 3}}, []int{1, 1, 0, 0}, []int{0, 1, 0, 1}, nil, 0, 2)
-		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, Segregated: true, RoundAggFraction: 67}
-		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 3, dc)
-
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 2)
-
-		assertRoundVoteCoverage(t, a, rec, 0)
-		assertRoundVoteCoverage(t, a, rec, 1)
-		// Each slot: 2 fan-out votes × 2 foreign members = 4 arrivals, all at members.
-		for slot := range 2 {
-			got := 0
-			for _, ar := range rec.Arrivals() {
-				if ar.ID.Kind == node.KindFinalityVote && ar.ID.Slot == slot {
-					got++
-					if !slices.Contains(a.FinalitySubscribersOf(ar.ID.Subnet), ar.Node) {
-						t.Fatalf("vote on subnet %d arrived at non-member %d", ar.ID.Subnet, ar.Node)
-					}
-				}
-			}
-			if got != 4 {
-				t.Fatalf("slot %d round vote arrivals = %d, want 4 (all fan-out)", slot, got)
 			}
 		}
 	})

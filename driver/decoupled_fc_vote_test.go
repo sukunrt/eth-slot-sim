@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -138,9 +137,7 @@ func TestDecoupledFinalityVoteRound0NotDelayed(t *testing.T) {
 		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: offset}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, fanoutTracer{rec, tr}, 4, dc)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runStart := s.run(t, ctx, 2)
+		runStart := s.run(t, 2)
 
 		// (a) Coverage + no duplicate arrivals: the pre-join (whichever once-path won) left every
 		// fan-out mesh formed, so every vote reached exactly its expected receivers.
@@ -180,9 +177,7 @@ func TestDecoupledFinalityVoteAllFanout(t *testing.T) {
 		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 3, dc)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 2)
+		s.run(t, 2)
 
 		assertFinalityVoteCoverage(t, a, rec, 0)
 		// Every vote is a fan-out publish reaching BOTH members of the foreign subnet: 4·2 = 8.

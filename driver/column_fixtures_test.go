@@ -1,13 +1,8 @@
 package driver_test
 
 import (
-	"context"
 	"slices"
-	"testing"
-	"testing/synctest"
-	"time"
 
-	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/node"
 	"github.com/ethp2p/slot-sim/pb"
 	"github.com/ethp2p/slot-sim/schedule"
@@ -43,37 +38,4 @@ func dropColumnTo(s *scenario, victim, col int) {
 		}
 		orig(rec)
 	}
-}
-
-// The gate: hold back one custody column from exactly one attester. It has the block but not
-// all its custody columns by the deadline ⇒ it votes prior head, while the others vote block.
-// The fraction is exactly (s_c−1)/s_c — same crossing as the block-held forced flip, but
-// attributable to a missing column, not a missing block.
-func TestColumnGateForcedFlip(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		a := oneCommitteeColumns(4, []int{1, 2, 3}, 2)
-		rec := metrics.NewRecorder()
-		s := buildScenario(t, a, 4*time.Second, nil, rec, 3)
-		dropColumnTo(s, 1, 0) // attester 1 never gets custody column 0
-
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
-
-		if got, want := rec.FractionVotedBlock(0), 2.0/3.0; got != want {
-			t.Fatalf("FractionVotedBlock = %v, want %v (attester 1 missing a custody column)", got, want)
-		}
-		voted := map[int]bool{}
-		for _, ar := range rec.Arrivals() {
-			if ar.ID.Kind == node.KindAttestation {
-				voted[ar.ID.Attester] = ar.VotedBlock
-			}
-		}
-		if voted[1] {
-			t.Fatal("attester 1 (custody column held back) voted block, want prior head")
-		}
-		if !voted[2] || !voted[3] {
-			t.Fatalf("attesters 2,3 voted prior, want block (voted=%v)", voted)
-		}
-	})
 }

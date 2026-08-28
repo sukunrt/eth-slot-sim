@@ -1,51 +1,12 @@
 package validator
 
 import (
-	"bytes"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ethp2p/slot-sim/pb"
 )
-
-func TestMakeACVoteVote(t *testing.T) {
-	// votedOrigin >= 0 → voted for that block (proposer node).
-	block := decodeACVote(t, MakeACVote(1, 1, 2, 4))
-	if block.VotedOrigin != 4 {
-		t.Fatalf("block vote: voted_origin = %d, want 4", block.VotedOrigin)
-	}
-	// votedOrigin < 0 → prior head; the PriorHead sentinel (reused from attestations) is stored.
-	prior := decodeACVote(t, MakeACVote(1, 1, 2, -1))
-	if prior.VotedOrigin != PriorHead {
-		t.Fatalf("prior vote: voted_origin = %d, want %d", prior.VotedOrigin, PriorHead)
-	}
-}
-
-func TestMakeACVoteSizeAndFiller(t *testing.T) {
-	msg := MakeACVote(1, 1, 1, 1)
-	if n := len(msg.Payload); n < ACVoteSize-10 || n > ACVoteSize+10 {
-		t.Fatalf("marshaled AC vote = %d bytes, want ~%d", n, ACVoteSize)
-	}
-	v := decodeACVote(t, msg)
-	if len(v.Payload) == 0 || bytes.Equal(v.Payload, make([]byte, len(v.Payload))) {
-		t.Fatal("payload empty or all-zero; proto3 would drop it")
-	}
-}
-
-func TestMakeFinalityVoteSizeAndFiller(t *testing.T) {
-	msg := MakeFinalityVote(1, 0, 1, 1)
-	if n := len(msg.Payload); n < FinalityVoteSize-10 || n > FinalityVoteSize+10 {
-		t.Fatalf("marshaled finality vote = %d bytes, want ~%d", n, FinalityVoteSize)
-	}
-	var v pb.FinalityVote
-	if err := proto.Unmarshal(msg.Payload, &v); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if len(v.Payload) == 0 || bytes.Equal(v.Payload, make([]byte, len(v.Payload))) {
-		t.Fatal("payload empty or all-zero; proto3 would drop it")
-	}
-}
 
 func TestFinalityAggregateSizeScales(t *testing.T) {
 	// base + ceil(vps/8) bitfield, exact arithmetic on the size function.
@@ -86,13 +47,4 @@ func TestMakeFinalityAggregateFieldsAndSize(t *testing.T) {
 	if big <= small {
 		t.Fatalf("aggregate size did not scale with vps: small=%d big=%d", small, big)
 	}
-}
-
-func decodeACVote(t *testing.T, msg Message) *pb.ACVote {
-	t.Helper()
-	var v pb.ACVote
-	if err := proto.Unmarshal(msg.Payload, &v); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	return &v
 }

@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -22,17 +21,18 @@ func epbsParams() *driver.EPBSParams {
 
 // Under ePBS the column gate is off: the vote gates on the consensus block alone, so an
 // attester with a held-back custody column still votes block (the exact scenario that flips
-// the vote in TestColumnGateForcedFlip). The payload and columns still disseminate.
-func TestEPBSColumnGateOff(t *testing.T) {
+// the vote in the coupled column gate). The proposer publishes the consensus block at the
+// block instant and the payload (with the column burst at the same instant) 0.5-1s later —
+// the builder's reveal delay.
+func TestEPBSSplitBlockSend(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		ep := epbsParams()
 		a := oneCommitteeColumns(4, []int{1, 2, 3}, 2)
-		rec := metrics.NewRecorder()
-		s := buildEPBSScenario(t, a, 4*time.Second, nil, rec, 3, epbsParams())
+		rec, tr := metrics.NewRecorder(), &timeTracer{}
+		s := buildEPBSScenario(t, a, 4*time.Second, nil, fanoutTracer{rec, tr}, 3, ep)
 		dropColumnTo(s, 1, 0) // attester 1 never completes custody — must not matter now
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		if got := rec.FractionVotedBlock(0); got != 1.0 {
 			t.Fatalf("FractionVotedBlock = %v, want 1 (ePBS: consensus-block-only gate)", got)
@@ -52,21 +52,6 @@ func TestEPBSColumnGateOff(t *testing.T) {
 		if seen[node.KindColumn] == 0 {
 			t.Fatal("no column arrivals — the burst must ride the payload instant")
 		}
-	})
-}
-
-// The proposer publishes the consensus block at the block instant and the payload (with the
-// column burst at the same instant) 0.5-1s later — the builder's reveal delay.
-func TestEPBSPayloadTiming(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ep := epbsParams()
-		a := oneCommitteeColumns(4, []int{1, 2, 3}, 2)
-		tr := &timeTracer{}
-		s := buildEPBSScenario(t, a, 4*time.Second, nil, tr, 3, ep)
-
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
 
 		tr.mu.Lock()
 		defer tr.mu.Unlock()

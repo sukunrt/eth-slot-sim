@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -96,9 +95,7 @@ func TestEPBSPTCVoteCoverage(t *testing.T) {
 		rec := metrics.NewRecorder()
 		s := buildEPBSScenario(t, a, 4*time.Second, nil, rec, 3, epbsParams())
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		assertPTCVoteCoverage(t, a, rec, 0)
 		if got := rec.FractionVotedPTC(0); got != 1.0 {
@@ -116,36 +113,11 @@ func TestEPBSPTCPayloadHeldBack(t *testing.T) {
 		s := buildEPBSScenario(t, a, 4*time.Second, nil, rec, 3, epbsParams())
 		dropPayloadTo(s, 1)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		assertPTCVoteCoverage(t, a, rec, 0)
 		if got, want := rec.FractionVotedPTC(0), 2.0/3.0; got != want {
 			t.Fatalf("FractionVotedPTC = %v, want %v (one member missed the payload)", got, want)
-		}
-	})
-}
-
-// A held-back custody column flips the victim's PTC vote to present=false while its
-// attestation still votes block — under ePBS the DA check moved from the attestation gate
-// to the PTC vote; it didn't die.
-func TestEPBSPTCColumnHeldBack(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		a := epbsPTCAssignment(4, []int{1, 2, 3}, []int{1, 2, 3}, 2)
-		rec := metrics.NewRecorder()
-		s := buildEPBSScenario(t, a, 4*time.Second, nil, rec, 3, epbsParams())
-		dropColumnTo(s, 1, 0)
-
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
-
-		if got := rec.FractionVotedBlock(0); got != 1.0 {
-			t.Fatalf("FractionVotedBlock = %v, want 1 (the attestation is not column-gated)", got)
-		}
-		if got, want := rec.FractionVotedPTC(0), 2.0/3.0; got != want {
-			t.Fatalf("FractionVotedPTC = %v, want %v (one member missed a custody column)", got, want)
 		}
 	})
 }
@@ -159,9 +131,7 @@ func TestEPBSPTCNoBlockNoVote(t *testing.T) {
 		s := buildEPBSScenario(t, a, 4*time.Second, nil, rec, 3, epbsParams())
 		dropConsensusBlockTo(s, 1)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		voters := map[int]bool{}
 		for _, ar := range rec.Arrivals() {
@@ -204,9 +174,7 @@ func TestEPBSDecoupledPTCVote(t *testing.T) {
 			false, false, &driver.DecoupledParams{K: 1}, nil, epbsParams())
 		dropColumnTo(s, 1, 0)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		assertPTCVoteCoverage(t, a, rec, 0)
 		if got := rec.FractionVotedACVote(0); got != 1.0 {

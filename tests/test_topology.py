@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from simctl import schedule, topology
 
 
@@ -82,99 +84,84 @@ def test_supernode_ids_empty_when_fraction_off():
     assert all(n.upload_bw_mbps < 1024 for n in topo.nodes), "no supernodes at fraction 0"
 
 
-def test_subnet_topology_connects_every_subnet_within_k():
-    a = schedule.generate(
-        schedule.Params(
-            n=30, v=60, c=4, sc=4, subnets_per_node=2, subscribe_floor=10, seed=1, num_slots=1
-        )
-    )
-    k = 12
-    topo = topology.generate_subnet_topology(num_nodes=30, k=k, seed=42, assignment=a)
-
-    assert {n.num for n in topo.nodes} == set(range(30))
-    assert all(e.latency_ms > 0 for e in topo.edges), "edges need positive latency"
-
-    adj = _adjacency(topo)
-    for e in topo.edges:  # symmetric
-        assert e.source in adj[e.target] and e.target in adj[e.source]
-    assert _connected(adj, range(30)), "block topic would partition"
-    for subnet, subs in enumerate(a.subnet_subscribers):
-        assert _connected(adj, subs), f"subnet {subnet} subscribers not connected: {subs}"
-
-    # Soft target K: fill ran (mean near K, well above the tree-only ~2), none exceeds N-1.
-    degrees = [len(adj[i]) for i in range(30)]
-    assert max(degrees) <= 29
-    assert sum(degrees) / 30 >= k - 1, "fill did not reach K"
+_K = 12
+_ATT_PARAMS = schedule.Params(
+    n=30, v=60, c=4, sc=4, subnets_per_node=2, subscribe_floor=10, seed=1, num_slots=1
+)
+# Decoupled runs ride the same biased graph, on top of the column + global trees. Pins that
+# decoupled runs get the same wiring as the other phases.
+_FIN_PARAMS = schedule.Params(
+    n=30, v=60, c=2, sc=4, subnets_per_node=2, subscribe_floor=10,
+    num_columns=8, custody_floor=4, full_custody_fraction=0.5,
+    column_backbone_floor=3, decoupled=True, ac_vote_size=8,
+    ac_slots_per_finality_slot=2, fs_subnets=4, fs_aggregators=2,
+    seed=1, num_slots=2,
+)
 
 
-def test_subnet_topology_connects_every_column_within_k():
-    # The column custodiers (the DA backbone ∪ ordinary drawers) form one connected piece per
-    # column, on top of the per-subnet + global trees, so each column's sidecar floods.
-    supers = list(range(6))
-    a = schedule.generate(
+def _build(params, supers):
+    a = schedule.generate(params, supers=supers)
+    topo = topology.generate_subnet_topology(num_nodes=30, k=_K, seed=42, assignment=a)
+    return a, _adjacency(topo), topo
+
+
+# Each phase's groups form one connected piece each (using only in-group edges), on top of
+# the per-subnet + global trees, so each group's messages flood.
+@pytest.mark.parametrize("params,supers,groups", [
+    pytest.param(_ATT_PARAMS, None,
+                 lambda a: [("subnet", a.subnet_subscribers)], id="subnet"),
+    pytest.param(
         schedule.Params(
             n=30, v=60, c=2, sc=4, subnets_per_node=2, subscribe_floor=10,
             num_columns=16, custody_floor=4, full_custody_fraction=0.5,
             column_backbone_floor=3, seed=1, num_slots=1,
         ),
-        supers=supers,
-    )
-    topo = topology.generate_subnet_topology(num_nodes=30, k=12, seed=42, assignment=a)
-
-    adj = _adjacency(topo)
-    assert _connected(adj, range(30)), "block topic would partition"
-    for subnet, subs in enumerate(a.subnet_subscribers):
-        assert _connected(adj, subs), f"subnet {subnet} subscribers not connected"
-    for col, subs in enumerate(a.column_subscribers):
-        assert _connected(adj, subs), f"column {col} custodiers not connected: {subs}"
-
-
-def test_subnet_topology_connects_every_sync_subnet_within_k():
-    # The sync-committee members form one connected piece per sync subnet, on top of the
-    # per-subnet + global trees, so each sync subnet's message floods.
-    a = schedule.generate(
+        list(range(6)),  # column custodiers = DA backbone ∪ ordinary drawers
+        lambda a: [("subnet", a.subnet_subscribers), ("column", a.column_subscribers)],
+        id="column",
+    ),
+    pytest.param(
         schedule.Params(
             n=30, v=60, c=2, sc=4, subnets_per_node=2, subscribe_floor=10,
             sync_size=20, sync_subnets=4, seed=1, num_slots=1,
-        )
-    )
-    topo = topology.generate_subnet_topology(num_nodes=30, k=12, seed=42, assignment=a)
-
-    adj = _adjacency(topo)
-    assert _connected(adj, range(30)), "block topic would partition"
-    for subnet, subs in enumerate(a.subnet_subscribers):
-        assert _connected(adj, subs), f"subnet {subnet} subscribers not connected"
-    for i, subs in enumerate(a.sync_subscribers):
-        assert _connected(adj, subs), f"sync subnet {i} members not connected: {subs}"
-
-
-def test_subnet_topology_connects_every_finality_subnet_within_k():
-    # Decoupled runs ride the same biased graph: each finality subnet's members form one
-    # connected piece, on top of the column + global trees, so finality attestations flood
-    # within their subnet. Pins that decoupled runs get the same wiring as the other phases.
-    a = schedule.generate(
-        schedule.Params(
-            n=30, v=60, c=2, sc=4, subnets_per_node=2, subscribe_floor=10,
-            num_columns=8, custody_floor=4, full_custody_fraction=0.5,
-            column_backbone_floor=3, decoupled=True, ac_vote_size=8,
-            ac_slots_per_finality_slot=2, fs_subnets=4, fs_aggregators=2,
-            seed=1, num_slots=2,
         ),
-        supers=list(range(6)),
-    )
-    topo = topology.generate_subnet_topology(num_nodes=30, k=12, seed=42, assignment=a)
-
-    adj = _adjacency(topo)
+        None,
+        lambda a: [("subnet", a.subnet_subscribers), ("sync subnet", a.sync_subscribers)],
+        id="sync",
+    ),
+    pytest.param(_FIN_PARAMS, list(range(6)),
+                 lambda a: [("finality subnet", a.finality_subscribers)], id="finality"),
+])
+def test_subnet_topology_connects_every_group_within_k(params, supers, groups):
+    a, adj, topo = _build(params, supers)
+    assert {n.num for n in topo.nodes} == set(range(30))
+    assert all(e.latency_ms > 0 for e in topo.edges), "edges need positive latency"
+    for e in topo.edges:  # symmetric
+        assert e.source in adj[e.target] and e.target in adj[e.source]
     assert _connected(adj, range(30)), "block topic would partition"
-    assert a.finality_subscribers, "decoupled schedule must carry finality membership"
+    for kind, lists in groups(a):
+        assert lists, f"schedule must carry {kind} membership"
+        for i, subs in enumerate(lists):
+            assert _connected(adj, subs), f"{kind} {i} members not connected: {subs}"
+
+
+def test_subnet_topology_fill_reaches_soft_target_k():
+    # Soft target K: fill ran (mean near K, well above the tree-only ~2), none exceeds N-1.
+    _, adj, _ = _build(_ATT_PARAMS, None)
+    degrees = [len(adj[i]) for i in range(30)]
+    assert max(degrees) <= 29
+    assert sum(degrees) / 30 >= _K - 1, "fill did not reach K"
+
+
+def test_subnet_topology_finality_co_member_degree():
+    # The vote flood needs a real mesh, not just connectivity: every member holds at
+    # least min(FINALITY_GROUP_DEGREE, |subnet|-1) co-member links.
+    a, adj, _ = _build(_FIN_PARAMS, list(range(6)))
     for i, subs in enumerate(a.finality_subscribers):
-        assert _connected(adj, subs), f"finality subnet {i} members not connected: {subs}"
-        # The vote flood needs a real mesh, not just connectivity: every member holds at
-        # least min(FINALITY_GROUP_DEGREE, |subnet|-1) co-member links.
         target = min(topology.FINALITY_GROUP_DEGREE, len(subs) - 1)
         for m in subs:
             got = len(adj[m] & set(subs))
-            assert got >= target, f"finality subnet {i} member {m}: {got} co-member links < {target}"
+            assert got >= target, f"finality subnet {i} member {m}: {got} co-links < {target}"
 
 
 def test_subnet_topology_degrades_gracefully_for_small_n():

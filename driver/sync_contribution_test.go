@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -82,9 +81,7 @@ func TestSyncContributionsPublishAtDeadline(t *testing.T) {
 		tr := &timeTracer{}
 		nw := syncContribFleet(t, a, 8000)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		runStart := runFleet(t, ctx, nw, a, tr)
+		runStart := runFleet(t, nw, a, tr)
 
 		tr.mu.Lock()
 		defer tr.mu.Unlock()

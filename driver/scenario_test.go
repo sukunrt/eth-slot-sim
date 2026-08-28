@@ -112,8 +112,10 @@ func buildScenarioWith(t *testing.T, a *schedule.Assignment, due time.Duration, 
 
 // run brings the fleet up and runs numSlots, returning the runStart it used (captured
 // AFTER bring-up so slot 0 starts in the future).
-func (s *scenario) run(t *testing.T, ctx context.Context, numSlots int) time.Time {
+func (s *scenario) run(t *testing.T, numSlots int) time.Time {
 	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	for _, nd := range s.nodes {
 		if err := nd.Start(ctx); err != nil {
 			t.Fatalf("start %d: %v", nd.Num, err)

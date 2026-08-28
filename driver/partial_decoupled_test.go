@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -30,9 +29,7 @@ func runDecoupledTransport(t *testing.T, a *schedule.Assignment, dc *driver.Deco
 		} else {
 			s = buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
 		}
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, numSlots)
+		s.run(t, numSlots)
 
 		check(t, a, rec)
 		keys = arrivalKeys(rec, node.KindFinalityVote)

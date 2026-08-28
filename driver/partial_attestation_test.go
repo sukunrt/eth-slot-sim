@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"testing"
@@ -48,9 +47,7 @@ func TestPartialClassicArrivalParity(t *testing.T) {
 				} else {
 					s = buildScenario(t, a, 4*time.Second, nil, rec, 6)
 				}
-				ctx, cancel := context.WithCancel(context.Background())
-				t.Cleanup(cancel)
-				s.run(t, ctx, 1)
+				s.run(t, 1)
 
 				assertCoverageNoLeakage(t, a, rec, 0)
 				runs[transport] = arrivalKeys(rec, node.KindAttestation)
@@ -73,9 +70,7 @@ func TestPartialVoteFlipForkBuckets(t *testing.T) {
 		rec := metrics.NewRecorder()
 		s := buildPartialScenario(t, a, 4*time.Second, map[int]bool{1: true}, rec, 3)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		assertCoverageNoLeakage(t, a, rec, 0) // both fork buckets delivered in full
 		if got, want := rec.FractionVotedBlock(0), 2.0/3.0; got != want {
@@ -103,9 +98,7 @@ func TestPartialFanoutDutyCoverage(t *testing.T) {
 		rec := metrics.NewRecorder()
 		s := buildPartialScenario(t, a, 4*time.Second, nil, rec, 2)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		s.run(t, ctx, 1)
+		s.run(t, 1)
 
 		assertCoverageNoLeakage(t, a, rec, 0) // exactly {1,2}; 0 (publisher), 3 (outsider) excluded
 	})
