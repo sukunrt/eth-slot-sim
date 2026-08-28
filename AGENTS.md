@@ -5,6 +5,10 @@ aggregates, data columns (DA), sync committee, and the decoupled-consensus desig
 (availability chain + finality chain). The output of every run is arrival-delay data —
 who received which message when — analyzed into CDFs/coverage by the Python side.
 
+## Code Conventions
+- Keep comments to a minimum.
+- Don't comment private methods and don't write comments describing what the line does.  
+
 ## Architecture (Go)
 
 Layering, bottom-up. Each package has a doc comment worth reading; this is the map.
