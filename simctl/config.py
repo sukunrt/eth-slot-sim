@@ -299,24 +299,17 @@ class SimConfig(BaseModel):
             raise ValueError("decoupled_consensus replaces attestations: set attestation.enabled=false")
         if self.sync is not None and self.sync.enabled:
             raise ValueError("decoupled_consensus and sync are mutually exclusive")
-        # Data columns gate the AC vote (the 'availability' chain), so they must be on; they in turn
-        # require supernodes (the full-custody backbone) and V ≥ N (uniform custody).
+        # Data columns gate the AC vote (the 'availability' chain), so they must be on; their own
+        # validator (which runs first) already enforces supernodes and uniform V ≥ N.
         if self.data_columns is None or not self.data_columns.enabled:
             raise ValueError("decoupled_consensus needs data_columns enabled (they gate the AC vote)")
         n = self.topology.num_nodes
-        if self.topology.super_node_fraction <= 0:
-            raise ValueError("decoupled_consensus needs topology.super_node_fraction > 0 (column backbone)")
-        # V-dependent checks only bind under the uniform mapping; with tiered/explicit, V is
-        # emergent (Σ counts) and ac_vote_size ≤ V is enforced at generation time.
-        if self._dist_is_uniform():
-            if self.attestation.validators < n:
-                raise ValueError(
-                    f"decoupled_consensus needs V ({self.attestation.validators}) >= N ({n})"
-                )
-            if dc.ac_vote_size > self.attestation.validators:
-                raise ValueError(
-                    f"ac_vote_size ({dc.ac_vote_size}) > V ({self.attestation.validators})"
-                )
+        # ac_vote_size ≤ V only binds under the uniform mapping; with tiered/explicit, V is
+        # emergent (Σ counts) and the bound is enforced at generation time.
+        if self._dist_is_uniform() and dc.ac_vote_size > self.attestation.validators:
+            raise ValueError(
+                f"ac_vote_size ({dc.ac_vote_size}) > V ({self.attestation.validators})"
+            )
         if dc.fs_subnets > n:
             raise ValueError(f"fs_subnets ({dc.fs_subnets}) > N ({n})")
         # The per-validator vote burst must precede the aggregation deadline. Segregated: a

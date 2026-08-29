@@ -262,6 +262,10 @@ _RAISE_CASES = [
     pytest.param(_sync_yaml(16, 16, "  size: 4\n  subnets: 8\n"),
                  None, id="sync_subnets_exceed_size_raises"),
     pytest.param(_decoupled_yaml(columns=""), None, id="decoupled_requires_columns_enabled"),
+    # no attestation block at all (and no data_columns, so decoupled's own check fires)
+    pytest.param("topology:\n  num_nodes: 8\n  super_node_fraction: 0.25\n"
+                 "decoupled_consensus:\n  ac_vote_size: 8\n  fs_subnets: 2\n",
+                 "attestation block", id="decoupled_requires_attestation_block"),
     pytest.param(_decoupled_yaml(dc_body="  ac_vote_size: 99\n  fs_subnets: 2\n"),
                  None, id="decoupled_ac_vote_size_exceeds_v_raises"),
     pytest.param(_decoupled_yaml(dc_body="  ac_vote_size: 8\n  fs_subnets: 99\n"),
