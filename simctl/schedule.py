@@ -30,8 +30,8 @@ class Params:
     c: int  # committees per slot (= active attestation subnets)
     sc: int  # committee size (attesters per committee per slot)
     subnet_count: int = 64
-    subnets_per_node: int = 2  # subnets a node subscribes (capped at C)
-    subscribe_floor: int = 10  # min subscribers per active subnet
+    subnets_per_node: int = 2  # subnets a node subscribes (capped at C; finality subnets too)
+    subscribe_floor: int = 10  # min subscribers per active (or finality) subnet
     target_aggregators: int = 16  # aggregators per committee (TARGET_AGGREGATORS_PER_COMMITTEE)
     seed: int = 1
     num_slots: int = 1
@@ -54,7 +54,8 @@ class Params:
     # the AC gate). ac_vote_size validators vote on the availability chain each slot (one global
     # topic); a finality slot spans ac_slots_per_finality_slot AC slots; fs_subnets finality subnets
     # partition the VALIDATOR set (finality_subnet_of, one uniform draw per validator), with a
-    # stable node-partition receiver core (finality_subscribers); fs_aggregators validators per
+    # stable attestation-style node subscribe set (finality_subscribers: subnets_per_node,
+    # subscribe_floor); fs_aggregators validators per
     # subnet per finality slot, sampled from the entire set. See decoupled-consensus-spec.md.
     decoupled: bool = False
     ac_vote_size: int = 0
@@ -128,8 +129,8 @@ class Assignment:
     # subnet i (stable; each member on exactly one subnet) — the subnet's mesh and coverage set.
     sync_subscribers: list[list[int]] | None = None
     # Decoupled-consensus membership (None when off). finality_subscribers[i] = the member nodes on
-    # finality subnet i — a partition of ALL N nodes (every node on exactly one), the subnet's
-    # stable mesh/receiver core. finality_subnet_of[v] = the subnet validator v votes on (an
+    # finality subnet i — the attestation-style subscribe draw (every node on subnets_per_node
+    # subnets, each subnet ≥ subscribe_floor), the subnet's stable mesh/receiver core. finality_subnet_of[v] = the subnet validator v votes on (an
     # independent uniform draw per validator — subnets partition the VALIDATOR set, decoupled from
     # where keys live). validators_per_subnet[i] = that draw's per-subnet counts (~V/S ± binomial
     # noise), for the scaled aggregate size and coverage count.
@@ -445,17 +446,22 @@ def _column_subscribers(p: Params, full_custody: list[int]) -> list[list[int]]:
 
 
 def _subnet_subscribers(p: Params) -> list[list[int]]:
-    """Stable subscribe set: every node subscribes ``min(subnets_per_node, C)`` random
-    active subnets, then any active subnet below the floor is topped up — so each active
-    subnet has ≥ ``min(subscribe_floor, N)`` subscribers (its mesh core)."""
-    rng = _rng(p.seed, 1)
-    spn = min(p.subnets_per_node, p.c)
-    subs: list[set[int]] = [set() for _ in range(p.c)]
+    """Stable attestation subscribe set (see _draw_subscribers)."""
+    return _draw_subscribers(p, p.c, 1)
+
+
+def _draw_subscribers(p: Params, count: int, stream: int) -> list[list[int]]:
+    """Stable subscribe set over ``count`` subnets: every node subscribes
+    ``min(subnets_per_node, count)`` random subnets, then any subnet below the floor is topped
+    up — so each subnet has ≥ ``min(subscribe_floor, N)`` subscribers (its mesh core)."""
+    rng = _rng(p.seed, stream)
+    spn = min(p.subnets_per_node, count)
+    subs: list[set[int]] = [set() for _ in range(count)]
     for node in range(p.n):
-        for s in rng.sample(range(p.c), spn):
+        for s in rng.sample(range(count), spn):
             subs[s].add(node)
     floor = min(p.subscribe_floor, p.n)
-    for s in range(p.c):
+    for s in range(count):
         if len(subs[s]) < floor:
             extra = [node for node in range(p.n) if node not in subs[s]]
             rng.shuffle(extra)
@@ -477,14 +483,9 @@ def _sync_subscribers(p: Params) -> list[list[int]]:
 
 def _finality_subscribers(p: Params) -> list[list[int]]:
     """finality_subscribers[i] = the member nodes on finality subnet i — the subnet's STABLE
-    mesh/receiver core, not who votes there (that's _finality_subnet_of). Assign every node to one
-    subnet by a stable random draw (seeded) — a partition of ALL N nodes (each on exactly one), not
-    a sample. Sizes need not be exactly even; coverage stays exact (it reads these sets)."""
-    rng = _rng(p.seed, 9)
-    subs: list[list[int]] = [[] for _ in range(p.fs_subnets)]
-    for node in range(p.n):
-        subs[rng.randrange(p.fs_subnets)].append(node)
-    return [sorted(s) for s in subs]
+    mesh/receiver core, not who votes there (that's _finality_subnet_of). The attestation-style
+    subscribe draw (subnets_per_node per node, subscribe_floor per subnet) on stream 9."""
+    return _draw_subscribers(p, p.fs_subnets, 9)
 
 
 def _finality_subnet_of(p: Params) -> list[int]:

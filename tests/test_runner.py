@@ -250,10 +250,9 @@ def test_run_section_carries_decoupled_knobs():
 
 def test_schedule_assignment_carries_decoupled_knobs():
     a = runner._schedule_assignment(_decoupled_config())
-    # Finality subnets partition all N; validators_per_subnet sums to V; no attestation committees.
+    # Every node subscribes finality subnets; validators_per_subnet sums to V; no committees.
     assert a.finality_subscribers is not None and len(a.finality_subscribers) == 2
-    flat = sorted(node for subs in a.finality_subscribers for node in subs)
-    assert flat == list(range(16))
+    assert {node for subs in a.finality_subscribers for node in subs} == set(range(16))
     assert a.validators_per_subnet is not None and sum(a.validators_per_subnet) == 32
     assert a.slots[0].ac_voters is not None and len(a.slots[0].ac_voters) == 8
     assert a.slots[0].committees == []  # decoupled replaces committees

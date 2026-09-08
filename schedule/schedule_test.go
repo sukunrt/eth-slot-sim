@@ -133,18 +133,18 @@ func TestLoadDecoupledFixtureContract(t *testing.T) {
 		t.Fatalf("params = %+v, want n12 v24 acVote4 k2 fs3 fsAgg2", p)
 	}
 
-	// Finality subnets partition all N nodes (every node on exactly one) — the receiver core.
-	var flat []int
+	// Every node subscribes at least one finality subnet (the receiver core); ids in range.
+	seen := make([]bool, p.N)
 	for _, members := range a.FinalitySubscribers {
-		flat = append(flat, members...)
+		for _, node := range members {
+			if node < 0 || node >= p.N {
+				t.Fatalf("finality subscriber %d out of range", node)
+			}
+			seen[node] = true
+		}
 	}
-	slices.Sort(flat)
-	want := make([]int, p.N)
-	for i := range want {
-		want[i] = i
-	}
-	if !slices.Equal(flat, want) {
-		t.Fatalf("finality subnets not a partition of N: %v", flat)
+	if slices.Contains(seen, false) {
+		t.Fatalf("finality subnets do not cover every node: %v", seen)
 	}
 	// FinalitySubnetOf partitions the VALIDATOR set: one subnet per validator, in range, and
 	// ValidatorsPerSubnet is exactly that draw's per-subnet counts.
@@ -198,9 +198,14 @@ func TestLoadDecoupledFixtureContract(t *testing.T) {
 	// Accessors agree with the raw structure.
 	for node := range p.N {
 		v := a.Node(node)
-		if !v.FinalityMember || !slices.Contains(a.FinalitySubscribers[v.FinalitySubnet], node) {
-			t.Fatalf("node %d FinalitySubnet = (%d,%v) inconsistent with FinalitySubscribers",
-				node, v.FinalitySubnet, v.FinalityMember)
+		if !v.FinalityMember || len(v.FinalitySubnets) == 0 {
+			t.Fatalf("node %d is not a finality member", node)
+		}
+		for _, s := range v.FinalitySubnets {
+			if !slices.Contains(a.FinalitySubscribers[s], node) {
+				t.Fatalf("node %d FinalitySubnets = %v inconsistent with FinalitySubscribers",
+					node, v.FinalitySubnets)
+			}
 		}
 		// One duty per hosted validator (uniform v%N here), on its drawn subnet, at its cell
 		// rank (the rank itself is pinned by position_test.go).
@@ -516,17 +521,17 @@ func TestSyncMembership(t *testing.T) {
 	}
 }
 
-// ACVoteDuties / FinalitySubnet / FinalityVoteDuties / FinalitySubscribersOf / FinalityAggregations
+// ACVoteDuties / FinalitySubnets / FinalityVoteDuties / FinalitySubscribersOf / FinalityAggregations
 // expose the decoupled-consensus membership carried in schedule.json: a per-slot flat AC-voter set
-// (no subnets), a node-partition into finality subnets (the stable receiver core), a VALIDATOR
+// (no subnets), the finality subnets' node subscribe sets (the stable receiver core), a VALIDATOR
 // partition (finality_subnet_of — each hosted validator votes on its drawn subnet), and the
 // per-finality-slot aggregator refs on the boundary slot (validators from the entire set; the host
 // node carries the duty).
 func TestDecoupledMembership(t *testing.T) {
 	a := &Assignment{
 		Params: Params{N: 6, V: 12, AcSlotsPerFinalitySlot: 2, NumSlots: 2},
-		// Finality subnets partition all 6 nodes: subnet 0 = {0,2,4}, subnet 1 = {1,3,5}.
-		FinalitySubscribers: [][]int{{0, 2, 4}, {1, 3, 5}},
+		// Finality subscribe sets: subnet 0 = {0,2,4}, subnet 1 = {1,3,4,5} (node 4 on both).
+		FinalitySubscribers: [][]int{{0, 2, 4}, {1, 3, 4, 5}},
 		// The validator partition: val → subnet, independent of hosting.
 		FinalitySubnetOf:    []int{0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1},
 		ValidatorsPerSubnet: []int{6, 6},
@@ -557,10 +562,11 @@ func TestDecoupledMembership(t *testing.T) {
 		t.Fatalf("node2 ACVoteDuties(1) = %+v, want val [2]", got)
 	}
 
-	// FinalitySubnet: every node maps to its one subnet; there are no non-members (partition).
-	for node, want := range map[int]int{0: 0, 2: 0, 4: 0, 1: 1, 3: 1, 5: 1} {
-		if v := a.Node(node); !v.FinalityMember || v.FinalitySubnet != want {
-			t.Fatalf("node %d FinalitySubnet = (%d,%v), want (%d,true)", node, v.FinalitySubnet, v.FinalityMember, want)
+	// FinalitySubnets: every subnet a node subscribes, in subnet order; node 4 is on both.
+	for node, want := range map[int][]int{0: {0}, 2: {0}, 4: {0, 1}, 1: {1}, 3: {1}, 5: {1}} {
+		if v := a.Node(node); !v.FinalityMember || !slices.Equal(v.FinalitySubnets, want) {
+			t.Fatalf("node %d FinalitySubnets = (%v,%v), want (%v,true)",
+				node, v.FinalitySubnets, v.FinalityMember, want)
 		}
 	}
 
@@ -579,8 +585,8 @@ func TestDecoupledMembership(t *testing.T) {
 	}
 
 	// FinalitySubscribersOf: a subnet's member set; out-of-range ⇒ nil.
-	if got := a.FinalitySubscribersOf(1); !slices.Equal(got, []int{1, 3, 5}) {
-		t.Fatalf("FinalitySubscribersOf(1) = %v, want [1 3 5]", got)
+	if got := a.FinalitySubscribersOf(1); !slices.Equal(got, []int{1, 3, 4, 5}) {
+		t.Fatalf("FinalitySubscribersOf(1) = %v, want [1 3 4 5]", got)
 	}
 	if got := a.FinalitySubscribersOf(9); got != nil {
 		t.Fatalf("FinalitySubscribersOf(9) = %v, want nil", got)

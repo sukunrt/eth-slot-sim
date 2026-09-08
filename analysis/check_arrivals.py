@@ -995,7 +995,7 @@ def load_sync_subscribers(run_dir: Path) -> dict[int, set[int]] | None:
 
 
 def load_finality_subscribers(run_dir: Path) -> dict[int, set[int]] | None:
-    """Finality-subnet member sets keyed by subnet (the partition of all N, stable for the run) from
+    """Finality-subnet member sets keyed by subnet (the stable subscribe sets of the run) from
     schedule.json's finality_subscribers, or None if absent (a run without decoupled consensus)."""
     path = run_dir / "schedule.json"
     if not path.exists():

@@ -316,15 +316,15 @@ def test_generate_raises(params, supers, match):
         schedule.generate(params, **kwargs)
 
 
-def test_finality_subscribers_partition_all_nodes():
-    a = schedule.generate(_decoupled_params(), supers=_DECOUPLED_SUPERS)
-    assert a.finality_subscribers is not None
-    assert len(a.finality_subscribers) == 4 or len(a.finality_subscribers) == 2  # fs_subnets
-    flat = [node for subs in a.finality_subscribers for node in subs]
-    # Every node on exactly one subnet — a partition of all N (not a sample).
-    assert sorted(flat) == list(range(16))
+def test_finality_subscribers_attestation_style():
+    p = _decoupled_params(fs_subnets=4, subnets_per_node=2, subscribe_floor=10)
+    a = schedule.generate(p, supers=_DECOUPLED_SUPERS)
+    assert a.finality_subscribers is not None and len(a.finality_subscribers) == 4
+    counts = Counter(node for subs in a.finality_subscribers for node in subs)
+    # Every node on ≥ subnets_per_node subnets (the floor top-up only adds), all in range.
+    assert set(counts) == set(range(16)) and min(counts.values()) >= 2
     for subs in a.finality_subscribers:
-        assert subs == sorted(set(subs))
+        assert subs == sorted(set(subs)) and len(subs) >= 10
         assert all(0 <= node < 16 for node in subs)
 
 
@@ -370,9 +370,10 @@ def test_ac_voters_size_and_fresh_per_slot():
 
 
 def test_fc_aggregators_sampled_from_entire_validator_set():
-    # Aggregator validators are unrelated to subnet membership: with the fixed seed, some
-    # sampled validator's host node must fall outside its subnet's stable member set.
-    a = schedule.generate(_decoupled_params(num_slots=8), supers=_DECOUPLED_SUPERS)
+    # Aggregator validators are unrelated to subnet membership: with the fixed seed and sparse
+    # subscribe sets, some sampled validator's host node must fall outside its subnet's members.
+    p = _decoupled_params(num_slots=8, fs_subnets=4, subnets_per_node=1, subscribe_floor=1)
+    a = schedule.generate(p, supers=_DECOUPLED_SUPERS)
     outside = [
         r
         for sp in a.slots

@@ -113,7 +113,7 @@ type NodeRunner struct {
 // reaped at its endSlot, keyed by the AC slot.
 type finalityState struct {
 	duties     []schedule.AttestDuty // hosted validators × their drawn subnets (one vote each)
-	ownSubnet  int                   // this node's stable finality subnet (the partial member/fanout split)
+	ownSubnets []int                 // this node's stable finality subnets (the partial member/fanout split)
 	voteDialed []int                 // fan-out dials into non-member duty subnets (at the pre-join)
 	voteTimer  *time.Timer           // fires at finalitySlotStart(n) + fcVoteOffset
 	voteOnce   sync.Once             // one FC vote burst per finality slot
@@ -368,7 +368,7 @@ func (r *NodeRunner) Prepare() {
 	}
 	if r.decoupled {
 		// Every node downloads all AC votes and FC aggregates (global topics, like aggregates), and
-		// persistently meshes its one finality subnet (the stable receiver core; its validators'
+		// persistently meshes its finality subnets (the stable receiver core; its validators'
 		// votes ride their own drawn subnets, fanning out where the node isn't a member). Columns
 		// (subscribed above) gate the AC vote. Attestation/sync topics are not joined.
 		if err := r.nd.Subscribe(validator.AvailabilityVoteTopic); err != nil {
@@ -377,9 +377,9 @@ func (r *NodeRunner) Prepare() {
 		if err := r.nd.Subscribe(validator.FinalityAggregateTopic); err != nil {
 			slog.Error("subscribe finality aggregate topic failed", "node", r.num, "err", err)
 		}
-		if r.view.FinalityMember {
-			if err := r.nd.Subscribe(validator.FinalityVoteTopic(r.view.FinalitySubnet)); err != nil {
-				slog.Error("subscribe finality subnet failed", "node", r.num, "subnet", r.view.FinalitySubnet, "err", err)
+		for _, subnet := range r.view.FinalitySubnets {
+			if err := r.nd.Subscribe(validator.FinalityVoteTopic(subnet)); err != nil {
+				slog.Error("subscribe finality subnet failed", "node", r.num, "subnet", subnet, "err", err)
 			}
 		}
 		// Round 0's finality warm-up belongs to bring-up: kicked here it runs during the settle
@@ -804,7 +804,7 @@ func (r *NodeRunner) prejoinFinality(n int) {
 	if !r.view.FinalityMember || n >= len(r.view.FinalityVoteDuties) {
 		return
 	}
-	own := r.view.FinalitySubnet
+	own := r.view.FinalitySubnets
 	duties := r.view.FinalityVoteDuties[n]
 	aggSubnets := r.view.FinalityAggregations[n]
 
@@ -827,7 +827,7 @@ func (r *NodeRunner) prejoinFinality(n int) {
 	}
 	var dutySubnets []int
 	for _, d := range duties {
-		if d.Subnet != own && !slices.Contains(dutySubnets, d.Subnet) {
+		if !slices.Contains(own, d.Subnet) && !slices.Contains(dutySubnets, d.Subnet) {
 			dutySubnets = append(dutySubnets, d.Subnet)
 		}
 	}
@@ -838,7 +838,7 @@ func (r *NodeRunner) prejoinFinality(n int) {
 	var aggregateSubscribed []string
 	for _, subnet := range aggSubnets {
 		aggregateDialed = append(aggregateDialed, dialTwo(subnet)...)
-		if subnet != own { // a stable member already subscribes (Prepare); it must not drop that
+		if !slices.Contains(own, subnet) { // a stable member already subscribes (Prepare); keep it
 			aggregateSubscribed = append(aggregateSubscribed, validator.FinalityVoteTopic(subnet))
 		}
 	}
@@ -847,7 +847,7 @@ func (r *NodeRunner) prejoinFinality(n int) {
 	// aggregation deadline) can land on this very instant (k=2 at 50% puts it on the pre-join
 	// slot), and dropFinality spares whatever a live state lists — in either firing order the
 	// idempotent Join/Subscribe below then leaves this slot warmed up.
-	fs := &finalityState{duties: duties, ownSubnet: own, voteDialed: voteDialed,
+	fs := &finalityState{duties: duties, ownSubnets: own, voteDialed: voteDialed,
 		aggregateSubnets: aggSubnets, aggregateSubscribed: aggregateSubscribed,
 		aggregateDialed: aggregateDialed}
 	r.mu.Lock()
@@ -931,7 +931,7 @@ func (r *NodeRunner) emitFinalityVotesPartial(n int, fs *finalityState, at time.
 	fanout := map[int][]int{} // foreign duty subnet → positions
 	for _, d := range fs.duties {
 		r.tracer.OnPublish(metrics.FinalityVoteID(n, d.Subnet, d.Val, r.num), false, at)
-		if d.Subnet == fs.ownSubnet {
+		if slices.Contains(fs.ownSubnets, d.Subnet) {
 			data := validator.MakePartialAttData(n, d.Subnet, 0, r.attDataSize)
 			r.nd.PublishLocalPartial(validator.FinalityVoteTopic(d.Subnet), n, d.Position, sig, data)
 			continue

@@ -168,9 +168,10 @@ type Assignment struct {
 	// Python, carried here verbatim. The transpose of the per-node membership attribute.
 	SyncSubscribers [][]int `json:"sync_subscribers,omitempty"`
 	// Decoupled-consensus membership (empty when the phase is off). FinalitySubscribers[i] = the
-	// member nodes on finality subnet i — a partition of ALL N nodes (every node on exactly one
-	// subnet), the subnet's STABLE mesh/receiver core. FinalitySubnetOf[val] = the subnet
-	// validator val votes on — finality subnets partition the VALIDATOR set (an independent
+	// member nodes on finality subnet i — the attestation-style subscribe draw (subnets_per_node
+	// per node, subscribe_floor per subnet), the subnet's STABLE mesh/receiver core.
+	// FinalitySubnetOf[val] = the subnet validator val votes on
+	// — finality subnets partition the VALIDATOR set (an independent
 	// uniform draw per validator, decoupled from where keys live); a node publishes on its
 	// duties' subnets via fan-out when it isn't a member. ValidatorsPerSubnet[i] = that draw's
 	// per-subnet counts (~V/S ± binomial noise), carried for the scaled aggregate size and the
@@ -325,8 +326,8 @@ type View struct {
 	FullCustody       bool  // data-column supernode: holds every column (the relay backbone)
 	SyncSubnet        int   // this node's sync-committee subnet; -1 unless SyncMember
 	SyncMember        bool
-	FinalitySubnet    int // this node's stable finality subnet; -1 unless FinalityMember
-	FinalityMember    bool
+	FinalitySubnets   []int // this node's stable finality subnets (attestation-style subscribe)
+	FinalityMember    bool  // len(FinalitySubnets) > 0
 
 	// Shared tables (the whole plan's: dial targets and aggregate sizing).
 	Subscribers              [][]int // Subscribers[subnet] = the nodes subscribing an attestation subnet
@@ -341,7 +342,6 @@ func (a *Assignment) Node(node int) View {
 		NumColumns:               a.NumColumns,
 		FullCustody:              slices.Contains(a.FullCustody, node),
 		SyncSubnet:               -1,
-		FinalitySubnet:           -1,
 		Subscribers:              a.SubnetSubscribers,
 		FinalitySubscribers:      a.FinalitySubscribers,
 		ValidatorsPerSubnet:      a.ValidatorsPerSubnet,
@@ -375,10 +375,10 @@ func (a *Assignment) Node(node int) View {
 	}
 	for s, members := range a.FinalitySubscribers {
 		if slices.Contains(members, node) {
-			v.FinalitySubnet, v.FinalityMember = s, true
-			break
+			v.FinalitySubnets = append(v.FinalitySubnets, s)
 		}
 	}
+	v.FinalityMember = len(v.FinalitySubnets) > 0
 
 	// Per-slot duties.
 	v.Proposes = make([]bool, len(a.Slots))
