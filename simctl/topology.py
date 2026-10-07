@@ -194,11 +194,41 @@ def _make_country_nodes(
     home-staker 25/50 link, plus a weighted-random country from the selector's rng."""
     nodes = []
     for i in range(num_nodes):
-        up, down = (1024, 1024) if i in supers else (25, 50)
+        up, down = _bandwidth(i in supers)
         nodes.append(
             NodeSpec(num=i, upload_bw_mbps=up, download_bw_mbps=down, country=selector.select())
         )
     return nodes
+
+
+def _bandwidth(supernode: bool) -> tuple[int, int]:
+    """Upload and download Mbit: 1024/1024 for a supernode, else a 25/50 home link."""
+    return (1024, 1024) if supernode else (25, 50)
+
+
+def apply_placement(
+    topo: Topology,
+    placement: list[tuple[str, bool]],
+    min_latency_ms: int = 0,
+    latency_multiple: float = 1.0,
+) -> Topology:
+    """Give node i the country and supernode flag of placement[i], and recompute every edge
+    latency from the new countries. The graph does not change."""
+    latencies = load_latencies()
+    nodes = []
+    for n in topo.nodes:
+        country, supernode = placement[n.num] if n.num < len(placement) else (n.country, None)
+        up, down = (n.upload_bw_mbps, n.download_bw_mbps) if supernode is None \
+            else _bandwidth(supernode)
+        nodes.append(NodeSpec(num=n.num, upload_bw_mbps=up, download_bw_mbps=down,
+                              country=country))
+    country = {n.num: n.country for n in nodes}
+    edges = [
+        Edge(source=e.source, target=e.target, latency_ms=_latency(
+            latencies, country[e.source], country[e.target], min_latency_ms, latency_multiple))
+        for e in topo.edges
+    ]
+    return Topology(nodes=nodes, edges=edges, fanout_nodes=topo.fanout_nodes)
 
 
 def _latency(
@@ -286,7 +316,7 @@ def generate_random_topology(
         k = min(fanout_node_mesh_peers, num_nodes)
         for i in range(fanout_nodes):
             node_num = num_nodes + i
-            up, down = (1024, 1024) if fanout_rng.random() < super_node_fraction else (25, 50)
+            up, down = _bandwidth(fanout_rng.random() < super_node_fraction)
             node = NodeSpec(
                 num=node_num,
                 upload_bw_mbps=up,

@@ -245,7 +245,15 @@ _VOTE_OFFSET_BODY = (
     "  finality_slot_aggregation_fraction: 50\n  fc_vote_offset_ms: 20000\n"  # 20s > 50%·2·12s=12s
 )
 
+_PLACEMENT = "  placement:\n  - {country: ireland, supernode: true}\n"
+
 _RAISE_CASES = [
+    pytest.param("topology:\n  num_nodes: 2\n" + _PLACEMENT, "placement has 1 nodes",
+                 id="placement_length_must_match"),
+    pytest.param("topology:\n  num_nodes: 1\n  super_node_fraction: 0.5\n" + _PLACEMENT,
+                 "not both", id="placement_excludes_super_node_fraction"),
+    pytest.param("topology:\n  num_nodes: 1\n  placement:\n  - {country: atlantis}\n",
+                 "unknown countries", id="placement_country_must_be_known"),
     pytest.param("num_attestors: 8\n", None, id="unknown_key_is_rejected"),
     # no supernodes ⇒ no backbone
     pytest.param(_columns_yaml(20, 40, 0.0), None, id="data_columns_require_supernodes"),
@@ -320,3 +328,12 @@ def test_invalid_config_raises(tmp_path, yaml_body, match):
     p.write_text(yaml_body)
     with pytest.raises(Exception, match=match):  # match=None means no filtering
         config.load_config(p)
+
+
+def test_placement_sets_supers():
+    tc = config.TopologyConfig(num_nodes=3, placement=[
+        {"country": "ireland", "supernode": True}, {"country": "japan"},
+        {"country": "ireland", "supernode": True}])
+    assert tc.supers() == {0, 2}
+    assert config.TopologyConfig(num_nodes=20, super_node_fraction=0.5, seed=7).supers() == \
+        config.topology.supernode_ids(20, 0.5, 7)

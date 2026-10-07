@@ -186,6 +186,19 @@ def test_committed_go_run_fixture_is_current():
     assert got == json.loads(_RUN_FIXTURE.read_text()), "stale run fixture; regenerate it"
 
 
+def test_placement_drives_topology_and_proposers():
+    cfg = _fixture_config()
+    supers = {0, 3, 5, 7, 8, 10}  # full_custody_fraction 0.5 leaves the backbone floor of 3
+    countries = ["japan" if i % 2 else "ireland" for i in range(12)]
+    cfg.topology = config.TopologyConfig(num_nodes=12, degree=5, seed=3, placement=[
+        config.NodePlacement(country=c, supernode=i in supers) for i, c in enumerate(countries)])
+    assignment = runner._schedule_assignment(cfg)
+    topo = runner._build_topology(cfg, assignment)
+    assert [n.country for n in topo.nodes] == countries
+    assert {n.num for n in topo.nodes if n.upload_bw_mbps == 1024} == supers
+    assert {s.proposer for s in assignment.slots} <= supers
+
+
 def test_build_schedule_doc_block_only():
     # No attestation block ⇒ no Python Assignment, but the FILE still exists: params.n
     # feeds the cyclic slot%N proposer, and run + peers carry the rest.

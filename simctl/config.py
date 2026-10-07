@@ -12,6 +12,15 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from simctl import topology
+
+
+class NodePlacement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    country: str
+    supernode: bool = False
+
 
 class TopologyConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -23,6 +32,28 @@ class TopologyConfig(BaseModel):
     super_node_fraction: float = 0.0
     latency_multiple: float = 1.0
     min_node_to_node_latency_ms: int = 0
+    # One entry per node, in node order, for example copied from another simulator's run. It
+    # sets each node's country and supernode bandwidth instead of the seeded draws.
+    placement: list[NodePlacement] | None = None
+
+    @model_validator(mode="after")
+    def _check_placement(self) -> "TopologyConfig":
+        if self.placement is None:
+            return self
+        if len(self.placement) != self.num_nodes:
+            raise ValueError(f"placement has {len(self.placement)} nodes, not {self.num_nodes}")
+        if self.super_node_fraction > 0:
+            raise ValueError("set placement or super_node_fraction, not both")
+        unknown = {p.country for p in self.placement} - set(topology.load_weights())
+        if unknown:
+            raise ValueError(f"placement has unknown countries: {sorted(unknown)}")
+        return self
+
+    def supers(self) -> set[int]:
+        """The supernode ids: from the placement if there is one, else the seeded draw."""
+        if self.placement is not None:
+            return {i for i, p in enumerate(self.placement) if p.supernode}
+        return topology.supernode_ids(self.num_nodes, self.super_node_fraction, self.seed)
 
 
 class GossipsubParams(BaseModel):
@@ -257,8 +288,9 @@ class SimConfig(BaseModel):
         # from the attestation block; columns-only runs use attestation.enabled=False.
         if self.attestation is None:
             raise ValueError("data_columns need an attestation block (V and the committee)")
-        if self.topology.super_node_fraction <= 0:
-            raise ValueError("data_columns need topology.super_node_fraction > 0 (the full-custody backbone)")
+        if not self.topology.supers():
+            raise ValueError(
+                "data_columns need supernodes (super_node_fraction > 0 or a placement)")
         # Under a non-uniform distribution V is emergent (Σ counts ≥ N because every count ≥ 1),
         # so the V ≥ N check only applies to the uniform mapping.
         if self._dist_is_uniform() and self.attestation.validators < self.topology.num_nodes:
@@ -360,8 +392,9 @@ class SimConfig(BaseModel):
         if self.attestation is None:
             raise ValueError("validator_distribution needs an attestation block (the schedule gate)")
         if vd.type == "tiered":
-            if self.topology.super_node_fraction <= 0:
-                raise ValueError("tiered validator_distribution needs super_node_fraction > 0")
+            if not self.topology.supers():
+                raise ValueError("tiered validator_distribution needs supernodes "
+                                 "(super_node_fraction > 0 or a placement)")
             if not vd.regular.weights or any(w < 0 for w in vd.regular.weights) \
                     or sum(vd.regular.weights) <= 0:
                 raise ValueError("regular.weights must be non-empty and non-negative")

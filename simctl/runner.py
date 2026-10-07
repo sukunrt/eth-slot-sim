@@ -26,10 +26,10 @@ from simctl.config import SimConfig
 from simctl.manifest import format_dir_timestamp, random_suffix, write_json_atomic
 from simctl.topology import (
     Topology,
+    apply_placement,
     generate_random_topology,
     generate_ring_topology,
     generate_subnet_topology,
-    supernode_ids,
 )
 
 
@@ -39,13 +39,13 @@ def _schedule_assignment(config: SimConfig) -> schedule.Assignment | None:
     phases keep the block (enabled: false) because it supplies V and the deadline, and config
     validation enforces that. Any assignment also switches _build_topology to the
     subnet-biased graph, so every membership group it carries is wired as a connected piece.
-    Block proposers are drawn from the topology's supernode set (the same supernode_ids the
-    topology bandwidth uses, keyed by the topology seed), so only supernodes propose."""
+    Block proposers are drawn from the topology's supernode set (tc.supers(), the same set
+    that gets supernode bandwidth), so only supernodes propose."""
     a = config.attestation
     if a is None:
         return None
     tc = config.topology
-    supers = sorted(supernode_ids(tc.num_nodes, tc.super_node_fraction, tc.seed))
+    supers = sorted(tc.supers())
     col_kwargs: dict[str, Any] = {}
     dc = config.data_columns
     if dc is not None and dc.enabled:  # the data-columns phase adds custody to schedule.json
@@ -337,6 +337,15 @@ def _simnet_params(run_dir: Path) -> dict[str, Any]:
 
 
 def _build_topology(config: SimConfig, assignment: schedule.Assignment | None) -> Topology:
+    topo = _generate_topology(config, assignment)
+    tc = config.topology
+    if tc.placement is None:
+        return topo
+    return apply_placement(topo, [(p.country, p.supernode) for p in tc.placement],
+                           tc.min_node_to_node_latency_ms, tc.latency_multiple)
+
+
+def _generate_topology(config: SimConfig, assignment: schedule.Assignment | None) -> Topology:
     tc = config.topology
     if assignment is not None:
         # Any scheduled run (attestation / columns / sync / decoupled): one discv5-biased

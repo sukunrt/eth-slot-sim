@@ -78,6 +78,21 @@ def test_supernode_ids_deterministic_and_matches_topology_bandwidth():
     assert bw_supers == a, "topology's 1024-Mbps nodes must equal supernode_ids(...)"
 
 
+def test_apply_placement_sets_country_bandwidth_and_latency():
+    topo = topology.generate_random_topology(num_nodes=4, degree=3, seed=7,
+                                             super_node_fraction=0.5)
+    placement = [("ireland", True), ("japan", False), ("ireland", False), ("japan", True)]
+    got = topology.apply_placement(topo, placement, latency_multiple=2.0)
+    assert [n.country for n in got.nodes] == [c for c, _ in placement]
+    assert [(n.upload_bw_mbps, n.download_bw_mbps) for n in got.nodes] == [
+        (1024, 1024), (25, 50), (25, 50), (1024, 1024)]
+    assert [(e.source, e.target) for e in got.edges] == [(e.source, e.target) for e in topo.edges]
+    lat = topology.load_latencies()
+    for e in got.edges:
+        a, b = placement[e.source][0], placement[e.target][0]
+        assert e.latency_ms == round(lat.get(a, {}).get(b, 100) * 2.0)
+
+
 def test_supernode_ids_empty_when_fraction_off():
     assert topology.supernode_ids(20, 0.0, 7) == set()
     topo = topology.generate_random_topology(num_nodes=20, degree=4, seed=7)

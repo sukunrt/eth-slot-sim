@@ -245,7 +245,7 @@ def params_from_v(v: int, n: int) -> Params:
 
 def generate(p: Params, supers: list[int] | None = None) -> Assignment:
     """Build the assignment. ``supers`` is the supernode id set (from
-    topology.supernode_ids): block proposers are drawn from it round-robin over its sorted
+    TopologyConfig.supers()): block proposers are drawn from it round-robin over its sorted
     ids. Empty/None ⇒ cyclic over all nodes (``slot % n``), preserving the pre-supernode
     behavior for runs without supernodes.
 
