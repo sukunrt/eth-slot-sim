@@ -16,7 +16,7 @@ func TestLoadRunFixtureContract(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	want := Run{
-		SlotMs: 10000, BlockSize: 65536, VerifyMs: 12, OffsetMs: 100, JitterMs: 1500,
+		SlotMs: 10000, BlockSize: 65536, Blobs: 7, VerifyMs: 12, OffsetMs: 100, JitterMs: 1500,
 		D: 7, Dlo: 5, Dhi: 11,
 		StartupMs: 45000, DialStaggerMs: 2000, MeshJoinStaggerMs: 20000, DrainMs: 25000,
 		RPCLogNode: -1,

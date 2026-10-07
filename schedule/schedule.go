@@ -52,6 +52,7 @@ type Params struct {
 type Run struct {
 	SlotMs    int `json:"slot_ms"`
 	BlockSize int `json:"block_size"`
+	Blobs     int `json:"blobs"` // blobs per block; 0: no columns published or custodied
 	VerifyMs  int `json:"verify_ms"`
 	OffsetMs  int `json:"offset_ms"`
 	JitterMs  int `json:"jitter_ms"`

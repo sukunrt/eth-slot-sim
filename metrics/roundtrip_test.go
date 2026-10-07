@@ -26,7 +26,7 @@ func TestPublishReceiveIdentityRoundTrip(t *testing.T) {
 		{"block", blockMsg, BlockID(3, 0), 0},
 		{"attestation", validator.MakeAttestation(3, 7, 42, 5, 9), AttestID(3, 7, 42, 5), 5},
 		{"aggregate", validator.MakeAggregate(3, 7, 5), AggregateID(3, 7, 5), 5},
-		{"column", validator.MakeColumn(3, 11, 5), ColumnID(3, 11, 5), 5},
+		{"column", validator.MakeColumn(3, 11, 5, validator.DefaultBlobs), ColumnID(3, 11, 5), 5},
 		{"sync message", validator.MakeSyncMessage(3, 7, 5, 9), SyncMessageID(3, 7, 5), 5},
 		{"sync contribution", validator.MakeSyncContribution(3, 7, 5), SyncContributionID(3, 7, 5), 5},
 		{"ac vote", validator.MakeACVote(3, 42, 5, 9), ACVoteID(3, 42, 5), 5},

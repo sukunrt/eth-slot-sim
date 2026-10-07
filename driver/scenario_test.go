@@ -57,6 +57,11 @@ func buildPartialDecoupledScenario(t *testing.T, a *schedule.Assignment, due tim
 }
 
 func buildScenarioWith(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, attest, sync bool, dc *driver.DecoupledParams, pp *driver.PartialParams, ep *driver.EPBSParams) *scenario {
+	return buildScenarioBlobs(t, a, due, suppressBlock, tracer, peersP, attest, sync, dc, pp, ep, nil)
+}
+
+// buildScenarioBlobs is buildScenarioWith with the run's blob count (nil ⇒ the default).
+func buildScenarioBlobs(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, attest, sync bool, dc *driver.DecoupledParams, pp *driver.PartialParams, ep *driver.EPBSParams, blobs *int) *scenario {
 	t.Helper()
 	n := a.Params.N
 	const slotDur = 12 * time.Second
@@ -90,7 +95,7 @@ func buildScenarioWith(t *testing.T, a *schedule.Assignment, due time.Duration, 
 		// unparks every goroutine (which drops the first flood).
 		r := driver.NewRunner(nd, a.Node(i), nw.Peers(i), tracer, driver.RunnerConfig{
 			Attest: attest, Sync: sync,
-			NumNodes: n, BlockSize: 1024, Offset: 200 * time.Millisecond,
+			NumNodes: n, BlockSize: 1024, Blobs: blobs, Offset: 200 * time.Millisecond,
 			SlotDuration: slotDur, AttestationDue: due, Seed: 1,
 			Decoupled: dc, Partial: pp, EPBS: ep,
 		})

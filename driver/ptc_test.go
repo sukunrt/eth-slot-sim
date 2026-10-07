@@ -104,6 +104,30 @@ func TestEPBSPTCVoteCoverage(t *testing.T) {
 	})
 }
 
+// With no blob data the payload carries no columns: none are published, and every PTC member
+// votes present on the payload alone (there is no custody to wait for).
+func TestEPBSPTCNoBlobData(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := epbsPTCAssignment(4, []int{1, 2, 3}, []int{0, 1, 2, 3}, 2)
+		rec := metrics.NewRecorder()
+		zero := 0
+		s := buildScenarioBlobs(t, a, 4*time.Second, nil, rec, 3, true, false, nil, nil,
+			epbsParams(), &zero)
+
+		s.run(t, 1)
+
+		for _, ar := range rec.Arrivals() {
+			if ar.ID.Kind == node.KindColumn {
+				t.Fatalf("column arrival %+v with no blob data", ar.ID)
+			}
+		}
+		assertPTCVoteCoverage(t, a, rec, 0)
+		if got := rec.FractionVotedPTC(0); got != 1.0 {
+			t.Fatalf("FractionVotedPTC = %v, want 1.0 (payload seen, no custody)", got)
+		}
+	})
+}
+
 // A held-back payload flips exactly its victim's vote to present=false — the vote still
 // publishes (the consensus block was seen), it just reports the payload missing.
 func TestEPBSPTCPayloadHeldBack(t *testing.T) {

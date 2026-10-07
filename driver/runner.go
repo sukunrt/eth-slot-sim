@@ -59,6 +59,7 @@ type NodeRunner struct {
 	view        schedule.View // this node's slice of the plan; zero ⇒ block-only (Phase 1)
 	numNodes    int           // fleet size (the cyclic proposer fallback when view is zero)
 	blockSize   int           // proposed-block payload bytes
+	blobs       int           // blobs per block; 0 ⇒ no columns are published or custodied
 	offset      time.Duration // block publish offset into the slot
 	jitter      time.Duration // block publish lands in [offset, offset+jitter)
 	attest      bool          // emit attestations (with a view set but false ⇒ columns-only)
@@ -209,6 +210,7 @@ type RunnerConfig struct {
 	// zero) publishes a BlockSize-byte block at Offset + rand(0, Jitter) into the slot.
 	NumNodes  int
 	BlockSize int
+	Blobs     *int // blobs per block; nil ⇒ validator.DefaultBlobs; 0 ⇒ no columns, no custody
 	Offset    time.Duration
 	Jitter    time.Duration
 
@@ -246,12 +248,17 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 	for _, p := range basePeers {
 		base[p] = true
 	}
+	blobs := validator.DefaultBlobs
+	if cfg.Blobs != nil {
+		blobs = *cfg.Blobs
+	}
 	r := &NodeRunner{
 		num:         nd.Num,
 		nd:          nd,
 		view:        view,
 		numNodes:    cfg.NumNodes,
 		blockSize:   cfg.BlockSize,
+		blobs:       blobs,
 		offset:      cfg.Offset,
 		jitter:      cfg.Jitter,
 		attest:      cfg.Attest,
@@ -478,6 +485,9 @@ func (r *NodeRunner) setupSlot(slot int, slotStart time.Time) {
 	// to the payload-timeliness committee (the PTC vote below; haveColumn keeps counting
 	// so its deadline can read real custody state).
 	ss.custody = r.view.CustodyColumns
+	if r.blobs == 0 { // no blob data: nothing to custody
+		ss.custody = nil
+	}
 	ss.columnsComplete = len(ss.custody) == 0 || r.epbs != nil
 	ss.haveColumn = make(map[int]bool, len(ss.custody))
 
@@ -1069,9 +1079,9 @@ func (r *NodeRunner) publishBlock(when time.Time, msg validator.Message) {
 	if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
 		slog.Error("publish block failed", "node", r.num, "slot", msg.Slot, "err", err)
 	}
-	if r.view.NumColumns > 0 {
+	if r.view.NumColumns > 0 && r.blobs > 0 {
 		for col := range r.view.NumColumns {
-			cmsg := validator.MakeColumn(msg.Slot, col, r.num)
+			cmsg := validator.MakeColumn(msg.Slot, col, r.num, r.blobs)
 			r.tracer.OnPublish(metrics.ColumnID(msg.Slot, col, r.num), false, now)
 			if err := r.nd.Publish(r.runCtx, cmsg.Topic, cmsg.Payload); err != nil {
 				slog.Error("publish column failed", "node", r.num, "slot", msg.Slot, "column", col, "err", err)
@@ -1111,11 +1121,14 @@ func (r *NodeRunner) publishExecutionPayload(when time.Time, slot int) {
 	if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
 		slog.Error("publish execution payload failed", "node", r.num, "slot", slot, "err", err)
 	}
-	for col := range r.view.NumColumns {
-		cmsg := validator.MakeColumn(slot, col, r.num)
-		r.tracer.OnPublish(metrics.ColumnID(slot, col, r.num), false, now)
-		if err := r.nd.Publish(r.runCtx, cmsg.Topic, cmsg.Payload); err != nil {
-			slog.Error("publish column failed", "node", r.num, "slot", slot, "column", col, "err", err)
+	if r.blobs > 0 {
+		for col := range r.view.NumColumns {
+			cmsg := validator.MakeColumn(slot, col, r.num, r.blobs)
+			r.tracer.OnPublish(metrics.ColumnID(slot, col, r.num), false, now)
+			if err := r.nd.Publish(r.runCtx, cmsg.Topic, cmsg.Payload); err != nil {
+				slog.Error("publish column failed", "node", r.num, "slot", slot, "column", col,
+					"err", err)
+			}
 		}
 	}
 	r.onPayloadProcessed(slot, now)

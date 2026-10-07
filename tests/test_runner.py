@@ -90,7 +90,7 @@ def _fixture_config() -> config.SimConfig:
             ),
         ),
         data_columns=config.DataColumnsConfig(
-            num_columns=4, custody_floor=2, full_custody_fraction=0.5,
+            num_columns=4, blobs=7, custody_floor=2, full_custody_fraction=0.5,
             column_backbone_floor=3, verify_service_ms=5,
             verify_parallelism_super=12, verify_parallelism_regular=3,
         ),
@@ -116,6 +116,7 @@ def test_run_section_is_total_and_scaled():
     assert runner._run_section(_fixture_config()) == {
         "slot_ms": 10000,
         "block_size": 65536,
+        "blobs": 7,
         "verify_ms": 12,
         "offset_ms": 100,
         "jitter_ms": 1500,

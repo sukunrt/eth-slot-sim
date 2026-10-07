@@ -653,6 +653,7 @@
   "run": {
     "slot_ms": 10000,
     "block_size": 65536,
+    "blobs": 7,
     "verify_ms": 12,
     "offset_ms": 100,
     "jitter_ms": 1500,

@@ -130,7 +130,7 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 
 	r := NewRunner(nd, view, a.PeersOf(nodeNum), tracer, RunnerConfig{
 		Attest: attest, Sync: syncEmit,
-		NumNodes: a.Params.N, BlockSize: run.BlockSize,
+		NumNodes: a.Params.N, BlockSize: run.BlockSize, Blobs: &run.Blobs,
 		Offset: ms(run.OffsetMs), Jitter: ms(run.JitterMs),
 		SlotDuration: ms(run.SlotMs), AttestationDue: ms(run.AttDueMs),
 		AggregateDue: ms(run.AggDueMs), Prep: ms(run.PrepMs), Seed: a.Params.Seed,

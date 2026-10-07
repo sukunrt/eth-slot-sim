@@ -249,6 +249,7 @@ def _run_section(config: SimConfig) -> dict[str, Any]:
     return {
         "slot_ms": config.slot_duration_seconds * 1000,
         "block_size": config.block_size,
+        "blobs": dc.blobs,  # 0: no columns are published or custodied
         "verify_ms": config.verify_delay_ms,
         "offset_ms": config.offset_ms,
         "jitter_ms": config.jitter_ms,
