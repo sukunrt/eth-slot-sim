@@ -8,11 +8,12 @@ import (
 	"github.com/ethp2p/slot-sim/driver"
 	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/netsim"
+	"github.com/ethp2p/slot-sim/node"
 	"github.com/ethp2p/slot-sim/schedule"
 )
 
 // buildNode0 runs the config builder for node 0 over a throwaway 2-node netsim.
-func buildNode0(t *testing.T, a *schedule.Assignment) error {
+func buildNode0(t *testing.T, a *schedule.Assignment) (*node.Node, error) {
 	t.Helper()
 	nw, err := netsim.New(netsim.Config{
 		N: 2, P: 1, Seed: 1, MinLatency: time.Millisecond, MaxLatency: time.Millisecond,
@@ -21,8 +22,8 @@ func buildNode0(t *testing.T, a *schedule.Assignment) error {
 		t.Fatalf("netsim: %v", err)
 	}
 	t.Cleanup(nw.Close)
-	_, _, err = driver.NewNodeFromSchedule(a, 0, nw.Host(0), nw, metrics.NewRecorder())
-	return err
+	nd, _, err := driver.NewNodeFromSchedule(a, 0, nw.Host(0), nw, metrics.NewRecorder())
+	return nd, err
 }
 
 // The cross-checks that used to be scattered over the Shadow binary's flag parsing (and
@@ -71,7 +72,7 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := decoupledPlan()
 			tc.mut(a)
-			err := buildNode0(t, a)
+			_, err := buildNode0(t, a)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want one containing %q", err, tc.want)
 			}
@@ -84,7 +85,23 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 func TestNewNodeFromScheduleEmptyPlanForcesEmitOff(t *testing.T) {
 	a := &schedule.Assignment{Params: schedule.Params{N: 2, Seed: 1, NumSlots: 1}, Run: testRun()}
 	a.Run.Attest, a.Run.Sync = true, true
-	if err := buildNode0(t, a); err != nil {
+	if _, err := buildNode0(t, a); err != nil {
 		t.Fatalf("block-only build: %v", err)
+	}
+}
+
+// gossipsub_bandwidth_log is opt-in: only when set does the node get a bandwidth logger.
+func TestNewNodeFromScheduleBandwidthLog(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		a := &schedule.Assignment{Params: schedule.Params{N: 2, Seed: 1, NumSlots: 1},
+			Run: testRun()}
+		a.Run.GossipsubBandwidthLog = on
+		nd, err := buildNode0(t, a)
+		if err != nil {
+			t.Fatalf("build: %v", err)
+		}
+		if set := nd.BandwidthLogger != nil; set != on {
+			t.Fatalf("gossipsub_bandwidth_log=%v: logger set = %v", on, set)
+		}
 	}
 }

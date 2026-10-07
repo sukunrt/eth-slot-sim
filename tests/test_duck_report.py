@@ -63,6 +63,11 @@ def test_equivalence_block_only(tmp_path, capsys):
         _pub(1, 1, -1, -1, 0, 12_000),
         _arr(1, 1, 1, -1, -1, 0, 12_400),  # node 2 misses slot 1
         _pub(1, 2, -1, -1, 0, 24_000),  # publisher drop: nobody receives slot 2
+        # gossipsub_bandwidth_log lines: JSON, but no event on either path
+        json.dumps({"msg": "gossipsub bandwidth", "node": 0, "interval_ms": 100.0,
+                    "send_bytes": 4372, "send_publish_bytes": 4145}),
+        json.dumps({"msg": "gossipsub topic bandwidth", "node": 0, "event": "send",
+                    "topic": "/eth2/00000000/beacon_block/ssz_snappy", "bytes": 4237}),
     ]
     raw = _assert_equivalent(_write_run(tmp_path, 3, lines), capsys)
     blocks = raw["kinds"]["blocks"]

@@ -106,7 +106,7 @@ def _fixture_config() -> config.SimConfig:
         num_slots=4, slot_duration_seconds=10, block_size=65536,
         verify_delay_ms=12, offset_ms=100, jitter_ms=1500,
         startup_seconds=45, dial_stagger_seconds=2, mesh_join_stagger_seconds=20,
-        drain_seconds=25, seed=5,
+        drain_seconds=25, seed=5, gossipsub_bandwidth_log=True,
     )
 
 
@@ -126,6 +126,7 @@ def test_run_section_is_total_and_scaled():
         "mesh_join_stagger_ms": 20000,
         "drain_ms": 25000,
         "rpc_log_node": -1,
+        "gossipsub_bandwidth_log": True,
         "epbs": True,
         "consensus_block_size": 3072,
         "payload_offset_ms": 400,
@@ -166,6 +167,7 @@ def test_run_section_phase_flags_off_by_default():
     assert r["fc_segregated"] is False and r["transport"] == "classic"
     assert r["col_verify_regular"] == 4 and r["partial_signature_size"] == 96
     assert r["rpc_log_node"] == -1  # never 0: that names node 0
+    assert r["gossipsub_bandwidth_log"] is False
 
 
 def test_committed_go_run_fixture_is_current():

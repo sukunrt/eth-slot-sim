@@ -665,6 +665,7 @@
     "mesh_join_stagger_ms": 20000,
     "drain_ms": 25000,
     "rpc_log_node": -1,
+    "gossipsub_bandwidth_log": true,
     "epbs": true,
     "consensus_block_size": 3072,
     "payload_offset_ms": 400,

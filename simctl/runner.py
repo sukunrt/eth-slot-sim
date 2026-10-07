@@ -261,6 +261,7 @@ def _run_section(config: SimConfig) -> dict[str, Any]:
         "mesh_join_stagger_ms": config.mesh_join_stagger_seconds * 1000,
         "drain_ms": config.drain_seconds * 1000,
         "rpc_log_node": config.rpc_log_node,  # -1 = off; 0 would name node 0
+        "gossipsub_bandwidth_log": config.gossipsub_bandwidth_log,
         "epbs": e.enabled,
         "consensus_block_size": e.consensus_block_size,
         "payload_offset_ms": e.payload_offset_ms,

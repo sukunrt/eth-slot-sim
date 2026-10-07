@@ -234,6 +234,7 @@ class SimConfig(BaseModel):
     log_level: Literal["error", "warning", "info", "debug", "trace"] = "info"
     seed: int = 1  # validator rng seed (combined per-node with node number)
     rpc_log_node: int = -1  # node-num to enable gossipsub debug RPC logging on (-1 = off)
+    gossipsub_bandwidth_log: bool = False  # every node logs its RPC bytes every 100 ms
 
     @model_validator(mode="after")
     def _check_startup_window(self) -> "SimConfig":

@@ -106,6 +106,9 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		nd.RPCLogger = slog.New(slog.NewTextHandler(os.Stdout,
 			&slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
+	if run.GossipsubBandwidthLog { // JSON on stdout, beside the SlogTracer events
+		nd.BandwidthLogger = slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("node", nodeNum)
+	}
 
 	// The partial transport is a transport, not a phase: it needs a flood to carry.
 	var pp *PartialParams

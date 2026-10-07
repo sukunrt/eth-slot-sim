@@ -71,6 +71,8 @@ type Run struct {
 
 	RPCLogNode int `json:"rpc_log_node"` // node to log gossipsub RPCs on; -1 = off
 
+	GossipsubBandwidthLog bool `json:"gossipsub_bandwidth_log"` // log RPC bytes every 100 ms
+
 	EPBS               bool `json:"epbs"`
 	ConsensusBlockSize int  `json:"consensus_block_size"`
 	PayloadOffsetMs    int  `json:"payload_offset_ms"`

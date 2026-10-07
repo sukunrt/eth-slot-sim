@@ -18,6 +18,8 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
+	"github.com/prometheus/client_golang/prometheus"
+	gossipsubtrace "github.com/sukunrt/go-gossipsub-trace"
 
 	"github.com/ethp2p/slot-sim/validator"
 )
@@ -94,7 +96,12 @@ type Node struct {
 	// copies a node sources via mesh push vs gossip IWANT pull. Off by default.
 	RPCLogger *slog.Logger
 
+	// BandwidthLogger, when non-nil, installs a GossipSub bandwidth tracer that logs the RPC
+	// bytes by kind and topic every 100 ms. Off by default.
+	BandwidthLogger *slog.Logger
+
 	ps          *pubsub.PubSub
+	bandwidth   *gossipsubtrace.Tracer    // non-nil iff BandwidthLogger (built at Start)
 	partial     *partialManager           // non-nil iff Partial is set (built at Start)
 	verifiers   map[string]*batchVerifier // flood class → its single-server queue (lazy; see batchClass)
 	colVerifier *columnVerifier
@@ -164,8 +171,21 @@ func (n *Node) Start(ctx context.Context) error {
 		n.partial = newPartialManager(n)
 		opts = append(opts, pubsub.WithPartialMessagesExtension(n.partial.newExtension()))
 	}
+	if n.BandwidthLogger != nil {
+		// One registry per node: an in-process run hosts many nodes in one process.
+		bw, err := gossipsubtrace.New(gossipsubtrace.Config{
+			Registerer: prometheus.NewRegistry(), Logger: n.BandwidthLogger,
+			LogInterval: 100 * time.Millisecond, MessageIDFn: MessageIDFunc,
+		})
+		if err != nil {
+			return err
+		}
+		n.bandwidth = bw
+		opts = append(opts, pubsub.WithRawTracer(bw))
+	}
 	ps, err := pubsub.NewGossipSub(ctx, n.Host, opts...)
 	if err != nil {
+		n.closeBandwidth()
 		return err
 	}
 	n.ps = ps
@@ -357,8 +377,8 @@ func (n *Node) registerVerifyHook(topic string) error {
 	return nil
 }
 
-// Close stops the receive loops and every batched verifier and waits for them to exit. A
-// no-op if the node never joined; safe to call once.
+// Close stops the receive loops and every batched verifier and waits for them to exit, then
+// closes the bandwidth tracer, which logs its last window. Safe to call once.
 func (n *Node) Close() {
 	if n.cancel != nil {
 		n.cancel()
@@ -375,6 +395,13 @@ func (n *Node) Close() {
 	n.mu.Unlock()
 	for _, v := range verifiers { // stop() blocks on drain, so release n.mu first
 		v.stop()
+	}
+	n.closeBandwidth()
+}
+
+func (n *Node) closeBandwidth() {
+	if n.bandwidth != nil {
+		n.bandwidth.Close()
 	}
 }
 

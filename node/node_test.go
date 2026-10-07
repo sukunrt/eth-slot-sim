@@ -1,7 +1,11 @@
 package node_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"log/slog"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -233,6 +237,65 @@ func TestFloodBeyondTopicValidatorConcurrency(t *testing.T) {
 		time.Sleep(3 * 2 * time.Second) // a few windows: the whole backlog drains
 		if n := len(got); n != burst {
 			t.Fatalf("receiver got %d/%d — per-topic validator concurrency dropped the rest", n, burst)
+		}
+	})
+}
+
+// A BandwidthLogger installs the GossipSub bandwidth tracer: the node logs its RPC bytes per
+// 100 ms window, by kind and by topic, and Close logs the last window.
+func TestBandwidthLogger(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		nw, err := netsim.New(netsim.Config{N: 2, P: 1, Seed: 1,
+			MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
+		if err != nil {
+			t.Fatalf("netsim: %v", err)
+		}
+		t.Cleanup(nw.Close)
+
+		nodes := buildNodes(nw, 2)
+		var buf bytes.Buffer
+		nodes[0].BandwidthLogger = slog.New(slog.NewJSONHandler(&buf, nil))
+		got := make(chan node.Received, 1)
+		nodes[1].OnReceive = func(r node.Received) { got <- r }
+
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		bringUp(t, ctx, nodes, nw)
+		const size = 4096
+		blk := validator.MakeBlock(0, 0, size)
+		if err := nodes[0].Publish(ctx, blk.Topic, blk.Payload); err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		<-got
+		for _, nd := range nodes {
+			nd.Close() // waits for the tracer's last write, so buf is safe to read
+		}
+
+		var windows int
+		var sent, topicSent float64
+		for line := range strings.Lines(buf.String()) {
+			var ev map[string]any
+			if err := json.Unmarshal([]byte(line), &ev); err != nil {
+				t.Fatalf("line %q: %v", line, err)
+			}
+			switch ev["msg"] {
+			case "gossipsub bandwidth":
+				windows++
+				v, _ := ev["send_publish_bytes"].(float64)
+				sent += v
+			case "gossipsub topic bandwidth":
+				if ev["topic"] == blk.Topic && ev["event"] == "send" {
+					v, _ := ev["publish_bytes"].(float64)
+					topicSent += v
+				}
+			}
+		}
+		if windows < 20 { // bringUp alone is 2 s
+			t.Fatalf("%d bandwidth windows, want >= 20", windows)
+		}
+		if sent < size || topicSent < size {
+			t.Fatalf("send publish bytes = %v, on %s = %v; want >= %d", sent, blk.Topic,
+				topicSent, size)
 		}
 	})
 }

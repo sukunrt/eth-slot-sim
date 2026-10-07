@@ -26,6 +26,21 @@ def _arr(node, kind, slot, subnet, attester, origin, t_ms):
     )
 
 
+# A gossipsub_bandwidth_log window as a node logs it (trimmed): JSON, but no event.
+_BANDWIDTH = [
+    json.dumps(
+        {"time": "2026-01-01T00:00:00Z", "level": "INFO", "msg": "gossipsub bandwidth",
+         "node": 0, "interval_ms": 36.4, "final": True, "send_bytes": 4372, "send_rpcs": 6,
+         "send_publish_bytes": 4145, "send_ihave_bytes": 0}
+    ),
+    json.dumps(
+        {"time": "2026-01-01T00:00:00Z", "level": "INFO", "msg": "gossipsub topic bandwidth",
+         "node": 0, "topic": "/eth2/00000000/beacon_block/ssz_snappy", "event": "send",
+         "interval_ms": 36.4, "publish_bytes": 4145, "bytes": 4237, "final": True}
+    ),
+]
+
+
 def _mini_run(tmp_path):
     """3 hosts; node2 wrote no stdout at all but must still appear in meta."""
     hosts = tmp_path / "shadow.data" / "hosts"
@@ -38,6 +53,7 @@ def _mini_run(tmp_path):
                 _pub(1, 0, -1, -1, 0, 0),
                 "time=x level=DEBUG msg=rpc non-json noise",  # RPC text logs are skipped
                 '{"msg":"peers connected","node":0}',  # JSON but neither event: no t_ns row
+                *_BANDWIDTH,
             ]
         )
         + "\n"
