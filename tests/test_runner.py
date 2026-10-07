@@ -58,6 +58,13 @@ def test_generate_shadow_yaml_structure():
     assert sh["network"]["use_shortest_path"] is True
     assert sh["network"]["graph"]["type"] == "gml"
     assert sh["general"]["stop_time"].endswith("min")
+    assert "host_option_defaults" not in sh
+
+
+def test_generate_shadow_yaml_pcap():
+    cfg = config.SimConfig(topology=config.TopologyConfig(num_nodes=3, degree=2), pcap=True)
+    sh = runner.generate_shadow_yaml(cfg, _toy_topology(), "/run/schedule.json")
+    assert sh["host_option_defaults"] == {"pcap_enabled": True, "pcap_capture_size": "96 B"}
 
 
 def test_simnet_params_are_the_three_run_paths(tmp_path):

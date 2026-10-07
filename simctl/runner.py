@@ -199,7 +199,7 @@ def generate_shadow_yaml(
                 "start_time": "0 sec",
             }],
         }
-    return {
+    doc: dict[str, Any] = {
         "general": {
             "stop_time": f"{_stop_time_minutes(config)} min",
             "log_level": config.log_level,
@@ -212,6 +212,9 @@ def generate_shadow_yaml(
         },
         "hosts": hosts,
     }
+    if config.pcap:  # <interface>.pcap per host; a record keeps the full packet length
+        doc["host_option_defaults"] = {"pcap_enabled": True, "pcap_capture_size": "96 B"}
+    return doc
 
 
 def write_shadow_config(config_dict: dict[str, Any], path: Path) -> None:
