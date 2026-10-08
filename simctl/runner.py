@@ -371,14 +371,24 @@ def _generate_topology(config: SimConfig, assignment: schedule.Assignment | None
     )
 
 
-def _create_run_dir(output_dir: Path, config: SimConfig) -> Path:
+def new_run_name(config: SimConfig) -> str:
+    """A fresh run dir name: timestamp, random suffix, node count and D."""
+    now = datetime.now()
+    return (
+        f"run-{now:%Y%m%d-%H%M%S}-{now.microsecond // 1_000:03d}-{secrets.token_hex(3)}"
+        f"-n{config.topology.num_nodes}-D{config.gossipsub.D}"
+    )
+
+
+def _create_run_dir(output_dir: Path, config: SimConfig, run_name: str | None) -> Path:
+    if run_name is not None:
+        if Path(run_name).name != run_name:
+            raise ValueError(f"run name {run_name!r} is not a plain directory name")
+        run_dir = output_dir / run_name
+        run_dir.mkdir(parents=True, exist_ok=False)
+        return run_dir
     for _ in range(20):
-        now = datetime.now()
-        name = (
-            f"run-{now:%Y%m%d-%H%M%S}-{now.microsecond // 1_000:03d}-{secrets.token_hex(3)}"
-            f"-n{config.topology.num_nodes}-D{config.gossipsub.D}"
-        )
-        candidate = output_dir / name
+        candidate = output_dir / new_run_name(config)
         try:
             candidate.mkdir(parents=True, exist_ok=False)
             return candidate
@@ -396,15 +406,16 @@ def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
     os.replace(tmp_path, path)
 
 
-def prepare_run_dir(config: SimConfig, output_dir: Path) -> Path:
+def prepare_run_dir(config: SimConfig, output_dir: Path, run_name: str | None = None) -> Path:
     """Create a unique run dir and write topology.json, schedule.json, config.yaml, and
     shadow.yaml — everything except the Go binary and the shadow run itself. Shared by
-    run_simulation and --dry-run."""
+    run_simulation and --dry-run. run_name, if set, is the run dir name; it must not exist
+    (a --remote run sets it, so the local side knows which dir to tar)."""
     assignment = _schedule_assignment(config)
     topology = _build_topology(config, assignment)
     doc = build_schedule_doc(config, assignment, topology)
 
-    run_dir = _create_run_dir(output_dir, config)
+    run_dir = _create_run_dir(output_dir, config, run_name)
     topology.save(run_dir / "topology.json")
     schedule_path = str((run_dir / "schedule.json").resolve())
     _write_json_atomic(run_dir / "schedule.json", doc)
@@ -424,12 +435,14 @@ def _run_shadow(run_dir: Path) -> subprocess.CompletedProcess:
         return subprocess.run(["shadow", "shadow.yaml"], cwd=run_dir, stdout=log_file, stderr=log_file)
 
 
-def run_simulation(config: SimConfig, output_dir: Path) -> tuple[Path, subprocess.CompletedProcess]:
+def run_simulation(
+    config: SimConfig, output_dir: Path, run_name: str | None = None
+) -> tuple[Path, subprocess.CompletedProcess]:
     """Build, configure, and run one block-dissemination Shadow simulation.
 
     Returns (run_dir, completed_process).
     """
-    run_dir = prepare_run_dir(config, output_dir)
+    run_dir = prepare_run_dir(config, output_dir, run_name)
     result = _run_shadow(run_dir)
     print(f"Shadow completed. Results in: {run_dir}")
     print(f"Exit code: {result.returncode}")
@@ -472,13 +485,15 @@ def run_simnet(run_dir: Path) -> Path:
     return csv_path
 
 
-def run_comparison(config: SimConfig, output_dir: Path) -> dict[str, Any]:
+def run_comparison(
+    config: SimConfig, output_dir: Path, run_name: str | None = None
+) -> dict[str, Any]:
     """Run one topology on both backends and return (and save) their arrival CDFs.
 
     A single run dir is generated; its topology.json is consumed by both Shadow
     and simnet, so the only difference between the two runs is the network
     backend and the CDFs compare like for like. Writes compare.json."""
-    run_dir = prepare_run_dir(config, output_dir)
+    run_dir = prepare_run_dir(config, output_dir, run_name)
 
     shadow_proc = _run_shadow(run_dir)
     if shadow_proc.returncode != 0:

@@ -1,15 +1,21 @@
 """Remote execution support for simctl.
 
 Runs a simulation on a remote host exactly as it would run locally: rsync the
-repo (respecting .gitignore), `uv sync` + build + run there, then tarball the
-output dir and remove the original. The whole repo is synced, so relative paths
-(e.g. ``configs/smoke.yaml``) resolve identically on the remote.
+repo (respecting .gitignore), `uv sync` + build + run there, then tar the one run dir
+this invocation made into two tarballs next to it and remove the dir. The whole repo is
+synced, so relative paths (e.g. ``configs/smoke.yaml``) resolve identically on the remote.
 """
 
 import shlex
 import subprocess
 import time
 from pathlib import Path, PurePosixPath
+
+
+def run_path(cwd: PurePosixPath, output_dir: str, run_name: str) -> PurePosixPath:
+    """The remote run dir: output_dir (absolute, or relative to cwd) / run_name."""
+    out = PurePosixPath(output_dir)
+    return (out if out.is_absolute() else cwd / out) / run_name
 
 
 class SubprocessRunner:
@@ -108,7 +114,8 @@ class Runner:
         simctl_args: list[str],
         log_path: str = ".simctl-remote.log",
         poll_interval: int = 10,
-    ) -> int:
+        max_poll_failures: int = 30,
+    ) -> int | None:
         """Run simctl on remote host and poll for completion.
 
         Args:
@@ -117,9 +124,12 @@ class Runner:
             simctl_args: Arguments to pass to simctl command
             log_path: Path on remote host for log output
             poll_interval: Seconds between status checks
+            max_poll_failures: Consecutive failed polls before the flow gives up
 
         Returns:
-            Exit code from the remote simctl process
+            Exit code from the remote simctl process, read from its exit file. None when
+            the process is not confirmed done (no start, lost contact, no exit file): the
+            caller must then not touch the remote run dir.
         """
         args_str = " ".join(shlex.quote(arg) for arg in simctl_args)
 
@@ -151,29 +161,36 @@ class Runner:
         remote_cmd = f"bash -lc {shlex.quote(start_script)}"
         result = self._runner.ssh_cmd(host, remote_cmd, capture_output=True)
         if result.returncode != 0:
-            return result.returncode
+            print(f"Failed to start the remote process (exit code {result.returncode}): "
+                  f"{result.stderr.decode().strip()}")
+            return None
 
         pid = result.stdout.decode().strip()
         if not pid.isdigit():
-            print(f"Failed to parse remote PID from output: {pid!r}")
-            return 1
+            print(f"Failed to parse remote PID from output: {pid!r}. "
+                  f"Check {log_path_remote} on {host}.")
+            return None
 
         print(f"Started remote process with PID {pid}")
 
-        # Poll for completion
+        poll_script = f"kill -0 {pid} 2>/dev/null && echo running || echo done"
+        poll_cmd = f"bash -lc {shlex.quote(poll_script)}"
+        failures = 0
         while True:
-            check = self._runner.ssh_cmd(
-                host,
-                f"bash -lc {shlex.quote(f'kill -0 {pid} 2>/dev/null && echo running || echo done')}",
-                capture_output=True,
-            )
+            check = self._runner.ssh_cmd(host, poll_cmd, capture_output=True)
             if check.returncode != 0:
-                return check.returncode
-
-            status = check.stdout.decode().strip()
-            if status == "done":
-                break
-            print(f"Process {pid} still running...")
+                failures += 1
+                print(f"Poll {failures}/{max_poll_failures} failed (exit code {check.returncode})")
+                if failures >= max_poll_failures:
+                    print(f"Lost contact with {host}. The remote process may still run. "
+                          f"Check on {host}: `kill -0 {pid}`, log {log_path_remote}, "
+                          f"exit code file {exit_code_path}.")
+                    return None
+            else:
+                failures = 0
+                if check.stdout.decode().strip() == "done":
+                    break
+                print(f"Process {pid} still running...")
             time.sleep(poll_interval)
 
         # Show logs
@@ -185,50 +202,59 @@ class Runner:
             host, f"cat {shlex.quote(exit_code_path)}", capture_output=True
         )
         if exit_res.returncode != 0:
-            return exit_res.returncode
+            print(f"Failed to read the exit code file {exit_code_path} on {host} "
+                  f"(exit code {exit_res.returncode}).")
+            return None
 
         exit_code_raw = exit_res.stdout.decode().strip()
         try:
             return int(exit_code_raw)
         except ValueError:
             print(f"Failed to parse remote exit code from {exit_code_path!r}: {exit_code_raw!r}")
-            return 1
+            return None
 
-    def tar_and_cleanup(self, host: str, cwd: PurePosixPath, output_dir: str) -> int:
-        """Tar a remote output directory (full + parquet-only views) and remove the original.
+    def tar_and_cleanup(
+        self, host: str, cwd: PurePosixPath, output_dir: str, run_name: str
+    ) -> int:
+        """Tar one remote run dir (full + parquet-only views) and remove it.
 
-        Creates {output_dir}.tar.gz (everything, the durable raw artifact) and
-        {output_dir}-parquet.tar.gz (the same run dirs minus shadow.data and the built
-        binary — small enough to pull for analysis; check_arrivals runs on the
-        extracted dir directly) in the parent directory, then removes the output
-        directory. The removal only happens after BOTH tarballs succeed, so a failure
-        never loses data.
-
-        Args:
-            host: Remote host in user@hostname format
-            cwd: Working directory for resolving relative output_dir
-            output_dir: Output directory path (absolute, or relative to cwd)
+        Creates <run_name>.tar.gz (everything, the durable raw artifact) and
+        <run_name>-parquet.tar.gz (minus shadow.data and the built binary — small enough to
+        pull for analysis; check_arrivals runs on the extracted dir directly) next to the
+        run dir, then removes the run dir only. Other runs in output_dir are not touched.
+        Refuses, with no tar and no removal, if the run dir is missing or either tarball
+        already exists. The removal only happens after BOTH tarballs succeed.
 
         Returns:
             0 on success, or a non-zero exit code on failure
         """
-        output_path = PurePosixPath(output_dir)
-        if not output_path.is_absolute():
-            output_path = cwd / output_path
-        parent_dir = output_path.parent
-
+        if run_name in ("", ".", "..") or "/" in run_name:
+            print(f"Refusing to tar: run name {run_name!r} is not a plain directory name")
+            return 1
+        run_dir = run_path(cwd, output_dir, run_name)
+        parent_dir = run_dir.parent
         tars = [
-            (str(parent_dir / f"{output_path.name}.tar.gz"), ""),
+            (str(parent_dir / f"{run_name}.tar.gz"), ""),
             (
-                str(parent_dir / f"{output_path.name}-parquet.tar.gz"),
+                str(parent_dir / f"{run_name}-parquet.tar.gz"),
                 "--exclude=shadow.data --exclude=slot-sim-node ",
             ),
         ]
+
+        checks = [(f"test -d {shlex.quote(str(run_dir))}", f"no run dir {run_dir}")]
+        checks += [(f"test ! -e {shlex.quote(t)}", f"{t} already exists") for t, _ in tars]
+        for check, problem in checks:
+            res = self._runner.ssh_cmd(host, f"bash -lc {shlex.quote(check)}")
+            if res.returncode != 0:
+                print(f"Refusing to tar: {problem} (exit code {res.returncode}). "
+                      "Nothing tarred or removed.")
+                return res.returncode
+
         for tar_path, excludes in tars:
             tar_script = (
                 f"tar -czf {shlex.quote(tar_path)} {excludes}"
                 f"-C {shlex.quote(str(parent_dir))} "
-                f"{shlex.quote(output_path.name)}"
+                f"{shlex.quote(run_name)}"
             )
             print(f"Creating tarball {tar_path}...")
             tar_res = self._runner.ssh_cmd(host, f"bash -lc {shlex.quote(tar_script)}")
@@ -237,11 +263,11 @@ class Runner:
                 return tar_res.returncode
             print(f"Tarball created at {tar_path}")
 
-        rm_cmd = f"rm -rf -- {shlex.quote(str(output_path))}"
+        rm_cmd = f"rm -rf -- {shlex.quote(str(run_dir))}"
         rm_res = self._runner.ssh_cmd(host, f"bash -lc {shlex.quote(rm_cmd)}")
         if rm_res.returncode != 0:
-            print(f"Failed to remove {output_path!r} (exit code {rm_res.returncode})")
+            print(f"Failed to remove {run_dir!r} (exit code {rm_res.returncode})")
             return rm_res.returncode
 
-        print(f"Removed {output_path}")
+        print(f"Removed {run_dir}")
         return 0
