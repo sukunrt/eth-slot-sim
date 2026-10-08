@@ -77,15 +77,15 @@ func buildScenarioBlobs(t *testing.T, a *schedule.Assignment, due time.Duration,
 	for i := range n {
 		nd := &node.Node{
 			Num: i, Host: nw.Host(i), Network: nw,
-			VerifyDelay:       func() time.Duration { return 0 },
-			AttestVerifyDelay: func() time.Duration { return 0 },
-			AttestBatchWindow: 10 * time.Millisecond,
-			D:                 8, Dlo: 6, Dhi: 12,
+			VerifyDelay:            func() time.Duration { return 0 },
+			AttestationVerifyDelay: func() time.Duration { return 0 },
+			AttestationBatchWindow: 10 * time.Millisecond,
+			D:                      8, DLow: 6, DHigh: 12,
 		}
 		if a.NumColumns > 0 { // size the column verifier from the node's full-custody role
-			nd.ColVerifyParallelism = 4
+			nd.DataColumnsVerifyParallelism = 4
 			if a.Node(i).FullCustody {
-				nd.ColVerifyParallelism = 16
+				nd.DataColumnsVerifyParallelism = 16
 			}
 		}
 		if pp != nil {

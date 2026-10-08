@@ -18,7 +18,7 @@ func TestBlockOnlyKeepsScheduleDropsAttestations(t *testing.T) {
 		a.Slots[0].Proposer = 1              // proposer is also an attester — must still stay silent
 
 		a.Run = testRun()
-		a.Run.Attest, a.Run.AttDueMs = false, 4000
+		a.Run.Attestation.Enabled, a.Run.Attestation.AttestationDueMs = false, 4000
 		nw := fleetNetsim(t, a, netsim.Config{
 			N: 4, P: 3, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,
 		})

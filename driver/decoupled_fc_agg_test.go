@@ -154,7 +154,8 @@ func TestDecoupledFinalityAggregateCoverageAndSize(t *testing.T) {
 		a := decoupledFCAggAssignment(8, 8, 2,
 			[][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, [][]int{{0, 3}, {1, 2}}, 5)
 		rec, tr := metrics.NewRecorder(), &timeTracer{}
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, FCAggFraction: 50}
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+			FinalitySlotAggregationFraction: 50}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, fanoutTracer{rec, tr}, 4, dc)
 
 		// Capture the wire size of each finality-slot-1 aggregate at node 4 (a non-aggregator that
@@ -241,7 +242,8 @@ func TestDecoupledFinalityAggregatePreJoin(t *testing.T) {
 		subnets := [][]int{{0, 2, 4, 6, 8, 10}, {1, 3, 5, 7, 9, 11}}
 		a := decoupledFCAggAssignment(12, 12, 2, subnets, [][]int{{1}, {2}}, 5)
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, FCAggFraction: 50}
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+			FinalitySlotAggregationFraction: 50}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
 		recorders := make([]*dialRecorder, len(s.nodes))
 		for i, nd := range s.nodes {
@@ -292,6 +294,7 @@ func TestFinalityAggregatorsWithoutFractionPanic(t *testing.T) {
 	}()
 	a := decoupledFCAggAssignment(8, 8, 2,
 		[][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, [][]int{{0, 3}, {1, 2}}, 2)
-	dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second} // FCAggFraction unset
+	dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2,
+		FCVoteOffset: time.Second} // FinalitySlotAggregationFraction unset
 	buildDecoupledScenario(t, a, 4*time.Second, nil, metrics.NewRecorder(), 4, dc)
 }

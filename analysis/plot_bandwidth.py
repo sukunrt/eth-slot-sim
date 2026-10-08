@@ -4,8 +4,9 @@ Reads <run-dir>/parquet/bandwidth.parquet (analysis/to_parquet.py; converted fro
 logs on first use) of a run with gossipsub_bandwidth_log on. Each node gets one column: the
 top panel stacks its rate by topic family (subnets collapsed into `_*`), the bottom one by
 message kind; recv sits above zero, send is mirrored below. The x axis is ms from the slot
-start (Shadow epoch + startup_ms + slot × slot_ms). Without --node it plots the median home
-node and the median supernode, ranked by the bytes they move in the slot.
+start (Shadow epoch + startup_seconds + slot × slot_duration_seconds). Without --node it
+plots the median home node and the median supernode, ranked by the bytes they move in the
+slot.
 
 The tracer logs 100 ms windows. Each window is a step of rate bytes / interval_ms, and the
 steps are smoothed by a Gaussian kernel: the curve stays non-negative and keeps each
@@ -79,13 +80,14 @@ class Window:
 
 def slot_window(run_dir: Path, slot: int) -> Window:
     """The slot's wall-clock window. Shadow starts every host at sim time 0, which reads as
-    the Shadow epoch, and RunNode starts slot 0 startup_ms later."""
+    the Shadow epoch, and RunNode starts slot 0 startup_seconds later."""
     doc = json.loads((run_dir / "schedule.json").read_text())
     run = doc["run"]
     if not 0 <= slot < len(doc["slots"]):
         raise ValueError(f"slot {slot} outside the run's {len(doc['slots'])} slots")
-    start = SHADOW_EPOCH_NS + (run["startup_ms"] + slot * run["slot_ms"]) * 10**6
-    return Window(start, run["slot_ms"], doc["slots"][slot].get("proposer"))
+    slot_ms = run["slot_duration_seconds"] * 1000
+    start = SHADOW_EPOCH_NS + (run["startup_seconds"] * 1000 + slot * slot_ms) * 10**6
+    return Window(start, slot_ms, doc["slots"][slot].get("proposer"))
 
 
 def _overlaps(w: Window, pad_ms: int = 0) -> str:

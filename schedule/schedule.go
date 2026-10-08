@@ -43,70 +43,94 @@ type Params struct {
 	PTCSize int `json:"ptc_size,omitempty"`
 }
 
-// Run is the scenario: every knob the two backends need to execute the plan, written by
-// simctl for every run (block-only included). It is a TOTAL object — Python writes every
-// key with an explicit value, and Go has no per-field defaults, because an omitted key
-// unmarshals to a zero that is a wrong value (ColVerifyRegular 0, PartialSignatureSize 0),
-// not a default. Durations are milliseconds. RPCLogNode's off value is -1: 0 names node 0.
+// Run is the scenario: simctl's resolved config, with every default filled in and each absent
+// phase written as disabled. Go mirrors only the knobs it reads, with the same names (snake_case
+// in JSON, CamelCase here). Go has no per-field defaults: an omitted key unmarshals to a zero
+// that is a wrong value, so Python writes every key. RPCLogNode's off value is -1.
 type Run struct {
-	SlotMs    int `json:"slot_ms"`
-	BlockSize int `json:"block_size"`
-	Blobs     int `json:"blobs"` // blobs per block; 0: no columns published or custodied
-	VerifyMs  int `json:"verify_ms"`
-	OffsetMs  int `json:"offset_ms"`
-	JitterMs  int `json:"jitter_ms"`
+	SlotDurationSeconds int `json:"slot_duration_seconds"`
+	BlockSize           int `json:"block_size"`
+	VerifyDelayMs       int `json:"verify_delay_ms"`
+	OffsetMs            int `json:"offset_ms"`
+	JitterMs            int `json:"jitter_ms"`
 
-	D   int `json:"d"`
-	Dlo int `json:"dlo"`
-	Dhi int `json:"dhi"`
+	// Bring-up cadence: a node dials within DialStaggerSeconds, joins within
+	// MeshJoinStaggerSeconds more, then settles until programStart + StartupSeconds (slot 0).
+	// DrainSeconds keeps the receive loops alive after the last slot.
+	StartupSeconds         int `json:"startup_seconds"`
+	DialStaggerSeconds     int `json:"dial_stagger_seconds"`
+	MeshJoinStaggerSeconds int `json:"mesh_join_stagger_seconds"`
+	DrainSeconds           int `json:"drain_seconds"`
 
-	// Bring-up cadence: a node dials within DialStaggerMs, joins within MeshJoinStaggerMs
-	// more, then settles until programStart + StartupMs (slot 0). DrainMs keeps the receive
-	// loops alive after the last slot to capture the dissemination tail.
-	StartupMs         int `json:"startup_ms"`
-	DialStaggerMs     int `json:"dial_stagger_ms"`
-	MeshJoinStaggerMs int `json:"mesh_join_stagger_ms"`
-	DrainMs           int `json:"drain_ms"`
+	RPCLogNode            int  `json:"rpc_log_node"`
+	GossipsubBandwidthLog bool `json:"gossipsub_bandwidth_log"`
 
-	RPCLogNode int `json:"rpc_log_node"` // node to log gossipsub RPCs on; -1 = off
+	Gossipsub          GossipsubConfig          `json:"gossipsub"`
+	Attestation        AttestationConfig        `json:"attestation"`
+	DataColumns        DataColumnsConfig        `json:"data_columns"`
+	Sync               SyncConfig               `json:"sync"`
+	DecoupledConsensus DecoupledConsensusConfig `json:"decoupled_consensus"`
+	EPBS               EPBSConfig               `json:"epbs"`
+}
 
-	GossipsubBandwidthLog bool `json:"gossipsub_bandwidth_log"` // log RPC bytes every 100 ms
+type GossipsubConfig struct {
+	D     int `json:"d"`
+	DLow  int `json:"d_low"`
+	DHigh int `json:"d_high"`
+}
 
-	EPBS               bool `json:"epbs"`
+// AttestationConfig's deadlines are read by the sync and decoupled phases too (the AC vote uses
+// AttestationDueMs), so they matter even when Enabled is false. The batch knobs size every
+// batched verify queue, not only the attestation one.
+type AttestationConfig struct {
+	Enabled          bool          `json:"enabled"`
+	AttestationDueMs int           `json:"attestation_due_ms"`
+	AggregateDueMs   int           `json:"aggregate_due_ms"`
+	PrepMs           int           `json:"prep_ms"`
+	VerifyDelayMs    int           `json:"verify_delay_ms"`
+	PerItemMs        float64       `json:"per_item_ms"` // fractional: 0.01 ⇒ 10µs
+	BatchWindowMs    int           `json:"batch_window_ms"`
+	BatchMaxItems    int           `json:"batch_max_items"`
+	Transport        string        `json:"transport"` // classic | partial
+	Partial          PartialConfig `json:"partial"`
+}
+
+type PartialConfig struct {
+	PublishIntervalMs      int  `json:"publish_interval_ms"`
+	MaxPeersPerAttestation int  `json:"max_peers_per_attestation"`
+	MaxIWantPerPosition    int  `json:"max_iwant_per_position"`
+	AttestationDataSize    int  `json:"attestation_data_size"`
+	SignatureSize          int  `json:"signature_size"`
+	DisableMetadataGossip  bool `json:"disable_metadata_gossip"`
+}
+
+// DataColumnsConfig sizes the per-node column verifier; custody membership lives in the plan.
+type DataColumnsConfig struct {
+	Blobs                    int `json:"blobs"` // 0: no columns published or custodied
+	VerifyServiceMs          int `json:"verify_service_ms"`
+	VerifyParallelismSuper   int `json:"verify_parallelism_super"`
+	VerifyParallelismRegular int `json:"verify_parallelism_regular"`
+}
+
+type SyncConfig struct {
+	Enabled bool `json:"enabled"`
+}
+
+// DecoupledConsensusConfig carries the finality-chain timing. The round size and the
+// segregation variant come from the plan (Params.AcSlotsPerFinalitySlot, Segregated).
+type DecoupledConsensusConfig struct {
+	Enabled                         bool `json:"enabled"`
+	FCVoteOffsetMs                  int  `json:"fc_vote_offset_ms"`
+	FinalitySlotAggregationFraction int  `json:"finality_slot_aggregation_fraction"`
+	RoundAggregationFraction        int  `json:"round_aggregation_fraction"`
+}
+
+type EPBSConfig struct {
+	Enabled            bool `json:"enabled"`
 	ConsensusBlockSize int  `json:"consensus_block_size"`
 	PayloadOffsetMs    int  `json:"payload_offset_ms"`
 	PayloadJitterMs    int  `json:"payload_jitter_ms"`
 	PTCDueMs           int  `json:"ptc_due_ms"`
-
-	Attest           bool    `json:"attest"`
-	AttDueMs         int     `json:"att_due_ms"`
-	AggDueMs         int     `json:"agg_due_ms"`
-	PrepMs           int     `json:"prep_ms"`
-	AttVerifyMs      int     `json:"att_verify_ms"`
-	AttPerItemMs     float64 `json:"att_per_item_ms"` // fractional: 0.01 ⇒ 10µs
-	AttBatchWindowMs int     `json:"att_batch_window_ms"`
-	AttBatchMax      int     `json:"att_batch_max"`
-
-	Sync bool `json:"sync"`
-
-	Decoupled          bool `json:"decoupled"`
-	K                  int  `json:"k"`
-	FCVoteOffsetMs     int  `json:"fc_vote_offset_ms"`
-	FCAggFraction      int  `json:"fc_agg_fraction"`
-	FCSegregated       bool `json:"fc_segregated"`
-	FCRoundAggFraction int  `json:"fc_round_agg_fraction"`
-
-	ColVerifyServiceMs int `json:"col_verify_service_ms"`
-	ColVerifySuper     int `json:"col_verify_super"`
-	ColVerifyRegular   int `json:"col_verify_regular"`
-
-	Transport                     string `json:"transport"` // classic | partial
-	PartialPublishIntervalMs      int    `json:"partial_publish_interval_ms"`
-	PartialMaxPeersPerAttestation int    `json:"partial_max_peers_per_attestation"`
-	PartialMaxIWantPerPosition    int    `json:"partial_max_iwant_per_position"`
-	PartialAttestationDataSize    int    `json:"partial_attestation_data_size"`
-	PartialSignatureSize          int    `json:"partial_signature_size"`
-	PartialDisableMetadataGossip  bool   `json:"partial_disable_metadata_gossip"`
 }
 
 // AttesterRef is one committee seat: which node publishes, which validator, on which

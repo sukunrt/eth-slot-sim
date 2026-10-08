@@ -52,8 +52,8 @@ func genSyncAssignment(n, size, subnets, targetAgg int, seed uint64) *schedule.A
 func syncFullFleet(t *testing.T, a *schedule.Assignment, peersP int) *netsim.Netsim {
 	t.Helper()
 	a.Run = testRun()
-	a.Run.Sync, a.Run.OffsetMs, a.Run.AttBatchWindowMs = true, 200, 10
-	a.Run.AttDueMs, a.Run.AggDueMs = 4000, 8000
+	a.Run.Sync.Enabled, a.Run.OffsetMs, a.Run.Attestation.BatchWindowMs = true, 200, 10
+	a.Run.Attestation.AttestationDueMs, a.Run.Attestation.AggregateDueMs = 4000, 8000
 	n := a.Params.N
 	return fleetNetsim(t, a, netsim.Config{
 		N: n, P: peersP, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,

@@ -36,70 +36,68 @@ type Backend interface {
 
 func ms(v int) time.Duration { return time.Duration(v) * time.Millisecond }
 
+func seconds(v int) time.Duration { return time.Duration(v) * time.Second }
+
 // NewNodeFromSchedule builds node nodeNum's passive Node and its attached NodeRunner from
 // the plan alone — the one place the schedule's run section becomes driver knobs, shared by
 // the Shadow binary and the in-process fleet. Cross-checks that would otherwise fail
-// silently (a variant mismatch, a transport with no flood to carry) are errors here; the
-// NewRunner invariants stay panics.
+// silently (a plan without the phase's draw, a transport with no flood to carry) are errors
+// here; the NewRunner invariants stay panics.
 func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 	network node.Network, tracer metrics.Tracer) (*node.Node, *NodeRunner, error) {
 	run := a.Run
-	if run.StartupMs <= run.MeshJoinStaggerMs {
-		return nil, nil, fmt.Errorf("startup_ms %d must exceed mesh_join_stagger_ms %d",
-			run.StartupMs, run.MeshJoinStaggerMs)
+	if run.StartupSeconds <= run.MeshJoinStaggerSeconds {
+		return nil, nil, fmt.Errorf("startup_seconds %d must exceed mesh_join_stagger_seconds %d",
+			run.StartupSeconds, run.MeshJoinStaggerSeconds)
 	}
 	view := a.Node(nodeNum)
 
 	// An empty plan is block-only: there are no duties to read, so forcing the emit flags
 	// off replaces indexing a zero view (which panics at slot 0).
-	attest, syncEmit := run.Attest, run.Sync
+	attest, syncEmit := run.Attestation.Enabled, run.Sync.Enabled
 	if len(a.Slots) == 0 {
 		attest, syncEmit = false, false
 	}
 
 	var dc *DecoupledParams
-	if run.Decoupled {
+	if dcc := run.DecoupledConsensus; dcc.Enabled {
 		if len(a.FinalitySubscribers) == 0 || len(a.FinalitySubnetOf) == 0 {
-			return nil, nil, errors.New("decoupled=true but the schedule carries no finality chain")
-		}
-		// The variant must agree with the plan's shape: a segregated plan run in base mode
-		// (or the reverse) would silently measure the wrong thing.
-		if run.FCSegregated != a.Segregated() {
-			return nil, nil, fmt.Errorf("fc_segregated=%v but schedule segregated=%v",
-				run.FCSegregated, a.Segregated())
+			return nil, nil, errors.New(
+				"decoupled_consensus.enabled but the schedule carries no finality chain")
 		}
 		attest, syncEmit = false, false // the AC vote replaces attestations + sync
-		dc = &DecoupledParams{K: run.K, FCVoteOffset: ms(run.FCVoteOffsetMs),
-			FCAggFraction: run.FCAggFraction, Segregated: run.FCSegregated,
-			RoundAggFraction: run.FCRoundAggFraction}
-	} else if run.FCSegregated {
-		return nil, nil, errors.New("fc_segregated=true needs decoupled=true")
+		dc = &DecoupledParams{AcSlotsPerFinalitySlot: a.Params.AcSlotsPerFinalitySlot,
+			FCVoteOffset:                    ms(dcc.FCVoteOffsetMs),
+			FinalitySlotAggregationFraction: dcc.FinalitySlotAggregationFraction,
+			ValidatorSegregation:            a.Segregated(),
+			RoundAggregationFraction:        dcc.RoundAggregationFraction}
 	}
 
 	var ep *EPBSParams
-	if run.EPBS {
-		if run.ConsensusBlockSize <= 0 {
-			return nil, nil, errors.New("epbs=true but consensus_block_size is unset")
+	if e := run.EPBS; e.Enabled {
+		if e.ConsensusBlockSize <= 0 {
+			return nil, nil, errors.New("epbs.enabled but consensus_block_size is unset")
 		}
-		ep = &EPBSParams{ConsensusBlockSize: run.ConsensusBlockSize,
-			PayloadOffset: ms(run.PayloadOffsetMs), PayloadJitter: ms(run.PayloadJitterMs),
-			PTCDue: ms(run.PTCDueMs)}
+		ep = &EPBSParams{ConsensusBlockSize: e.ConsensusBlockSize,
+			PayloadOffset: ms(e.PayloadOffsetMs), PayloadJitter: ms(e.PayloadJitterMs),
+			PTCDue: ms(e.PTCDueMs)}
 	}
 
+	att, cols := run.Attestation, run.DataColumns
 	nd := &node.Node{
 		Num: nodeNum, Host: h, Network: network,
-		VerifyDelay:       func() time.Duration { return ms(run.VerifyMs) },
-		AttestVerifyDelay: func() time.Duration { return ms(run.AttVerifyMs) },
-		AttestPerItem:     time.Duration(run.AttPerItemMs * float64(time.Millisecond)),
-		AttestBatchWindow: ms(run.AttBatchWindowMs),
-		AttestBatchMax:    run.AttBatchMax,
-		D:                 run.D, Dlo: run.Dlo, Dhi: run.Dhi,
+		VerifyDelay:              func() time.Duration { return ms(run.VerifyDelayMs) },
+		AttestationVerifyDelay:   func() time.Duration { return ms(att.VerifyDelayMs) },
+		AttestationPerItem:       time.Duration(att.PerItemMs * float64(time.Millisecond)),
+		AttestationBatchWindow:   ms(att.BatchWindowMs),
+		AttestationBatchMaxItems: att.BatchMaxItems,
+		D:                        run.Gossipsub.D, DLow: run.Gossipsub.DLow, DHigh: run.Gossipsub.DHigh,
 	}
 	if view.NumColumns > 0 { // size the column verifier from this node's custody role
-		nd.ColVerifyService = func() time.Duration { return ms(run.ColVerifyServiceMs) }
-		nd.ColVerifyParallelism = run.ColVerifyRegular
+		nd.DataColumnsVerifyService = func() time.Duration { return ms(cols.VerifyServiceMs) }
+		nd.DataColumnsVerifyParallelism = cols.VerifyParallelismRegular
 		if view.FullCustody {
-			nd.ColVerifyParallelism = run.ColVerifySuper
+			nd.DataColumnsVerifyParallelism = cols.VerifyParallelismSuper
 		}
 	}
 	if run.RPCLogNode == nodeNum {
@@ -112,31 +110,33 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 
 	// The partial transport is a transport, not a phase: it needs a flood to carry.
 	var pp *PartialParams
-	switch run.Transport {
-	case "", "classic":
+	switch att.Transport {
+	case "classic":
 	case "partial":
 		if !attest && dc == nil {
-			return nil, nil, errors.New("transport=partial needs attest or decoupled")
+			return nil, nil, errors.New(
+				"transport partial needs attestation.enabled or decoupled_consensus.enabled")
 		}
+		p := att.Partial
 		pp = &PartialParams{
-			PublishInterval:        ms(run.PartialPublishIntervalMs),
-			MaxPeersPerAttestation: run.PartialMaxPeersPerAttestation,
-			MaxIWantPerPosition:    run.PartialMaxIWantPerPosition,
-			AttestationDataSize:    run.PartialAttestationDataSize,
-			SignatureSize:          run.PartialSignatureSize,
-			DisableMetadataGossip:  run.PartialDisableMetadataGossip,
+			PublishInterval:        ms(p.PublishIntervalMs),
+			MaxPeersPerAttestation: p.MaxPeersPerAttestation,
+			MaxIWantPerPosition:    p.MaxIWantPerPosition,
+			AttestationDataSize:    p.AttestationDataSize,
+			SignatureSize:          p.SignatureSize,
+			DisableMetadataGossip:  p.DisableMetadataGossip,
 		}
 		nd.Partial = pp.NodeOpts(a.Params.Seed, NewPartialResolver(a))
 	default:
-		return nil, nil, fmt.Errorf("transport=%q, want classic or partial", run.Transport)
+		return nil, nil, fmt.Errorf("transport %q, want classic or partial", att.Transport)
 	}
 
 	r := NewRunner(nd, view, a.PeersOf(nodeNum), tracer, RunnerConfig{
 		Attest: attest, Sync: syncEmit,
-		NumNodes: a.Params.N, BlockSize: run.BlockSize, Blobs: &run.Blobs,
+		NumNodes: a.Params.N, BlockSize: run.BlockSize, Blobs: &cols.Blobs,
 		Offset: ms(run.OffsetMs), Jitter: ms(run.JitterMs),
-		SlotDuration: ms(run.SlotMs), AttestationDue: ms(run.AttDueMs),
-		AggregateDue: ms(run.AggDueMs), Prep: ms(run.PrepMs), Seed: a.Params.Seed,
+		SlotDuration: seconds(run.SlotDurationSeconds), AttestationDue: ms(att.AttestationDueMs),
+		AggregateDue: ms(att.AggregateDueMs), Prep: ms(att.PrepMs), Seed: a.Params.Seed,
 		Decoupled: dc, Partial: pp, EPBS: ep,
 	})
 	r.Attach() // sets nd.OnReceive before JoinTopics
@@ -146,7 +146,7 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 // RunNode is the whole life of one node: build, start, dial, join, settle, run the slots,
 // drain, close. Both backends call it — the Shadow binary once per process, the in-process
 // fleet once per goroutine — so the two run the identical cadence. programStart is the
-// shared origin: runStart = programStart + startup_ms must be the same instant on every
+// shared origin: runStart = programStart + startup_seconds must be the same instant on every
 // node, which holds because Shadow starts all hosts at sim-time 0.
 func RunNode(ctx context.Context, be Backend, tracer metrics.Tracer,
 	a *schedule.Assignment, nodeNum int, programStart time.Time) error {
@@ -159,18 +159,18 @@ func RunNode(ctx context.Context, be Backend, tracer metrics.Tracer,
 	}
 	// Stagger the dial and the join so a large fleet doesn't connect then GRAFT in
 	// lockstep; the startup window then lets every node settle and mesh before slot 0.
-	sleepUpTo(ms(a.Run.DialStaggerMs))
+	sleepUpTo(seconds(a.Run.DialStaggerSeconds))
 	nd.ConnectToPeers(a.PeersOf(nodeNum))
-	sleepUpTo(ms(a.Run.MeshJoinStaggerMs))
+	sleepUpTo(seconds(a.Run.MeshJoinStaggerSeconds))
 	if err := nd.JoinTopics(ctx); err != nil {
 		return fmt.Errorf("join topics on node %d: %w", nodeNum, err)
 	}
 	runner.Prepare() // subscribe this node's own subnets, before the settle
 
-	runStart := programStart.Add(ms(a.Run.StartupMs))
+	runStart := programStart.Add(seconds(a.Run.StartupSeconds))
 	time.Sleep(time.Until(runStart))
 	runner.Run(ctx, runStart, a.Params.NumSlots)
-	time.Sleep(ms(a.Run.DrainMs)) // capture the last block's dissemination tail
+	time.Sleep(seconds(a.Run.DrainSeconds)) // capture the last block's dissemination tail
 	nd.Close()
 	return nil
 }

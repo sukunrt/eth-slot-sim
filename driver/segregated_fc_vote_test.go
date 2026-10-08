@@ -143,7 +143,8 @@ func TestSegregatedRoundVoteCoverage(t *testing.T) {
 		a := segregatedFCAssignment(
 			8, 2, [][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, subnetOf, roundOf, nil, 0, 2)
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, Segregated: true, RoundAggFraction: 67}
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+			ValidatorSegregation: true, RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
 
 		s.run(t, 2) // one full finality slot = rounds 0 and 1

@@ -80,7 +80,8 @@ func TestDecoupledACVoteColumnGateFlip(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := decoupledACAssignment(4, []int{1, 2, 3}, 2)
 		rec := metrics.NewRecorder()
-		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 3, &driver.DecoupledParams{K: 1})
+		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 3,
+			&driver.DecoupledParams{AcSlotsPerFinalitySlot: 1})
 		dropColumnTo(s, 1, 0) // voter 1 never completes custody (missing column 0)
 
 		s.run(t, 1)

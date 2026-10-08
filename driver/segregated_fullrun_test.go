@@ -120,7 +120,8 @@ func TestSegregatedFullRunOutputs(t *testing.T) {
 		}
 
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, Segregated: true, RoundAggFraction: 67}
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+			ValidatorSegregation: true, RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
 
 		s.run(t, 5)
@@ -216,7 +217,8 @@ func TestSegregatedRunDeterministic(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			a := sizedSegregatedAssignment(42)
 			rec := metrics.NewRecorder()
-			dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, Segregated: true, RoundAggFraction: 67}
+			dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+				ValidatorSegregation: true, RoundAggregationFraction: 67}
 			s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
 			s.run(t, 5)
 			for _, ar := range rec.Arrivals() {

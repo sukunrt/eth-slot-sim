@@ -6,9 +6,9 @@ topology:
   super_node_fraction: 0.2
   latency_multiple: 1.0
 gossipsub:
-  D: 8
-  Dlow: 6
-  Dhigh: 12
+  d: 8
+  d_low: 6
+  d_high: 12
 validator_distribution:
   type: explicit
   counts:

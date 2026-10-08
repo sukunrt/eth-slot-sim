@@ -39,7 +39,7 @@ A run configuration is one YAML file. The schema is in `simctl/config.py`. The s
 unknown keys. The top-level sections are:
 
 - `topology` — node count, peer degree, seed, latency, supernode fraction.
-- `gossipsub` — mesh parameters D, Dlow, Dhigh.
+- `gossipsub` — mesh parameters d, d_low, d_high.
 - `attestation` — validator count, committees, subnets, deadlines, and the transport
   (`classic` or `partial`).
 - `data_columns` — column count, blob count, custody, and verify parallelism.

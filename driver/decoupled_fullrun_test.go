@@ -91,7 +91,8 @@ func TestDecoupledFullRunOutputs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := sizedDecoupledAssignment(42)
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, FCAggFraction: 50}
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+			FinalitySlotAggregationFraction: 50}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
 
 		s.run(t, 5)
@@ -165,7 +166,8 @@ func TestDecoupledRunDeterministic(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			a := sizedDecoupledAssignment(42)
 			rec := metrics.NewRecorder()
-			dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, FCAggFraction: 50}
+			dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+				FinalitySlotAggregationFraction: 50}
 			s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
 			s.run(t, 5)
 			for _, ar := range rec.Arrivals() {

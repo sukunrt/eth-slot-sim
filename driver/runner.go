@@ -15,22 +15,19 @@ import (
 	"github.com/ethp2p/slot-sim/validator"
 )
 
-// DecoupledParams turns on the decoupled-consensus phase (nil ⇒ off), mirroring how a nil
-// schedule means block-only. When set, the runner emits AC votes (column-gated, on one global
-// topic) in place of attestations, and — every K AC slots — finality votes + a population-scaled
-// aggregate; attestation/sync emit is suppressed. The AC-vote deadline and Δ_prep reuse the
-// existing due/prep. K/FCVoteOffset/FCAggFraction drive the finality chain.
-// Segregated switches the FC paths to per-AC-slot rounds: round
-// s % K's validators vote in slot s (FCVoteOffset now offsets into the AC slot) and per-slot
-// aggregators publish cell-scaled aggregates at RoundAggFraction% of the slot (FCAggFraction is
-// ignored). It must agree with the schedule's shape (Assignment.Segregated) — the binaries
-// assert that at startup.
+// DecoupledParams turns on the decoupled-consensus phase (nil ⇒ off). When set, the runner emits
+// AC votes (column-gated, on one global topic) in place of attestations, and finality votes plus
+// a population-scaled aggregate per finality round; attestation and sync emit are off. The
+// AC-vote deadline and Δ_prep reuse the attestation ones. Under ValidatorSegregation a round is
+// one AC slot: round s % AcSlotsPerFinalitySlot votes in slot s, FCVoteOffset offsets into the AC
+// slot, and aggregates publish at RoundAggregationFraction% of it (the finality-slot fraction is
+// ignored). Both the round size and the variant come from the plan.
 type DecoupledParams struct {
-	K                int           // ac_slots_per_finality_slot (a finality slot spans K AC slots)
-	FCVoteOffset     time.Duration // offset into the finality slot (AC slot when segregated) for the FC vote burst
-	FCAggFraction    int           // finality_slot_aggregation_fraction (percent, 0 < f < 100; base mode)
-	Segregated       bool          // per-AC-slot finality rounds (replaces the per-fslot FC path)
-	RoundAggFraction int           // round_aggregation_fraction (% of the AC slot; segregated mode)
+	AcSlotsPerFinalitySlot          int           // a finality slot spans this many AC slots
+	FCVoteOffset                    time.Duration // offset into the round for the vote burst
+	FinalitySlotAggregationFraction int           // % of the finality slot (base mode)
+	ValidatorSegregation            bool          // per-AC-slot finality rounds
+	RoundAggregationFraction        int           // % of the AC slot (segregated mode)
 }
 
 // EPBSParams turns on the ePBS two-phase block send (nil ⇒ the legacy single Block). The
@@ -55,38 +52,38 @@ type EPBSParams struct {
 // is the node's OnReceive sink, so it can couple block arrival to attestation emit
 // while keeping Node pure. RunNode builds one per node, on either backend.
 type NodeRunner struct {
-	num         int
-	nd          *node.Node
-	view        schedule.View // this node's slice of the plan; zero ⇒ block-only (Phase 1)
-	numNodes    int           // fleet size (the cyclic proposer fallback when view is zero)
-	blockSize   int           // proposed-block payload bytes
-	blobs       int           // blobs per block; 0 ⇒ no columns are published or custodied
-	offset      time.Duration // block publish offset into the slot
-	jitter      time.Duration // block publish lands in [offset, offset+jitter)
-	attest      bool          // emit attestations (with a view set but false ⇒ columns-only)
-	sync        bool          // emit sync-committee messages + contributions (members only)
-	decoupled   bool          // emit AC votes + finality votes/aggregates (replaces attest/sync)
-	epbs        *EPBSParams   // ePBS two-phase block send (nil ⇒ the legacy single Block)
-	tracer      metrics.Tracer
-	slotDur     time.Duration
-	blockDue    time.Duration // attestation / AC-vote deadline, offset into the slot
-	aggDue      time.Duration // the aggregation deadline (~2/3 slot): aggregates + sync contributions publish here
-	prep        time.Duration // Δ_prep before emitting on block receipt
-	seed        uint64        // seeds the per-slot subnet-peer dial choice
-	stablePeers map[int]bool  // the node's long-lived peers (so we know which dials are extra)
+	num            int
+	nd             *node.Node
+	view           schedule.View // this node's slice of the plan; zero ⇒ block-only (Phase 1)
+	numNodes       int           // fleet size (the cyclic proposer fallback when view is zero)
+	blockSize      int           // proposed-block payload bytes
+	blobs          int           // blobs per block; 0 ⇒ no columns are published or custodied
+	offset         time.Duration // block publish offset into the slot
+	jitter         time.Duration // block publish lands in [offset, offset+jitter)
+	attest         bool          // emit attestations (with a view set but false ⇒ columns-only)
+	sync           bool          // emit sync-committee messages + contributions (members only)
+	decoupled      bool          // emit AC votes + finality votes/aggregates (replaces attest/sync)
+	epbs           *EPBSParams   // ePBS two-phase block send (nil ⇒ the legacy single Block)
+	tracer         metrics.Tracer
+	slotDuration   time.Duration
+	attestationDue time.Duration // attestation / AC-vote deadline, offset into the slot
+	aggregateDue   time.Duration // aggregates + sync contributions publish here (~2/3 slot)
+	prep           time.Duration // Δ_prep before emitting on block receipt
+	seed           uint64        // seeds the per-slot subnet-peer dial choice
+	stablePeers    map[int]bool  // the node's long-lived peers (so we know which dials are extra)
 
 	// Decoupled finality-chain knobs (set when decoupled).
-	finalityRoundSize int           // ac_slots_per_finality_slot (k: AC slots per finality slot)
-	fcVoteOffset      time.Duration // offset into the round for the FC vote burst
-	segregated        bool          // per-AC-slot finality rounds (validator segregation)
-	roundSlots        int           // AC slots per finality round: k, or 1 when segregated
-	finalityAggDue    time.Duration // offset into the round of the aggregation deadline
+	acSlotsPerFinalitySlot int           // ac_slots_per_finality_slot (k: AC slots per finality slot)
+	fcVoteOffset           time.Duration // offset into the round for the FC vote burst
+	validatorSegregation   bool          // per-AC-slot finality rounds (validator segregation)
+	roundSlots             int           // AC slots per finality round: k, or 1 when segregated
+	finalityAggDue         time.Duration // offset into the round of the aggregation deadline
 
 	// Partial transport (off ⇒ classic). The emit paths swap
 	// Publish for manager calls; everything else (timing, coupling, warmup, OnPublish) stays.
-	partial     bool
-	attDataSize int // marshaled attestation_data bytes per bucket
-	sigSize     int // signature filler bytes per vote
+	partial             bool
+	attestationDataSize int // marshaled attestation_data bytes per bucket
+	signatureSize       int // signature filler bytes per vote
 
 	runCtx context.Context // set at Run; used by emit/publish
 	// Round 0's finality warm-up runs off the slot path (round0Warmup): round0Once makes the first
@@ -253,25 +250,25 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 		blobs = *cfg.Blobs
 	}
 	r := &NodeRunner{
-		num:         nd.Num,
-		nd:          nd,
-		view:        view,
-		numNodes:    cfg.NumNodes,
-		blockSize:   cfg.BlockSize,
-		blobs:       blobs,
-		offset:      cfg.Offset,
-		jitter:      cfg.Jitter,
-		attest:      cfg.Attest,
-		sync:        cfg.Sync,
-		tracer:      tracer,
-		slotDur:     cfg.SlotDuration,
-		blockDue:    cfg.AttestationDue,
-		aggDue:      cfg.AggregateDue,
-		prep:        cfg.Prep,
-		seed:        cfg.Seed,
-		stablePeers: base,
-		slots:       make(map[int]*slotState),
-		epbs:        cfg.EPBS,
+		num:            nd.Num,
+		nd:             nd,
+		view:           view,
+		numNodes:       cfg.NumNodes,
+		blockSize:      cfg.BlockSize,
+		blobs:          blobs,
+		offset:         cfg.Offset,
+		jitter:         cfg.Jitter,
+		attest:         cfg.Attest,
+		sync:           cfg.Sync,
+		tracer:         tracer,
+		slotDuration:   cfg.SlotDuration,
+		attestationDue: cfg.AttestationDue,
+		aggregateDue:   cfg.AggregateDue,
+		prep:           cfg.Prep,
+		seed:           cfg.Seed,
+		stablePeers:    base,
+		slots:          make(map[int]*slotState),
+		epbs:           cfg.EPBS,
 	}
 	// The consensus block is the vote trigger under ePBS; a zero size would publish an
 	// empty-payload message and silently distort the timing it exists to measure.
@@ -290,12 +287,15 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 	}
 	if dc := cfg.Decoupled; dc != nil {
 		r.decoupled = true
-		r.finalityRoundSize, r.fcVoteOffset, r.segregated = dc.K, dc.FCVoteOffset, dc.Segregated
-		r.roundSlots = dc.K
-		r.finalityAggDue = time.Duration(dc.FCAggFraction) * time.Duration(dc.K) * r.slotDur / 100
-		if dc.Segregated {
+		k := dc.AcSlotsPerFinalitySlot
+		r.acSlotsPerFinalitySlot, r.fcVoteOffset = k, dc.FCVoteOffset
+		r.validatorSegregation = dc.ValidatorSegregation
+		r.roundSlots = k
+		r.finalityAggDue = time.Duration(dc.FinalitySlotAggregationFraction) *
+			time.Duration(k) * r.slotDuration / 100
+		if dc.ValidatorSegregation {
 			r.roundSlots = 1
-			r.finalityAggDue = time.Duration(dc.RoundAggFraction) * r.slotDur / 100
+			r.finalityAggDue = time.Duration(dc.RoundAggregationFraction) * r.slotDuration / 100
 		}
 		r.finals = make(map[int]*finalityState)
 		r.round0Ready = make(chan struct{})
@@ -314,9 +314,9 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 	// says when. Aggregators drawn with no valid fraction would publish at slot start and tear
 	// the pre-join down before the vote burst — refuse instead.
 	if dc := cfg.Decoupled; dc != nil && view.HasFinalityAggregators {
-		frac := dc.FCAggFraction
-		if dc.Segregated {
-			frac = dc.RoundAggFraction
+		frac := dc.FinalitySlotAggregationFraction
+		if dc.ValidatorSegregation {
+			frac = dc.RoundAggregationFraction
 		}
 		if frac <= 0 || frac >= 100 {
 			panic("driver: the plan draws finality aggregators but the aggregation fraction is not in (0,100)")
@@ -329,7 +329,7 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 		if nd.Partial == nil {
 			panic("driver: partial transport on but Node.Partial unset")
 		}
-		r.partial, r.attDataSize, r.sigSize = true, pp.dataSize(), pp.sigSize()
+		r.partial, r.attestationDataSize, r.signatureSize = true, pp.dataSize(), pp.sigSize()
 	}
 	return r
 }
@@ -411,11 +411,11 @@ func (r *NodeRunner) Prepare() {
 func (r *NodeRunner) Run(ctx context.Context, runStart time.Time, numSlots int) {
 	r.runCtx = ctx
 	for slot := range numSlots {
-		slotStart := runStart.Add(time.Duration(slot) * r.slotDur)
+		slotStart := runStart.Add(time.Duration(slot) * r.slotDuration)
 		time.Sleep(time.Until(slotStart))
 		r.beginSlot(slot, slotStart)
 	}
-	time.Sleep(time.Until(runStart.Add(time.Duration(numSlots) * r.slotDur)))
+	time.Sleep(time.Until(runStart.Add(time.Duration(numSlots) * r.slotDuration)))
 }
 
 // beginSlot kicks this slot's setup OFF the Run loop and returns at once: it MUST NOT block. All of
@@ -431,7 +431,7 @@ func (r *NodeRunner) beginSlot(slot int, slotStart time.Time) {
 // before the block publishes so a proposer that also votes can self-vote — and finally arm the
 // slot-end cleanup. Every slot gets the same lifecycle; a block-only slot just carries no duties.
 func (r *NodeRunner) setupSlot(slot int, slotStart time.Time) {
-	ss := &slotState{deadline: slotStart.Add(r.blockDue)}
+	ss := &slotState{deadline: slotStart.Add(r.attestationDue)}
 	if r.attest {
 		ss.attestationDuties = r.view.AttestDuties[slot]
 		subscribed := map[int]bool{}
@@ -451,7 +451,7 @@ func (r *NodeRunner) setupSlot(slot int, slotStart time.Time) {
 		if needsDial {
 			ss.dialReady = make(chan struct{})
 			go r.dialDuties(slot, ss)
-			ss.dialTimer = time.AfterFunc(time.Until(slotStart.Add(r.slotDur)),
+			ss.dialTimer = time.AfterFunc(time.Until(slotStart.Add(r.slotDuration)),
 				func() { r.dropDials(ss) })
 		}
 
@@ -459,7 +459,7 @@ func (r *NodeRunner) setupSlot(slot int, slotStart time.Time) {
 		// publish its M aggregates at the aggregation deadline (fixed offset, no coupling).
 		ss.aggSubnets = r.view.AggregateSubnets[slot]
 		if len(ss.aggSubnets) > 0 {
-			ss.aggTimer = time.AfterFunc(time.Until(slotStart.Add(r.aggDue)), func() {
+			ss.aggTimer = time.AfterFunc(time.Until(slotStart.Add(r.aggregateDue)), func() {
 				r.emitAggregate(slot, ss)
 			})
 		}
@@ -508,7 +508,7 @@ func (r *NodeRunner) setupSlot(slot int, slotStart time.Time) {
 		// aggregates).
 		ss.syncAggSubnets = r.view.SyncAggregateSubnets[slot]
 		if len(ss.syncAggSubnets) > 0 {
-			ss.syncAggTimer = time.AfterFunc(time.Until(slotStart.Add(r.aggDue)), func() {
+			ss.syncAggTimer = time.AfterFunc(time.Until(slotStart.Add(r.aggregateDue)), func() {
 				r.emitSyncContribution(slot, ss)
 			})
 		}
@@ -528,7 +528,7 @@ func (r *NodeRunner) setupSlot(slot int, slotStart time.Time) {
 		}
 	}
 	// Slot-end cleanup runs off a timer, not the Run loop (which has moved on).
-	time.AfterFunc(time.Until(slotStart.Add(r.slotDur)), func() { r.endSlot(slot, ss) })
+	time.AfterFunc(time.Until(slotStart.Add(r.slotDuration)), func() { r.endSlot(slot, ss) })
 }
 
 // proposes reports whether this node publishes slot's block: the plan's per-slot proposer
@@ -805,8 +805,8 @@ func (r *NodeRunner) pickFresh(members []int, stream uint64, key, subnet int,
 // independent draws, round = n % k (n is the AC slot). 0 if out of range.
 func (r *NodeRunner) validatorsPerCell(n, subnet int) int {
 	counts := r.view.ValidatorsPerSubnet
-	if r.segregated {
-		round := n % r.finalityRoundSize
+	if r.validatorSegregation {
+		round := n % r.acSlotsPerFinalitySlot
 		perRound := r.view.ValidatorsPerRoundSubnet
 		if round < 0 || round >= len(perRound) {
 			return 0
@@ -1281,11 +1281,11 @@ func (r *NodeRunner) emitPartial(slot int, ss *slotState, votedOrigin int, voted
 
 func (r *NodeRunner) publishPartialVotes(group, votedOrigin int, duties []schedule.AttestDuty,
 	topic func(subnet int) string, member func(subnet int) bool) {
-	sig := validator.MakePartialSignature(r.sigSize)
+	sig := validator.MakePartialSignature(r.signatureSize)
 	fanout := map[int][]int{} // non-member duty subnet → positions
 	for _, d := range duties {
 		if member(d.Subnet) {
-			data := validator.MakePartialAttData(group, d.Subnet, votedOrigin, r.attDataSize)
+			data := validator.MakePartialAttData(group, d.Subnet, votedOrigin, r.attestationDataSize)
 			r.nd.PublishLocalPartial(topic(d.Subnet), group, d.Position, sig, data)
 			continue
 		}
@@ -1293,7 +1293,7 @@ func (r *NodeRunner) publishPartialVotes(group, votedOrigin int, duties []schedu
 	}
 	for _, subnet := range slices.Sorted(maps.Keys(fanout)) {
 		positions := fanout[subnet]
-		data := validator.MakePartialAttData(group, subnet, votedOrigin, r.attDataSize)
+		data := validator.MakePartialAttData(group, subnet, votedOrigin, r.attestationDataSize)
 		sigs := slices.Repeat([][]byte{sig}, len(positions))
 		if err := r.nd.FanoutPartial(topic(subnet), group, positions, sigs, data); err != nil {
 			slog.Error("partial fanout failed", "node", r.num, "group", group, "subnet", subnet,

@@ -7,31 +7,33 @@ import (
 )
 
 // The Python→Go run-section contract: a schedule.json build_schedule_doc actually produced
-// unmarshals into Run with every field carrying its non-default value. This replaces the
-// old flag-mirror convention — a renamed or dropped key now leaves a field zero and fails
-// here. tests/test_runner.py regenerates this fixture and asserts it is current.
+// unmarshals into Run with every field carrying its non-default value. A renamed or dropped
+// key leaves a field zero and fails here. tests/test_runner.py asserts the fixture is current.
 func TestLoadRunFixtureContract(t *testing.T) {
 	a, err := Load(filepath.Join("testdata", "run_schedule.json"))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	want := Run{
-		SlotMs: 10000, BlockSize: 65536, Blobs: 7, VerifyMs: 12, OffsetMs: 100, JitterMs: 1500,
-		D: 7, Dlo: 5, Dhi: 11,
-		StartupMs: 45000, DialStaggerMs: 2000, MeshJoinStaggerMs: 20000, DrainMs: 25000,
+		SlotDurationSeconds: 10, BlockSize: 65536, VerifyDelayMs: 12, OffsetMs: 100, JitterMs: 1500,
+		StartupSeconds: 45, DialStaggerSeconds: 2, MeshJoinStaggerSeconds: 20, DrainSeconds: 25,
 		RPCLogNode: -1, GossipsubBandwidthLog: true,
-		EPBS: true, ConsensusBlockSize: 3072, PayloadOffsetMs: 400,
-		PayloadJitterMs: 600, PTCDueMs: 8500,
-		Attest: false, AttDueMs: 3500, AggDueMs: 7500, PrepMs: 25, AttVerifyMs: 11,
-		AttPerItemMs: 0.02, AttBatchWindowMs: 9, AttBatchMax: 250,
-		Sync:      false,
-		Decoupled: true, K: 2, FCVoteOffsetMs: 1500, FCAggFraction: 40,
-		FCSegregated: true, FCRoundAggFraction: 70,
-		ColVerifyServiceMs: 5, ColVerifySuper: 12, ColVerifyRegular: 3,
-		Transport: "partial", PartialPublishIntervalMs: 30,
-		PartialMaxPeersPerAttestation: 4, PartialMaxIWantPerPosition: 7,
-		PartialAttestationDataSize: 160, PartialSignatureSize: 112,
-		PartialDisableMetadataGossip: true,
+		Gossipsub: GossipsubConfig{D: 7, DLow: 5, DHigh: 11},
+		Attestation: AttestationConfig{
+			Enabled: false, AttestationDueMs: 3500, AggregateDueMs: 7500, PrepMs: 25,
+			VerifyDelayMs: 11, PerItemMs: 0.02, BatchWindowMs: 9, BatchMaxItems: 250,
+			Transport: "partial",
+			Partial: PartialConfig{PublishIntervalMs: 30, MaxPeersPerAttestation: 4,
+				MaxIWantPerPosition: 7, AttestationDataSize: 160, SignatureSize: 112,
+				DisableMetadataGossip: true},
+		},
+		DataColumns: DataColumnsConfig{Blobs: 7, VerifyServiceMs: 5,
+			VerifyParallelismSuper: 12, VerifyParallelismRegular: 3},
+		Sync: SyncConfig{Enabled: false},
+		DecoupledConsensus: DecoupledConsensusConfig{Enabled: true, FCVoteOffsetMs: 1500,
+			FinalitySlotAggregationFraction: 40, RoundAggregationFraction: 70},
+		EPBS: EPBSConfig{Enabled: true, ConsensusBlockSize: 3072, PayloadOffsetMs: 400,
+			PayloadJitterMs: 600, PTCDueMs: 8500},
 	}
 	if a.Run != want {
 		t.Fatalf("run = %+v, want %+v", a.Run, want)

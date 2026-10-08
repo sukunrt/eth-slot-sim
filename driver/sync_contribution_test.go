@@ -29,8 +29,8 @@ func syncContribAssignment(n int, members, aggregators [][]int) *schedule.Assign
 func syncContribFleet(t *testing.T, a *schedule.Assignment, aggDueMs int) *netsim.Netsim {
 	t.Helper()
 	a.Run = testRun()
-	a.Run.Sync, a.Run.OffsetMs, a.Run.AttBatchWindowMs = true, 200, 10
-	a.Run.AggDueMs = aggDueMs
+	a.Run.Sync.Enabled, a.Run.OffsetMs, a.Run.Attestation.BatchWindowMs = true, 200, 10
+	a.Run.Attestation.AggregateDueMs = aggDueMs
 	n := a.Params.N
 	return fleetNetsim(t, a, netsim.Config{
 		N: n, P: n - 1, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,

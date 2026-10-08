@@ -40,8 +40,8 @@ func aggAssignment(n int, subscribers, aggregators [][]int) *schedule.Assignment
 func aggFleet(t *testing.T, a *schedule.Assignment, aggDueMs int) *netsim.Netsim {
 	t.Helper()
 	a.Run = testRun()
-	a.Run.Attest, a.Run.OffsetMs, a.Run.AttBatchWindowMs = true, 200, 10
-	a.Run.AttDueMs, a.Run.AggDueMs = 4000, aggDueMs
+	a.Run.Attestation.Enabled, a.Run.OffsetMs, a.Run.Attestation.BatchWindowMs = true, 200, 10
+	a.Run.Attestation.AttestationDueMs, a.Run.Attestation.AggregateDueMs = 4000, aggDueMs
 	n := a.Params.N
 	return fleetNetsim(t, a, netsim.Config{
 		N: n, P: n - 1, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,

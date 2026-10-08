@@ -134,7 +134,7 @@ func TestDecoupledFinalityVoteRound0NotDelayed(t *testing.T) {
 		rec := metrics.NewRecorder()
 		tr := &timeTracer{}
 		const offset = time.Second
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: offset}
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: offset}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, fanoutTracer{rec, tr}, 4, dc)
 
 		runStart := s.run(t, 2)
@@ -174,7 +174,7 @@ func TestDecoupledFinalityVoteAllFanout(t *testing.T) {
 		// validator votes on the subnet its host is NOT a member of.
 		a := decoupledFCAssignment(4, 2, [][]int{{0, 1}, {2, 3}}, []int{1, 1, 0, 0}, 0, 2)
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second}
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 3, dc)
 
 		s.run(t, 2)

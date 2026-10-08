@@ -56,9 +56,9 @@ class TopologyConfig(BaseModel):
 class GossipsubParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    D: int = 8
-    Dlow: int = 6
-    Dhigh: int = 12
+    d: int = 8
+    d_low: int = 6
+    d_high: int = 12
 
 
 class PartialConfig(BaseModel):

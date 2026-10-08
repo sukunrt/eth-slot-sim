@@ -84,7 +84,7 @@ def _fixture_config() -> config.SimConfig:
             num_nodes=12, degree=5, seed=3, super_node_fraction=0.5,
             latency_multiple=2.0, min_node_to_node_latency_ms=1,
         ),
-        gossipsub=config.GossipsubParams(D=7, Dlow=5, Dhigh=11),
+        gossipsub=config.GossipsubParams(d=7, d_low=5, d_high=11),
         attestation=config.AttestationConfig(
             enabled=False, validators=24, committees=1, committee_size=2, subscribe_floor=2,
             attestation_due_ms=3500, aggregate_due_ms=7500, prep_ms=25,
@@ -117,62 +117,22 @@ def _fixture_config() -> config.SimConfig:
     )
 
 
-def test_run_section_is_total_and_scaled():
-    # The whole object, verbatim: `run` is TOTAL (Go has no per-field defaults), and the
-    # seconds fields are the ones a missed *1000 would silently break by 1000x.
-    assert runner._run_section(_fixture_config()) == {
-        "slot_ms": 10000,
-        "block_size": 65536,
-        "blobs": 7,
-        "verify_ms": 12,
-        "offset_ms": 100,
-        "jitter_ms": 1500,
-        "d": 7, "dlo": 5, "dhi": 11,
-        "startup_ms": 45000,
-        "dial_stagger_ms": 2000,
-        "mesh_join_stagger_ms": 20000,
-        "drain_ms": 25000,
-        "rpc_log_node": -1,
-        "gossipsub_bandwidth_log": True,
-        "epbs": True,
-        "consensus_block_size": 3072,
-        "payload_offset_ms": 400,
-        "payload_jitter_ms": 600,
-        "ptc_due_ms": 8500,
-        "attest": False,
-        "att_due_ms": 3500,
-        "agg_due_ms": 7500,
-        "prep_ms": 25,
-        "att_verify_ms": 11,
-        "att_per_item_ms": 0.02,
-        "att_batch_window_ms": 9,
-        "att_batch_max": 250,
-        "sync": False,
-        "decoupled": True,
-        "k": 2,
-        "fc_vote_offset_ms": 1500,
-        "fc_agg_fraction": 40,
-        "fc_segregated": True,
-        "fc_round_agg_fraction": 70,
-        "col_verify_service_ms": 5,
-        "col_verify_super": 12,
-        "col_verify_regular": 3,
-        "transport": "partial",
-        "partial_publish_interval_ms": 30,
-        "partial_max_peers_per_attestation": 4,
-        "partial_max_iwant_per_position": 7,
-        "partial_attestation_data_size": 160,
-        "partial_signature_size": 112,
-        "partial_disable_metadata_gossip": True,
-    }
+def test_run_section_is_the_resolved_config():
+    # Present phases are dumped as configured; the absent one (sync) is written disabled.
+    cfg = _fixture_config()
+    want = cfg.model_dump(mode="json")
+    want["sync"] = config.SyncConfig(enabled=False).model_dump(mode="json")
+    assert runner._run_section(cfg) == want
 
 
 def test_run_section_phase_flags_off_by_default():
     # A plain block-only config still writes every key, with the inert ones explicit.
     r = runner._run_section(config.SimConfig())
-    assert r["attest"] is False and r["sync"] is False and r["decoupled"] is False
-    assert r["fc_segregated"] is False and r["transport"] == "classic"
-    assert r["col_verify_regular"] == 4 and r["partial_signature_size"] == 96
+    assert r["attestation"]["enabled"] is False and r["sync"]["enabled"] is False
+    assert r["decoupled_consensus"]["enabled"] is False
+    assert r["attestation"]["transport"] == "classic"
+    assert r["data_columns"]["verify_parallelism_regular"] == 4
+    assert r["attestation"]["partial"]["signature_size"] == 96
     assert r["rpc_log_node"] == -1  # never 0: that names node 0
     assert r["gossipsub_bandwidth_log"] is False
 
@@ -207,7 +167,7 @@ def test_build_schedule_doc_block_only():
     assert doc["params"] == {"n": 3, "seed": 1, "num_slots": 2}
     assert doc["slots"] == []
     assert doc["peers"] == [[1, 2], [0, 2], [0, 1]]
-    assert doc["run"]["slot_ms"] == 12000
+    assert doc["run"]["slot_duration_seconds"] == 12
 
 
 def test_build_schedule_doc_merges_the_assignment():
@@ -215,7 +175,7 @@ def test_build_schedule_doc_merges_the_assignment():
     assignment = runner._schedule_assignment(cfg)
     doc = runner.build_schedule_doc(cfg, assignment, _toy_topology())
     assert doc["params"]["v"] == 24  # the draw survives the merge
-    assert doc["slots"] and doc["run"]["attest"] is True
+    assert doc["slots"] and doc["run"]["attestation"]["enabled"] is True
     assert doc["peers"] == [[1, 2], [0, 2], [0, 1]]
 
 
@@ -271,11 +231,10 @@ def _decoupled_config(**overrides):
 
 
 def test_run_section_carries_decoupled_knobs():
-    r = runner._run_section(_decoupled_config())
-    assert r["decoupled"] is True and r["k"] == 2
-    assert r["fc_vote_offset_ms"] == 1000 and r["fc_agg_fraction"] == 50
-    assert r["att_due_ms"] == 4000  # the AC-vote deadline is the attestation one, reused
-    assert r["fc_segregated"] is False
+    dcc = runner._run_section(_decoupled_config())["decoupled_consensus"]
+    assert dcc["enabled"] is True and dcc["ac_slots_per_finality_slot"] == 2
+    assert dcc["fc_vote_offset_ms"] == 1000 and dcc["finality_slot_aggregation_fraction"] == 50
+    assert dcc["validator_segregation"] is False
 
 
 def test_schedule_assignment_carries_decoupled_knobs():

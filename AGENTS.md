@@ -27,9 +27,10 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   (`simctl/schedule.py` for the draw, `simctl/runner.py:build_schedule_doc` for the merge);
   Go only reads it. This is the topology seam: validators → nodes →
   committees/subnets/custody/finality membership are all drawn once, in Python, so both
-  backends run the identical plan. The file also carries `run` (`schedule.Run`: every
-  scenario knob, a TOTAL object — Go has no per-field defaults) and `peers` (each node's
-  long-lived neighbours), so it is the ONLY input either backend needs.
+  backends run the identical plan. The file also carries `run` (the resolved config;
+  `schedule.Run` mirrors the knobs Go reads, with the same names — Go has no per-field
+  defaults) and `peers` (each node's long-lived neighbours), so it is the ONLY input either
+  backend needs.
 - `metrics/` — `Tracer` (publish/receive events), `MsgID` = Kind + `node.Identity`
   (identity policy lives on the registry entries; `roundtrip_test.go` pins publish vs
   receive sides), in-memory `Recorder` for tests, `SlogTracer` for Shadow runs, CSV dump.
@@ -54,8 +55,9 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   `latency_multiple` into topology.json), local/remote run orchestration (`runner.py`,
   `remote.py`). Configs in `configs/*.yaml`. `runner.py:_run_section` +
   `build_schedule_doc` write schedule.json's `run` + `peers` on EVERY run (block-only
-  included) — the one place a scenario knob is spelled out. Adding a knob = config field +
-  `_run_section` + `schedule.Run` + its use in `fromschedule.go`.
+  included). A knob has one name everywhere: snake_case in the config and JSON, CamelCase
+  in Go. Adding a knob = config field + its `schedule.Run` mirror + its use in
+  `fromschedule.go`.
 - `analysis/check_arrivals.py` — parses Shadow slog output / simnet CSV into coverage +
   delay CDFs per message kind. **Contract with Go**: kind ints 1..12 and the MsgID field
   encoding (pinned by `node/registry_test.go` + `metrics/roundtrip_test.go`); don't

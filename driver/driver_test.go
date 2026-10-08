@@ -27,7 +27,8 @@ func TestLargeBlockDisseminates(t *testing.T) {
 			Params: schedule.Params{N: n, Seed: 99, NumSlots: numSlots},
 			Run:    testRun(),
 		}
-		a.Run.BlockSize, a.Run.SlotMs, a.Run.JitterMs = blockSize, int(slotDur/time.Millisecond), 1000
+		a.Run.BlockSize, a.Run.SlotDurationSeconds, a.Run.JitterMs =
+			blockSize, int(slotDur/time.Second), 1000
 		nw, err := netsim.New(netsim.Config{
 			N: n, P: 4, SuperFrac: 0.0, Seed: 1,
 			MinLatency: 10 * time.Millisecond, MaxLatency: 50 * time.Millisecond,
@@ -65,8 +66,8 @@ func TestNNodesCyclicDissemination(t *testing.T) {
 			Params: schedule.Params{N: n, Seed: 99, NumSlots: numSlots},
 			Run:    testRun(),
 		}
-		a.Run.BlockSize, a.Run.SlotMs = 16*1024, int(slotDur/time.Millisecond)
-		a.Run.JitterMs, a.Run.VerifyMs = 1000, 10
+		a.Run.BlockSize, a.Run.SlotDurationSeconds = 16*1024, int(slotDur/time.Second)
+		a.Run.JitterMs, a.Run.VerifyDelayMs = 1000, 10
 		nw, err := netsim.New(netsim.Config{
 			N: n, P: 20, SuperFrac: 0.20, Seed: 1,
 			MinLatency: 10 * time.Millisecond, MaxLatency: 150 * time.Millisecond,

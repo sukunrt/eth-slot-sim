@@ -3,7 +3,7 @@
 Generates the schedule assignment (when the config has an attestation block — present
 even with enabled: false for the column/sync/decoupled phases, which build on it), the
 topology and GML network, and one Shadow host per node. build_schedule_doc merges the
-draw with the run section (_run_section: every scenario knob) and the peer graph into
+draw with the run section (_run_section: the resolved config) and the peer graph into
 schedule.json, written for EVERY run — so a host needs only -node-num and -schedule, the
 simnet backend only three paths, and both backends read one file. Also drives the simnet
 backend and the cross-backend comparison.
@@ -235,69 +235,18 @@ def _go_build(pkg: str, output_path: Path) -> None:
 
 
 def _run_section(config: SimConfig) -> dict[str, Any]:
-    """The `run` section of schedule.json: every scenario knob both backends need, as one
-    TOTAL object — every key on every run, with an explicit value for the inert ones. Go's
-    schedule.Run has no per-field defaults, so an omitted key would unmarshal to a zero that
-    is a WRONG value (col_verify_regular 0, partial_signature_size 0), not a default.
-    Durations are milliseconds; the SimConfig's seconds fields are multiplied here."""
-    a = config.attestation or config_module.AttestationConfig()
-    dc = config.data_columns or config_module.DataColumnsConfig()
-    sc = config.sync
-    dcc = config.decoupled_consensus
-    dcc_on = dcc is not None and dcc.enabled
-    dcc = dcc or config_module.DecoupledConsensusConfig()
-    e = config.epbs
-    pp = a.partial or config_module.PartialConfig()
-    return {
-        "slot_ms": config.slot_duration_seconds * 1000,
-        "block_size": config.block_size,
-        "blobs": dc.blobs,  # 0: no columns are published or custodied
-        "verify_ms": config.verify_delay_ms,
-        "offset_ms": config.offset_ms,
-        "jitter_ms": config.jitter_ms,
-        "d": config.gossipsub.D,
-        "dlo": config.gossipsub.Dlow,
-        "dhi": config.gossipsub.Dhigh,
-        "startup_ms": config.startup_seconds * 1000,
-        "dial_stagger_ms": config.dial_stagger_seconds * 1000,
-        "mesh_join_stagger_ms": config.mesh_join_stagger_seconds * 1000,
-        "drain_ms": config.drain_seconds * 1000,
-        "rpc_log_node": config.rpc_log_node,  # -1 = off; 0 would name node 0
-        "gossipsub_bandwidth_log": config.gossipsub_bandwidth_log,
-        "epbs": e.enabled,
-        "consensus_block_size": e.consensus_block_size,
-        "payload_offset_ms": e.payload_offset_ms,
-        "payload_jitter_ms": e.payload_jitter_ms,
-        "ptc_due_ms": e.ptc_due_ms,  # who votes rides schedule.json's ptc_voters
-        # attest is the emit gate; the deadlines are read by the sync and decoupled phases
-        # too (the AC vote reuses att_due_ms), so they ride every run.
-        "attest": config.attestation is not None and a.enabled,
-        "att_due_ms": a.attestation_due_ms,
-        "agg_due_ms": a.aggregate_due_ms,
-        "prep_ms": a.prep_ms,
-        "att_verify_ms": a.verify_delay_ms,
-        "att_per_item_ms": a.per_item_ms,
-        "att_batch_window_ms": a.batch_window_ms,
-        "att_batch_max": a.batch_max_items,
-        "sync": sc is not None and sc.enabled,
-        "decoupled": dcc_on,
-        "k": dcc.ac_slots_per_finality_slot,
-        "fc_vote_offset_ms": dcc.fc_vote_offset_ms,
-        "fc_agg_fraction": dcc.finality_slot_aggregation_fraction,
-        "fc_segregated": dcc_on and dcc.validator_segregation,
-        "fc_round_agg_fraction": dcc.round_aggregation_fraction,
-        # Custody membership lives in schedule.json; these only size the per-node verifier.
-        "col_verify_service_ms": dc.verify_service_ms,
-        "col_verify_super": dc.verify_parallelism_super,
-        "col_verify_regular": dc.verify_parallelism_regular,
-        "transport": a.transport,
-        "partial_publish_interval_ms": pp.publish_interval_ms,
-        "partial_max_peers_per_attestation": pp.max_peers_per_attestation,
-        "partial_max_iwant_per_position": pp.max_iwant_per_position,
-        "partial_attestation_data_size": pp.attestation_data_size,
-        "partial_signature_size": pp.signature_size,
-        "partial_disable_metadata_gossip": pp.disable_metadata_gossip,
-    }
+    """The `run` section of schedule.json: the config with every default filled in and each
+    absent phase written as disabled. Go's schedule.Run mirrors it with the same names and has
+    no per-field defaults, so every key is written on every run."""
+    a = config.attestation or config_module.AttestationConfig(enabled=False)
+    dcc = config.decoupled_consensus or config_module.DecoupledConsensusConfig(enabled=False)
+    resolved = config.model_copy(update={
+        "attestation": a.model_copy(update={"partial": a.partial or config_module.PartialConfig()}),
+        "data_columns": config.data_columns or config_module.DataColumnsConfig(enabled=False),
+        "sync": config.sync or config_module.SyncConfig(enabled=False),
+        "decoupled_consensus": dcc,
+    })
+    return resolved.model_dump(mode="json")
 
 
 def build_schedule_doc(
@@ -376,7 +325,7 @@ def new_run_name(config: SimConfig) -> str:
     now = datetime.now()
     return (
         f"run-{now:%Y%m%d-%H%M%S}-{now.microsecond // 1_000:03d}-{secrets.token_hex(3)}"
-        f"-n{config.topology.num_nodes}-D{config.gossipsub.D}"
+        f"-n{config.topology.num_nodes}-D{config.gossipsub.d}"
     )
 
 

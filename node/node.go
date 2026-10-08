@@ -64,27 +64,27 @@ type Received struct {
 // Node is one simulated beacon node. Exported fields are set by the caller
 // before Start; the Node loads no configuration itself.
 type Node struct {
-	Num         int
-	Host        host.Host
-	Network     Network
-	VerifyDelay func() time.Duration // per-hop block verify cost (validation-as-sleep)
-	D, Dlo, Dhi int
-	OnReceive   func(Received) // outward sink; set before JoinTopics
+	Num            int
+	Host           host.Host
+	Network        Network
+	VerifyDelay    func() time.Duration // per-hop block verify cost (validation-as-sleep)
+	D, DLow, DHigh int
+	OnReceive      func(Received) // outward sink; set before JoinTopics
 
 	// Attestation verify-hook (batched): models the t≈4s flood as a single-server
-	// queue. AttestVerifyDelay defaults to VerifyDelay; AttestBatchWindow to
+	// queue. AttestationVerifyDelay defaults to VerifyDelay; AttestationBatchWindow to
 	// defaultBatchWindow.
-	AttestVerifyDelay func() time.Duration
-	AttestPerItem     time.Duration
-	AttestBatchWindow time.Duration
-	AttestBatchMax    int // max attestations per verify batch; 0 = uncapped
+	AttestationVerifyDelay   func() time.Duration
+	AttestationPerItem       time.Duration
+	AttestationBatchWindow   time.Duration
+	AttestationBatchMaxItems int // max attestations per verify batch; 0 = uncapped
 
 	// Column verify-hook (width-P semaphore): models the t=0 column burst as a P-server
-	// per-core queue. ColVerifyService is the per-column cost; ColVerifyParallelism is P (16
-	// for a full-custody node, 4 otherwise). Both unset ⇒ a 1-server, zero-cost verifier
-	// (harmless when the column phase is off).
-	ColVerifyService     func() time.Duration
-	ColVerifyParallelism int
+	// per-core queue. DataColumnsVerifyService is the per-column cost;
+	// DataColumnsVerifyParallelism is P (16 for a full-custody node, 4 otherwise). Both unset
+	// ⇒ a 1-server, zero-cost verifier (harmless when the column phase is off).
+	DataColumnsVerifyService     func() time.Duration
+	DataColumnsVerifyParallelism int
 
 	// Partial switches the attestation-class floods (standard attestations + finality votes)
 	// to the gossipsub partial-messages transport. Nil ⇒ classic.
@@ -116,7 +116,7 @@ type Node struct {
 	wg     sync.WaitGroup
 }
 
-// Start brings up gossipsub with the Prysm-tuned parameters (D/Dlo/Dhi, 700ms heartbeat,
+// Start brings up gossipsub with the Prysm-tuned parameters (D/DLow/DHigh, 700ms heartbeat,
 // 60s fanout TTL, mcache 6/3). Flood-publish is intentionally OFF, matching Prysm/mainnet
 // (go-libp2p-pubsub defaults it off, and Prysm sets no WithFloodPublish): a publisher
 // pushes to its mesh and relays carry it multi-hop. A node publishing on a duty subnet it
@@ -127,8 +127,8 @@ type Node struct {
 func (n *Node) Start(ctx context.Context) error {
 	params := pubsub.DefaultGossipSubParams()
 	params.D = n.D
-	params.Dlo = n.Dlo
-	params.Dhi = n.Dhi
+	params.Dlo = n.DLow
+	params.Dhi = n.DHigh
 	params.Dout = 1
 	params.Dlazy = 6
 	params.HeartbeatInterval = 700 * time.Millisecond
@@ -203,11 +203,11 @@ func (n *Node) JoinTopics(ctx context.Context) error {
 	n.verifiers = make(map[string]*batchVerifier)
 	n.rctx, n.cancel = context.WithCancel(ctx)
 
-	colService := n.ColVerifyService
+	colService := n.DataColumnsVerifyService
 	if colService == nil {
 		colService = func() time.Duration { return 0 }
 	}
-	n.colVerifier = newColumnVerifier(n.ColVerifyParallelism, colService)
+	n.colVerifier = newColumnVerifier(n.DataColumnsVerifyParallelism, colService)
 
 	// The partial transport's tick loop, under the receive context so Close stops it.
 	if n.partial != nil {
@@ -304,15 +304,15 @@ func (n *Node) batchVerifierFor(class string) *batchVerifier {
 	if v, ok := n.verifiers[class]; ok {
 		return v
 	}
-	base := n.AttestVerifyDelay
+	base := n.AttestationVerifyDelay
 	if base == nil {
 		base = n.VerifyDelay
 	}
-	window := n.AttestBatchWindow
+	window := n.AttestationBatchWindow
 	if window <= 0 {
 		window = defaultBatchWindow
 	}
-	v := newBatchVerifier(base, n.AttestPerItem, window, n.AttestBatchMax)
+	v := newBatchVerifier(base, n.AttestationPerItem, window, n.AttestationBatchMaxItems)
 	go v.run()
 	n.verifiers[class] = v
 	return v

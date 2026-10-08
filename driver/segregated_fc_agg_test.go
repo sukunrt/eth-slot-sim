@@ -90,7 +90,8 @@ func TestSegregatedRoundAggregateCoverageAndCellSize(t *testing.T) {
 		a := segregatedAggAssignment(8, 8, 2,
 			[][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, [][][]int{aggs, aggs, aggs, aggs, aggs}, 5)
 		rec, tr := metrics.NewRecorder(), &timeTracer{}
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, Segregated: true, RoundAggFraction: 67}
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+			ValidatorSegregation: true, RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, fanoutTracer{rec, tr}, 4, dc)
 
 		// Capture the wire size of each slot-2 aggregate at node 4 (a non-aggregator member that
@@ -178,7 +179,8 @@ func TestSegregatedRoundAggregatePreJoin(t *testing.T) {
 		a := segregatedAggAssignment(12, 12, 2, subnets,
 			[][][]int{nil, nil, {{1}, {2}}, nil, nil}, 5)
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, Segregated: true, RoundAggFraction: 67}
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+			ValidatorSegregation: true, RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
 		recorders := make([]*dialRecorder, len(s.nodes))
 		for i, nd := range s.nodes {
@@ -234,7 +236,8 @@ func TestSegregatedConsecutiveRoundsSameSubnetKeepsSubscription(t *testing.T) {
 		a := segregatedAggAssignment(12, 12, 2, subnets,
 			[][][]int{nil, nil, {{1}, {2}}, {{1}, {4}}, nil}, 5)
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, Segregated: true, RoundAggFraction: 67}
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+			ValidatorSegregation: true, RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
 
 		s.run(t, 5)

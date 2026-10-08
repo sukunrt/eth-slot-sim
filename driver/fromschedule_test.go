@@ -44,28 +44,23 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 		want string
 		mut  func(*schedule.Assignment)
 	}{
-		{"settle window", "must exceed mesh_join_stagger_ms", func(a *schedule.Assignment) {
-			a.Run.StartupMs = a.Run.MeshJoinStaggerMs
+		{"settle window", "must exceed mesh_join_stagger_seconds", func(a *schedule.Assignment) {
+			a.Run.StartupSeconds = a.Run.MeshJoinStaggerSeconds
 		}},
 		{"decoupled without a plan", "no finality chain", func(a *schedule.Assignment) {
-			a.Run.Decoupled, a.Run.K, a.Run.FCVoteOffsetMs, a.Run.FCAggFraction = true, 1, 100, 50
+			a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
+				FCVoteOffsetMs: 100, FinalitySlotAggregationFraction: 50}
 			a.FinalitySubscribers, a.FinalitySubnetOf = nil, nil
 		}},
-		{"variant mismatch", "fc_segregated", func(a *schedule.Assignment) {
-			a.Run.Decoupled, a.Run.K, a.Run.FCVoteOffsetMs = true, 1, 100
-			a.Run.FCSegregated, a.Run.FCRoundAggFraction = true, 67
-		}},
-		{"segregated without decoupled", "needs decoupled", func(a *schedule.Assignment) {
-			a.Run.FCSegregated = true
-		}},
-		{"partial without a flood", "needs attest or decoupled", func(a *schedule.Assignment) {
-			a.Run.Transport = "partial"
-		}},
+		{"partial without a flood", "needs attestation.enabled or decoupled",
+			func(a *schedule.Assignment) {
+				a.Run.Attestation.Transport = "partial"
+			}},
 		{"epbs without a block size", "consensus_block_size", func(a *schedule.Assignment) {
-			a.Run.EPBS = true
+			a.Run.EPBS.Enabled = true
 		}},
 		{"unknown transport", "want classic or partial", func(a *schedule.Assignment) {
-			a.Run.Transport = "quic"
+			a.Run.Attestation.Transport = "quic"
 		}},
 	}
 	for _, tc := range cases {
@@ -84,7 +79,7 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 // not index the zero view's duty slices (which would panic at slot 0).
 func TestNewNodeFromScheduleEmptyPlanForcesEmitOff(t *testing.T) {
 	a := &schedule.Assignment{Params: schedule.Params{N: 2, Seed: 1, NumSlots: 1}, Run: testRun()}
-	a.Run.Attest, a.Run.Sync = true, true
+	a.Run.Attestation.Enabled, a.Run.Sync.Enabled = true, true
 	if _, err := buildNode0(t, a); err != nil {
 		t.Fatalf("block-only build: %v", err)
 	}

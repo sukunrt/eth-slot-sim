@@ -47,7 +47,8 @@ func TestPartialDecoupledFCVoteParity(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
 	}
-	dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second, FCAggFraction: 50}
+	dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+		FinalitySlotAggregationFraction: 50}
 	check := func(t *testing.T, a *schedule.Assignment, rec *metrics.Recorder) {
 		assertFinalityVoteCoverage(t, a, rec, 1) // fslot 1, settled
 	}
@@ -74,8 +75,8 @@ func TestPartialSegregatedFCVoteParity(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
 	}
-	dc := &driver.DecoupledParams{K: 2, FCVoteOffset: time.Second,
-		Segregated: true, RoundAggFraction: 50}
+	dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+		ValidatorSegregation: true, RoundAggregationFraction: 50}
 	check := func(t *testing.T, a *schedule.Assignment, rec *metrics.Recorder) {
 		assertRoundVoteCoverage(t, a, rec, 2) // a settled round of fslot 1
 	}

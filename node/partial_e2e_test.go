@@ -59,10 +59,10 @@ func buildPartialNodes(t *testing.T, ctx context.Context, nw *netsim.Netsim, n, 
 	for i := range nodes {
 		nodes[i] = &node.Node{
 			Num: i, Host: nw.Host(i), Network: nw,
-			VerifyDelay:       func() time.Duration { return 0 },
-			AttestVerifyDelay: func() time.Duration { return 0 },
-			AttestBatchWindow: 10 * time.Millisecond,
-			D:                 d, Dlo: d, Dhi: d,
+			VerifyDelay:            func() time.Duration { return 0 },
+			AttestationVerifyDelay: func() time.Duration { return 0 },
+			AttestationBatchWindow: 10 * time.Millisecond,
+			D:                      d, DLow: d, DHigh: d,
 			OnReceive: sink.on(i),
 			Partial: &node.PartialOpts{
 				Seed:                  1,

@@ -109,9 +109,9 @@ topology:
   - {country: finland, supernode: false}
   - {country: germany, supernode: false}
 gossipsub:
-  D: 8
-  Dlow: 6
-  Dhigh: 12
+  d: 8
+  d_low: 6
+  d_high: 12
 validator_distribution:
   type: explicit
   counts:

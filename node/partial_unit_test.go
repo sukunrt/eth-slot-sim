@@ -51,8 +51,8 @@ func newTestPartialManager(t *testing.T) *partialManager {
 			MaxIWantPerPosition:    10,
 			Resolver:               stubResolver{},
 		},
-		AttestVerifyDelay: func() time.Duration { return 5 * time.Millisecond },
-		AttestBatchWindow: 2 * time.Millisecond,
+		AttestationVerifyDelay: func() time.Duration { return 5 * time.Millisecond },
+		AttestationBatchWindow: 2 * time.Millisecond,
 	}
 	n.verifiers = make(map[string]*batchVerifier)
 	t.Cleanup(func() {

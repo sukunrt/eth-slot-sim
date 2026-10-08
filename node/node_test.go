@@ -23,7 +23,7 @@ func buildNodes(nw *netsim.Netsim, count int) []*node.Node {
 		nodes[i] = &node.Node{
 			Num: i, Host: nw.Host(i), Network: nw,
 			VerifyDelay: func() time.Duration { return 10 * time.Millisecond },
-			D:           8, Dlo: 6, Dhi: 12,
+			D:           8, DLow: 6, DHigh: 12,
 		}
 	}
 	return nodes
@@ -144,8 +144,8 @@ func TestPublishBurstNotSelfVerified(t *testing.T) {
 		nodes := buildNodes(nw, 2)
 		const window = 500 * time.Millisecond
 		for _, nd := range nodes {
-			nd.AttestVerifyDelay = func() time.Duration { return 10 * time.Millisecond }
-			nd.AttestBatchWindow = window
+			nd.AttestationVerifyDelay = func() time.Duration { return 10 * time.Millisecond }
+			nd.AttestationBatchWindow = window
 		}
 		got := make(chan node.Received, 64)
 		nodes[1].OnReceive = func(r node.Received) { got <- r }
@@ -205,8 +205,8 @@ func TestFloodBeyondTopicValidatorConcurrency(t *testing.T) {
 		nodes := buildNodes(nw, 2)
 		for _, nd := range nodes {
 			// One long batch window so the whole burst is simultaneously in flight.
-			nd.AttestVerifyDelay = func() time.Duration { return 10 * time.Millisecond }
-			nd.AttestBatchWindow = 2 * time.Second
+			nd.AttestationVerifyDelay = func() time.Duration { return 10 * time.Millisecond }
+			nd.AttestationBatchWindow = 2 * time.Second
 		}
 		got := make(chan node.Received, 2048)
 		nodes[1].OnReceive = func(r node.Received) { got <- r }

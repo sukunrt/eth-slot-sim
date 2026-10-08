@@ -21,9 +21,11 @@ var _ driver.Backend = (*netsim.Netsim)(nil)
 // explicitly: 0 names node 0.
 func testRun() schedule.Run {
 	return schedule.Run{
-		SlotMs: 12000, BlockSize: 1024, D: 8, Dlo: 6, Dhi: 12,
-		StartupMs: 3000, DialStaggerMs: 1000, MeshJoinStaggerMs: 1000, DrainMs: 12000,
-		RPCLogNode: -1, Transport: "classic",
+		SlotDurationSeconds: 12, BlockSize: 1024,
+		StartupSeconds: 3, DialStaggerSeconds: 1, MeshJoinStaggerSeconds: 1, DrainSeconds: 12,
+		RPCLogNode:  -1,
+		Gossipsub:   schedule.GossipsubConfig{D: 8, DLow: 6, DHigh: 12},
+		Attestation: schedule.AttestationConfig{Transport: "classic"},
 	}
 }
 
@@ -65,5 +67,5 @@ func runFleet(t *testing.T, be driver.Backend,
 		})
 	}
 	wg.Wait()
-	return programStart.Add(time.Duration(a.Run.StartupMs) * time.Millisecond)
+	return programStart.Add(time.Duration(a.Run.StartupSeconds) * time.Second)
 }

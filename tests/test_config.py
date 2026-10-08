@@ -20,7 +20,7 @@ def test_load_minimal(tmp_path):
     assert cfg.num_slots == 3
     assert cfg.block_size == 65536
     assert cfg.slot_duration_seconds == 12  # default
-    assert cfg.gossipsub.D == 8  # default
+    assert cfg.gossipsub.d == 8  # default
     assert cfg.verify_delay_ms == 10  # default
     assert cfg.startup_seconds == 60  # default
 

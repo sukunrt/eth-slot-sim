@@ -195,7 +195,7 @@ func TestEPBSDecoupledPTCVote(t *testing.T) {
 		a := decoupledPTCAssignment(4, []int{1, 2, 3}, []int{1, 2, 3}, 2)
 		rec := metrics.NewRecorder()
 		s := buildScenarioWith(t, a, 4*time.Second, nil, rec, 3,
-			false, false, &driver.DecoupledParams{K: 1}, nil, epbsParams())
+			false, false, &driver.DecoupledParams{AcSlotsPerFinalitySlot: 1}, nil, epbsParams())
 		dropColumnTo(s, 1, 0)
 
 		s.run(t, 1)

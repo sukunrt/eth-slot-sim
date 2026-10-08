@@ -57,7 +57,8 @@ def _run(tmp_path, proposer=1):
         (hosts / f"node{node}" / f"slot-sim-node.{1000 + node}.stdout").write_text(
             "\n".join(lines) + "\n")
     schedule = {
-        "run": {"startup_ms": 1000, "slot_ms": 1000, "gossipsub_bandwidth_log": True},
+        "run": {"startup_seconds": 1, "slot_duration_seconds": 1,
+                "gossipsub_bandwidth_log": True},
         "slots": [{"proposer": proposer}, {"proposer": proposer}],
     }
     (tmp_path / "schedule.json").write_text(json.dumps(schedule))

@@ -86,8 +86,8 @@ func TestOnIncomingRPCRejectsMalformed(t *testing.T) {
 func TestOnIncomingRPCVerifiesAndSynthesizesArrivals(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newTestPartialManager(t)
-		m.node.AttestVerifyDelay = func() time.Duration { return 10 * time.Millisecond }
-		m.node.AttestPerItem = time.Millisecond
+		m.node.AttestationVerifyDelay = func() time.Duration { return 10 * time.Millisecond }
+		m.node.AttestationPerItem = time.Millisecond
 		sink := &recvSink{}
 		m.node.OnReceive = sink.add
 
