@@ -1,7 +1,5 @@
 """Smoke test for the topology logic copied from batched-attestation-sim."""
 
-from pathlib import Path
-
 import pytest
 
 from simctl import schedule, topology
@@ -51,15 +49,6 @@ def test_random_topology_is_connected_with_latencies():
                 seen.add(nb)
                 stack.append(nb)
     assert seen == set(range(20)), "graph must be connected"
-
-
-def test_topology_round_trips_through_json(tmp_path: Path):
-    topo = topology.generate_random_topology(num_nodes=8, degree=3, seed=1)
-    path = tmp_path / "topology.json"
-    topo.save(path)
-    loaded = topology.load_topology(path)
-    assert {n.num for n in loaded.nodes} == {n.num for n in topo.nodes}
-    assert len(loaded.edges) >= len(topo.edges)  # load ensures bidirectionality
 
 
 def test_supernode_ids_deterministic_and_matches_topology_bandwidth():

@@ -27,7 +27,6 @@ class Edge:
 class Topology:
     nodes: list[NodeSpec]
     edges: list[Edge]
-    fanout_nodes: set[int]
 
     def to_dict(self) -> dict:
         return {
@@ -44,40 +43,11 @@ class Topology:
                 {"source": e.source, "target": e.target, "latency_ms": e.latency_ms}
                 for e in self.edges
             ],
-            "fanout_nodes": sorted(self.fanout_nodes),
         }
 
     def save(self, path: Path) -> None:
         with open(path, "w") as f:
             json.dump(self.to_dict(), f, indent=2)
-
-
-def load_topology(path: Path) -> Topology:
-    """Load a topology from a JSON file."""
-    with open(path) as f:
-        data = json.load(f)
-    nodes = [
-        NodeSpec(
-            num=n["num"],
-            upload_bw_mbps=n["upload_bw_mbps"],
-            download_bw_mbps=n["download_bw_mbps"],
-            country=n["country"],
-        )
-        for n in data["nodes"]
-    ]
-    edges = [
-        Edge(source=e["source"], target=e["target"], latency_ms=e["latency_ms"])
-        for e in data["edges"]
-    ]
-    # Ensure bidirectionality: if (u,v) exists but (v,u) doesn't, add (v,u).
-    existing = {(e.source, e.target): e.latency_ms for e in edges}
-    for (u, v), latency in list(existing.items()):
-        if (v, u) not in existing:
-            edges.append(Edge(source=v, target=u, latency_ms=latency))
-            existing[(v, u)] = latency
-    return Topology(
-        nodes=nodes, edges=edges, fanout_nodes=set(data.get("fanout_nodes", []))
-    )
 
 
 def load_latencies() -> dict[str, dict[str, int]]:
@@ -216,9 +186,8 @@ def apply_placement(
     latencies = load_latencies()
     nodes = []
     for n in topo.nodes:
-        country, supernode = placement[n.num] if n.num < len(placement) else (n.country, None)
-        up, down = (n.upload_bw_mbps, n.download_bw_mbps) if supernode is None \
-            else _bandwidth(supernode)
+        country, supernode = placement[n.num]
+        up, down = _bandwidth(supernode)
         nodes.append(NodeSpec(num=n.num, upload_bw_mbps=up, download_bw_mbps=down,
                               country=country))
     country = {n.num: n.country for n in nodes}
@@ -227,7 +196,7 @@ def apply_placement(
             latencies, country[e.source], country[e.target], min_latency_ms, latency_multiple))
         for e in topo.edges
     ]
-    return Topology(nodes=nodes, edges=edges, fanout_nodes=topo.fanout_nodes)
+    return Topology(nodes=nodes, edges=edges)
 
 
 def _latency(
@@ -267,18 +236,10 @@ def generate_random_topology(
     degree: int,
     seed: int,
     super_node_fraction: float = 0.0,
-    fanout_nodes: int = 0,
-    fanout_node_mesh_peers: int = 1,
     min_latency_ms: int = 0,
     latency_multiple: float = 1.0,
 ) -> Topology:
-    """Generate a random topology with the given parameters.
-
-    Creates num_nodes mesh nodes connected with the given degree.
-    If fanout_nodes > 0, creates additional fanout nodes (numbered
-    num_nodes..num_nodes+fanout_nodes-1) each connected to
-    fanout_node_mesh_peers random mesh nodes.
-    """
+    """Generate num_nodes nodes connected with the given degree."""
     rng = random.Random(seed)
     weights = load_weights()
     latencies = load_latencies()
@@ -307,33 +268,7 @@ def generate_random_topology(
 
     edges = _edges_from_adjacency(adjacency, nodes, latencies, min_latency_ms, latency_multiple)
 
-    # Create fanout nodes and connect each to random mesh peers
-    fanout_node_nums = set()
-    if fanout_nodes > 0:
-        fanout_rng = random.Random(seed + 1000)
-        mesh_ids = list(range(num_nodes))
-        k = min(fanout_node_mesh_peers, num_nodes)
-        for i in range(fanout_nodes):
-            node_num = num_nodes + i
-            up, down = _bandwidth(fanout_rng.random() < super_node_fraction)
-            node = NodeSpec(
-                num=node_num,
-                upload_bw_mbps=up,
-                download_bw_mbps=down,
-                country=selector.select(),
-            )
-            nodes.append(node)
-            fanout_node_nums.add(node_num)
-            peers = sorted(fanout_rng.sample(mesh_ids, k=k))
-            for peer_num in peers:
-                lat = _latency(
-                    latencies, node.country, nodes[peer_num].country,
-                    min_latency_ms, latency_multiple,
-                )
-                edges.append(Edge(source=node_num, target=peer_num, latency_ms=lat))
-                edges.append(Edge(source=peer_num, target=node_num, latency_ms=lat))
-
-    return Topology(nodes=nodes, edges=edges, fanout_nodes=fanout_node_nums)
+    return Topology(nodes=nodes, edges=edges)
 
 
 def generate_subnet_topology(
@@ -379,31 +314,5 @@ def generate_subnet_topology(
     g.fill(min(k, num_nodes - 1), rng)
 
     edges = _edges_from_adjacency(g.adj, nodes, latencies, min_latency_ms, latency_multiple)
-    return Topology(nodes=nodes, edges=edges, fanout_nodes=set())
+    return Topology(nodes=nodes, edges=edges)
 
-
-def generate_ring_topology(
-    num_nodes: int,
-    seed: int,
-    super_node_fraction: float = 0.0,
-    min_latency_ms: int = 0,
-    latency_multiple: float = 1.0,
-) -> Topology:
-    """Generate a ring topology."""
-    rng = random.Random(seed)
-    weights = load_weights()
-    latencies = load_latencies()
-    selector = CountrySelector(weights, rng)
-
-    supers = supernode_ids(num_nodes, super_node_fraction, seed)
-    nodes = _make_country_nodes(num_nodes, supers, selector)
-
-    edges = []
-    for i in range(num_nodes):
-        j = (i + 1) % num_nodes
-        latency = _latency(
-            latencies, nodes[i].country, nodes[j].country, min_latency_ms, latency_multiple
-        )
-        edges.append(Edge(source=i, target=j, latency_ms=latency))
-
-    return Topology(nodes=nodes, edges=edges, fanout_nodes=set())

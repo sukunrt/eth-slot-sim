@@ -235,14 +235,6 @@ def _rng(seed: int, *stream: int) -> random.Random:
     return random.Random(mixed)
 
 
-def params_from_v(v: int, n: int) -> Params:
-    """Optional convenience: fill C, s_c from the mainnet formula
-    ``C = min(64, V/4096)``, ``s_c = (V/32)/C`` for a realistic once-per-epoch point."""
-    c = max(1, min(64, v // 4096))
-    sc = (v // 32) // c
-    return Params(n=n, v=v, c=c, sc=sc)
-
-
 def generate(p: Params, supers: list[int] | None = None) -> Assignment:
     """Build the assignment. ``supers`` is the supernode id set (from
     TopologyConfig.supers()): block proposers are drawn from it round-robin over its sorted

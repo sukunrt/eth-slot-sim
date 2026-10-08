@@ -2,7 +2,6 @@
 topology:
   num_nodes: 50
   degree: 49
-  type: random
   seed: 1
   super_node_fraction: 0.2
   latency_multiple: 1.0

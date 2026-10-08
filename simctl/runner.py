@@ -12,6 +12,7 @@ backend and the cross-backend comparison.
 import json
 import math
 import os
+import secrets
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -23,12 +24,10 @@ from analysis import check_arrivals
 from simctl import schedule
 from simctl import config as config_module
 from simctl.config import SimConfig
-from simctl.manifest import format_dir_timestamp, random_suffix, write_json_atomic
 from simctl.topology import (
     Topology,
     apply_placement,
     generate_random_topology,
-    generate_ring_topology,
     generate_subnet_topology,
 )
 
@@ -352,7 +351,7 @@ def _generate_topology(config: SimConfig, assignment: schedule.Assignment | None
         # graph at target degree K (= tc.degree) where every membership group the schedule
         # carries — attestation subnets, column custodiers, sync subnets, finality subnets —
         # is a connected piece, so each topic floods within its group and the block topic
-        # rides the same peers. tc.type only applies to block-only runs (no schedule).
+        # rides the same peers. Block-only runs (no schedule) get the plain random graph.
         return generate_subnet_topology(
             num_nodes=tc.num_nodes,
             k=tc.degree,
@@ -362,17 +361,9 @@ def _generate_topology(config: SimConfig, assignment: schedule.Assignment | None
             min_latency_ms=tc.min_node_to_node_latency_ms,
             latency_multiple=tc.latency_multiple,
         )
-    if tc.type == "random":
-        return generate_random_topology(
-            num_nodes=tc.num_nodes,
-            degree=tc.degree,
-            seed=tc.seed,
-            super_node_fraction=tc.super_node_fraction,
-            min_latency_ms=tc.min_node_to_node_latency_ms,
-            latency_multiple=tc.latency_multiple,
-        )
-    return generate_ring_topology(
+    return generate_random_topology(
         num_nodes=tc.num_nodes,
+        degree=tc.degree,
         seed=tc.seed,
         super_node_fraction=tc.super_node_fraction,
         min_latency_ms=tc.min_node_to_node_latency_ms,
@@ -382,8 +373,9 @@ def _generate_topology(config: SimConfig, assignment: schedule.Assignment | None
 
 def _create_run_dir(output_dir: Path, config: SimConfig) -> Path:
     for _ in range(20):
+        now = datetime.now()
         name = (
-            f"run-{format_dir_timestamp(datetime.now())}-{random_suffix()}"
+            f"run-{now:%Y%m%d-%H%M%S}-{now.microsecond // 1_000:03d}-{secrets.token_hex(3)}"
             f"-n{config.topology.num_nodes}-D{config.gossipsub.D}"
         )
         candidate = output_dir / name
@@ -393,6 +385,15 @@ def _create_run_dir(output_dir: Path, config: SimConfig) -> Path:
         except FileExistsError:
             continue
     raise RuntimeError("could not create a unique run directory after 20 attempts")
+
+
+def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp_path, path)
 
 
 def prepare_run_dir(config: SimConfig, output_dir: Path) -> Path:
@@ -406,7 +407,7 @@ def prepare_run_dir(config: SimConfig, output_dir: Path) -> Path:
     run_dir = _create_run_dir(output_dir, config)
     topology.save(run_dir / "topology.json")
     schedule_path = str((run_dir / "schedule.json").resolve())
-    write_json_atomic(run_dir / "schedule.json", doc)
+    _write_json_atomic(run_dir / "schedule.json", doc)
     with open(run_dir / "config.yaml", "w") as f:
         yaml.dump(config.model_dump(), f, default_flow_style=False, sort_keys=False)
     write_shadow_config(
@@ -461,7 +462,7 @@ def run_simnet(run_dir: Path) -> Path:
     params = _simnet_params(run_dir)
     csv_path = Path(params["csv"])
     params_path = run_dir / "simnet_params.json"
-    write_json_atomic(params_path, params)
+    _write_json_atomic(params_path, params)
 
     env = {**os.environ, "SIMRUN_PARAMS": str(params_path.resolve())}
     cmd = ["go", "test", "-tags", "simnetrun", "-run", "TestRun",
@@ -517,9 +518,12 @@ def run_comparison(config: SimConfig, output_dir: Path) -> dict[str, Any]:
     # attestations are disabled — schedule.json still exists (for the proposer schedule),
     # but no attestation traffic was emitted, so coverage would be a spurious all-missing.
     attest_on = config.attestation is not None and config.attestation.enabled
-    subscribers = check_arrivals.load_committee(run_dir) if attest_on else None
-    if subscribers is not None:
+    if attest_on:
         schedule_data = json.loads((run_dir / "schedule.json").read_text())
+        subscribers = {
+            subnet: set(members)
+            for subnet, members in enumerate(schedule_data["subnet_subscribers"])
+        }
         shadow_att = check_arrivals.analyze_attestations(pubs, arrs, subscribers)
         simnet_att = check_arrivals.analyze_attestations_csv(csv_path, schedule_data)
         comparison["attestations"] = {
@@ -546,8 +550,8 @@ def run_comparison(config: SimConfig, output_dir: Path) -> dict[str, Any]:
         simnet_col = check_arrivals.analyze_columns_csv(csv_path, schedule_data)
         comparison["columns"] = {
             "expected": shadow_col.expected,
-            "shadow": _col_summary(shadow_col),
-            "simnet": _col_summary(simnet_col),
+            "shadow": _agg_summary(shadow_col),
+            "simnet": _agg_summary(simnet_col),
         }
 
     # Sync-committee phase: per-subnet message coverage/no-leak + fraction-voted-head, and the
@@ -574,9 +578,8 @@ def run_comparison(config: SimConfig, output_dir: Path) -> dict[str, Any]:
 
     # ePBS PTC votes: global coverage + the payload-present fraction (AttestResult shape;
     # its fraction_voted_block field carries payload_present).
-    schedule_path = run_dir / "schedule.json"
-    if config.epbs.enabled and schedule_path.exists():
-        schedule_data = json.loads(schedule_path.read_text())
+    if config.epbs.enabled:
+        schedule_data = json.loads((run_dir / "schedule.json").read_text())
         if schedule_data["slots"] and schedule_data["slots"][0].get("ptc_voters"):
             shadow_pv = check_arrivals.analyze_ptc_votes(pubs, arrs, schedule_data)
             simnet_pv = check_arrivals.analyze_ptc_votes_csv(csv_path, schedule_data)
@@ -628,25 +631,13 @@ def run_comparison(config: SimConfig, output_dir: Path) -> dict[str, Any]:
             raise RuntimeError("proposer guard failed: " + "; ".join(problems))
         comparison["proposers_are_supernodes"] = True
 
-    write_json_atomic(run_dir / "compare.json", comparison)
+    _write_json_atomic(run_dir / "compare.json", comparison)
     return comparison
 
 
-def _agg_summary(res: check_arrivals.AggregateResult) -> dict[str, Any]:
-    """One backend's aggregate result as a compare.json sub-dict."""
-    return {
-        "arrivals": res.arrivals,
-        "expected": res.expected,
-        "published": res.published,
-        "missing": len(res.missing),
-        "leaked": len(res.leaked),
-        "duplicates": len(res.duplicates),
-        "cdf_ms": check_arrivals.cdf(res.delays_ms),
-    }
-
-
-def _col_summary(res: check_arrivals.ColumnResult) -> dict[str, Any]:
-    """One backend's column result as a compare.json sub-dict."""
+def _agg_summary(
+    res: check_arrivals.AggregateResult | check_arrivals.ColumnResult,
+) -> dict[str, Any]:
     return {
         "arrivals": res.arrivals,
         "expected": res.expected,

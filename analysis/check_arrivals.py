@@ -25,13 +25,13 @@ payload-lag metric is the per-(node, slot) gap between their first arrivals. PTC
 publisher) carry the payload-present bool — the headline is the fraction that saw the
 payload (and their custody columns) by the PTC deadline.
 
-Usage: python analysis/check_arrivals.py <run-dir> [--raw | --parquet DIR]
+Usage: python analysis/check_arrivals.py <run-dir> [--raw]
 
 The default is the DuckDB fast path over the parquet event tables written by
-analysis/to_parquet.py (<run-dir>/parquet, converted from the slog logs on first use;
---parquet DIR points at tables elsewhere) — minutes faster on big runs. --raw re-parses
-the raw slog text instead. This module itself stays stdlib-only: it is the REFERENCE
-implementation the parquet path (analysis/duck_report.py) is equivalence-tested against.
+analysis/to_parquet.py (<run-dir>/parquet, converted from the slog logs on first use) —
+minutes faster on big runs. --raw re-parses the raw slog text instead. This module itself
+stays stdlib-only: it is the REFERENCE implementation the parquet path
+(analysis/duck_report.py) is equivalence-tested against.
 
 Output: the human summary on stdout AND the full machine-readable report in
 <run-dir>/analysis.json — per-kind and per-slot CDFs (fine percentile grid), both loss
@@ -960,61 +960,6 @@ def analyze_finality_aggregates_csv(path: Path, schedule_data: dict) -> Aggregat
     return _aggregate_result(published, n, counts, received, delays_ms)
 
 
-def load_committee(run_dir: Path) -> dict[int, set[int]] | None:
-    """Subscriber sets keyed by subnet (stable for the run) from schedule.json, or None
-    if absent (a block-only run)."""
-    path = run_dir / "schedule.json"
-    if not path.exists():
-        return None
-    data = json.loads(path.read_text())
-    return {subnet: set(members) for subnet, members in enumerate(data["subnet_subscribers"])}
-
-
-def load_column_subscribers(run_dir: Path) -> dict[int, set[int]] | None:
-    """Custodier sets keyed by column (stable for the run) from schedule.json's
-    column_subscribers, or None if absent (a run without the data-columns phase)."""
-    path = run_dir / "schedule.json"
-    if not path.exists():
-        return None
-    cols = json.loads(path.read_text()).get("column_subscribers")
-    if cols is None:
-        return None
-    return {col: set(members) for col, members in enumerate(cols)}
-
-
-def load_sync_subscribers(run_dir: Path) -> dict[int, set[int]] | None:
-    """Sync-committee member sets keyed by subnet (stable for the run) from schedule.json's
-    sync_subscribers, or None if absent (a run without the sync phase)."""
-    path = run_dir / "schedule.json"
-    if not path.exists():
-        return None
-    subs = json.loads(path.read_text()).get("sync_subscribers")
-    if subs is None:
-        return None
-    return {i: set(members) for i, members in enumerate(subs)}
-
-
-def load_finality_subscribers(run_dir: Path) -> dict[int, set[int]] | None:
-    """Finality-subnet member sets keyed by subnet (the stable subscribe sets of the run) from
-    schedule.json's finality_subscribers, or None if absent (a run without decoupled consensus)."""
-    path = run_dir / "schedule.json"
-    if not path.exists():
-        return None
-    subs = json.loads(path.read_text()).get("finality_subscribers")
-    if subs is None:
-        return None
-    return {i: set(members) for i, members in enumerate(subs)}
-
-
-def load_finality_rounds(run_dir: Path) -> list[int] | None:
-    """finality_round_of (validator → round, the per-AC-slot segregation draw) from
-    schedule.json, or None when the run is not segregated — the variant detector."""
-    path = run_dir / "schedule.json"
-    if not path.exists():
-        return None
-    return json.loads(path.read_text()).get("finality_round_of")
-
-
 def load_proposers(run_dir: Path) -> list[int] | None:
     """Per-slot block proposer (a supernode) from schedule.json, or None (block-only run)."""
     path = run_dir / "schedule.json"
@@ -1423,17 +1368,8 @@ def main(argv: list[str]) -> int:
         help="re-parse the raw slog text (the stdlib reference path) instead of the "
         "parquet event tables",
     )
-    parser.add_argument(
-        "--parquet",
-        default=None,
-        metavar="DIR",
-        help="parquet event tables to analyze (default <run-dir>/parquet, converted from "
-        "the slog logs on first use; see analysis/to_parquet.py)",
-    )
     args = parser.parse_args(argv[1:])
     if args.raw:
-        if args.parquet is not None:
-            parser.error("--raw and --parquet are mutually exclusive")
         report = build_report(args.run_dir)
         return 0 if report["result"] == "OK" else 1
     try:
@@ -1441,12 +1377,10 @@ def main(argv: list[str]) -> int:
     except ImportError:  # invoked as a script: the repo root is not on sys.path
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
         from analysis import duck_report, to_parquet
-    parquet_dir = Path(args.parquet) if args.parquet else args.run_dir / "parquet"
+    parquet_dir = args.run_dir / "parquet"
     tables = [parquet_dir / "arrivals.parquet", parquet_dir / "publishes.parquet",
               parquet_dir / "meta.json"]
     if not all(p.exists() for p in tables):
-        if args.parquet:  # an explicit DIR is never converted into — fail loudly
-            parser.error(f"no parquet event tables in {parquet_dir}")
         to_parquet.convert(args.run_dir)  # first use: build them from the slog logs
     report = duck_report.build_report(args.run_dir, parquet_dir)
     return 0 if report["result"] == "OK" else 1

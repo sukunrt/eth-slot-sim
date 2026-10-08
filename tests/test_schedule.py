@@ -131,15 +131,6 @@ def test_proposers_fall_back_to_cyclic_without_supernodes():
     assert [s.proposer for s in schedule.generate(p, supers=[]).slots] == want
 
 
-def test_params_from_v_fills_the_mainnet_formula():
-    # C = min(64, V/4096); s_c = (V/32)/C.
-    p = schedule.params_from_v(v=4096, n=64)
-    assert p.c == 1 and p.sc == 128
-    big = schedule.params_from_v(v=64 * 4096, n=1000)  # 262144 validators
-    assert big.c == 64 and big.sc == (big.v // 32) // 64
-    assert big.c * big.sc <= big.v
-
-
 # --- aggregators (the t≈8s phase) ---------------------------------------------
 #
 # An aggregator is, for now, a node drawn from its schedule's subnet subscribers

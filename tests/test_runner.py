@@ -21,7 +21,7 @@ def _toy_topology() -> topology.Topology:
         topology.Edge(1, 2, 20), topology.Edge(2, 1, 20),
         topology.Edge(2, 0, 30), topology.Edge(0, 2, 30),
     ]
-    return topology.Topology(nodes=nodes, edges=edges, fanout_nodes=set())
+    return topology.Topology(nodes=nodes, edges=edges)
 
 
 def test_compute_peer_lists():

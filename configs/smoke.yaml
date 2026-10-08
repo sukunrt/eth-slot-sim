@@ -3,7 +3,6 @@
 topology:
   num_nodes: 25
   degree: 8
-  type: random
   seed: 42
   super_node_fraction: 0.1
   latency_multiple: 1.0

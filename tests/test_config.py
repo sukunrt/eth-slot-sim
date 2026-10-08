@@ -17,7 +17,6 @@ def test_load_minimal(tmp_path):
     cfg = config.load_config(p)
     assert cfg.topology.num_nodes == 12
     assert cfg.topology.degree == 4
-    assert cfg.topology.type == "random"  # default
     assert cfg.num_slots == 3
     assert cfg.block_size == 65536
     assert cfg.slot_duration_seconds == 12  # default

@@ -6,8 +6,6 @@ subnet's subscribers and nobody else (missing/leaked/duplicate all fail).
 
 import json
 
-import pytest
-
 from analysis import check_arrivals as ca
 
 MS = 1_000_000  # ns per ms
@@ -190,7 +188,7 @@ def _garr(node, slot, subnet, aggregator, t_ms):
     )
 
 
-def _committee_agg(n, aggregators, subnet_of=None):
+def _committee_agg(n, aggregators):
     c = len(aggregators)
     return {
         "params": {"n": n},
@@ -198,19 +196,10 @@ def _committee_agg(n, aggregators, subnet_of=None):
         "slots": [{
             "slot": 0,
             "committees": [[] for _ in range(c)],
-            "subnet_of": subnet_of if subnet_of is not None else list(range(c)),
+            "subnet_of": list(range(c)),
             "aggregators": aggregators,
         }],
     }
-
-
-def _agg_arrivals(slot, subnet, aggregators, n, t_ms=900):
-    # Each aggregator's aggregate reaches every node except itself.
-    return [
-        _garr(node, slot, subnet, agg, t_ms)
-        for agg in aggregators
-        for node in set(range(n)) - {agg}
-    ]
 
 
 def test_aggregate_detects_duplicate():
@@ -298,51 +287,6 @@ def test_analyze_columns_csv_detects_missing_and_leak(tmp_path):
     assert res.missing == [(2, 0, 0, 0)]
     assert res.leaked == [(9, 0, 0, 0)]
     assert not res.ok
-
-
-_LOADER_CASES = [
-    pytest.param(
-        '{"subnet_subscribers": [], "num_columns": 2, '
-        '"column_subscribers": [[0,1,2],[0,3]], '
-        '"slots": [{"slot":0,"committees":[],"subnet_of":[],"proposer":0}]}',
-        ca.load_column_subscribers,
-        {0: {0, 1, 2}, 1: {0, 3}},
-        id="column_subscribers",
-    ),
-    pytest.param(
-        '{"subnet_subscribers": [], "sync_subscribers": [[0,2],[1,3]], '
-        '"slots": [{"slot":0,"committees":[],"subnet_of":[]}]}',
-        ca.load_sync_subscribers,
-        {0: {0, 2}, 1: {1, 3}},
-        id="sync_subscribers",
-    ),
-    pytest.param(
-        '{"subnet_subscribers": [], "finality_subscribers": [[0,2],[1,3]], '
-        '"slots": [{"slot":0,"committees":[],"subnet_of":[]}]}',
-        ca.load_finality_subscribers,
-        {0: {0, 2}, 1: {1, 3}},
-        id="finality_subscribers",
-    ),
-    pytest.param(
-        '{"subnet_subscribers": [], "finality_round_of": [0, 1, 0], "slots": []}',
-        ca.load_finality_rounds,
-        [0, 1, 0],
-        id="finality_rounds",
-    ),
-]
-
-
-@pytest.mark.parametrize("body,loader,want", _LOADER_CASES)
-def test_loader_reads_its_key(tmp_path, body, loader, want):
-    (tmp_path / "schedule.json").write_text(body)
-    assert loader(tmp_path) == want
-
-
-@pytest.mark.parametrize("loader", [row.values[1] for row in _LOADER_CASES],
-                         ids=[row.id for row in _LOADER_CASES])
-def test_loader_none_without_its_key(tmp_path, loader):
-    (tmp_path / "schedule.json").write_text('{"subnet_subscribers": [], "slots": []}')
-    assert loader(tmp_path) is None
 
 
 # --- sync messages (kind=5, per-subnet, the member in the attester field) -------
