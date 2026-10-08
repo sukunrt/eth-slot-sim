@@ -11,7 +11,7 @@ import (
 	"github.com/ethp2p/slot-sim/schedule"
 )
 
-// M6: a sized full run with a SPARSE base graph (peersP well below a subnet's subscriber
+// A sized full run with a SPARSE base graph (peersP well below a subnet's subscriber
 // count), so a publisher is not directly connected to all of its subnet's subscribers and
 // genuinely depends on dialing a couple and letting the subnet mesh relay. Every published
 // attestation must still reach exactly its subnet's subscribers (minus the publisher) and
@@ -34,7 +34,7 @@ func TestFullRunCoverageNoLeakage(t *testing.T) {
 	})
 }
 
-// M6 k>1: a node holding two of the slot's attesters on one subnet emits two distinct
+// k>1: a node holding two of the slot's attesters on one subnet emits two distinct
 // attestations, each fully disseminated to that subnet's subscribers.
 func TestFullRunKGreaterThanOne(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -71,7 +71,7 @@ func TestFullRunKGreaterThanOne(t *testing.T) {
 	})
 }
 
-// M6 determinism: the same seed in two fresh bubbles yields the same arrival identity set
+// Determinism: the same seed in two fresh bubbles yields the same arrival identity set
 // (who received which attestation, with which vote). Delays vary with gossipsub's
 // non-seeded mesh selection, so only identities are compared.
 func TestFullRunDeterministic(t *testing.T) {

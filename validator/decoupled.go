@@ -43,7 +43,7 @@ func FinalityVoteTopic(i int) string {
 // FinalityAggregateSize is the target marshaled size of one finality aggregate: the fixed envelope
 // plus a ceil(vps/8) aggregation bitfield over the subnet's voting population vps. At vps=25 000
 // (mainnet) it is 3 453 B; the shared sizedFiller's 2-byte varint holds while the payload stays
-// < 16 384 B (vps ≲ 128 000). Beyond that, size the payload directly like makeBlock (the §15 caveat).
+// < 16 384 B (vps ≲ 128 000). Beyond that, size the payload directly like makeBlock.
 func FinalityAggregateSize(vps int) int {
 	return FinalityAggregateBase + (vps+7)/8
 }

@@ -223,7 +223,7 @@ func TestSegregatedRoundAggregatePreJoin(t *testing.T) {
 // A host aggregating the SAME subnet in consecutive rounds keeps the subscription across the
 // boundary: round s's teardown (its aggregation deadline) overlaps round s+1's live pre-join,
 // and dropFinality's sparing must not drop what the next round still lists — under segregation
-// this overlap happens every slot, so it is pinned explicitly (spec §12).
+// this overlap happens every slot, so it is pinned explicitly.
 func TestSegregatedConsecutiveRoundsSameSubnetKeepsSubscription(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")

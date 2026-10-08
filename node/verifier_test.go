@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// M3: the batched verifier ported from ../batched-attestation-sim — it models the t≈4s
+// The batched verifier ported from ../batched-attestation-sim — it models the t≈4s
 // attestation flood as a single-server (M/D/1) CPU queue on the per-hop path. The test
 // suite IS the component spec; ported to stdlib asserts (the repo is testify-free).
 
@@ -246,7 +246,7 @@ func TestVerifierStopDrainsPastCap(t *testing.T) {
 	})
 }
 
-// The integration inequality (§8.4): a batch's release delay grows with the number of
+// The integration inequality: a batch's release delay grows with the number of
 // attestations in it (base + k·perItem), proving the CPU queue is on the path.
 func TestVerifierBatchDelayGrowsWithK(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

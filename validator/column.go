@@ -13,7 +13,7 @@ import (
 const ColumnTopicPrefix = "/eth2/00000000/data_column_sidecar_"
 
 // DefaultBlobs is the blob count B a column erasure-codes when the run sets none; B sets the
-// column's wire size (slot-messages.md §5). 6 ⇒ ~12.9 KiB; the blob-count roadmap (9 → 72)
+// column's wire size. 6 ⇒ ~12.9 KiB; the blob-count roadmap (9 → 72)
 // grows columns to ~151 KiB.
 const DefaultBlobs = 6
 

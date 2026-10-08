@@ -7,7 +7,7 @@ import (
 
 // emitDecision is the load-bearing rule of the block→attestation coupling, tested here
 // purely (no network, no clock): given whether/when the block was processed and the
-// deadline, it returns when to emit and whether to vote for the block. §8.3-A.
+// deadline, it returns when to emit and whether to vote for the block.
 func TestEmitDecision(t *testing.T) {
 	base := time.Unix(1000, 0)
 	deadline := base.Add(4 * time.Second)

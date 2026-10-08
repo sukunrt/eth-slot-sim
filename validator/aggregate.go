@@ -11,7 +11,7 @@ import (
 const AggregateTopic = "/eth2/00000000/beacon_aggregate_and_proof/ssz_snappy"
 
 // AggregateSize is the target marshaled size of one aggregate (SignedAggregateAndProof,
-// ~505 B at s_c=512; slot-messages.md §5). Only that the flood carries a realistic
+// ~505 B at s_c=512). Only that the flood carries a realistic
 // per-message size is load-bearing, so the filler lands close, not exact.
 const AggregateSize = 505
 

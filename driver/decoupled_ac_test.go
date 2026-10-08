@@ -16,7 +16,7 @@ import (
 // vote: a full-custody proposer (node 0, outside the voter set) originating every column, the given
 // AC voters (one validator each, val == node, for clean flip arithmetic), all custodying every
 // column so the DA gate is exercised. Finality membership is omitted — this fixture tests only the
-// AC vote (M3).
+// AC vote.
 func decoupledACAssignment(n int, voters []int, numColumns int) *schedule.Assignment {
 	acVoters := make([]schedule.AttesterRef, len(voters))
 	for i, nd := range voters {

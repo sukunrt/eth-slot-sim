@@ -4,7 +4,7 @@ package block;
 
 option go_package = "github.com/ethp2p/slot-sim/pb";
 
-// The partial-message transport's wire split (partial-attestation-spec.md §2): one committee
+// The partial-message transport's wire split: one committee
 // member's attestation is (attestation_data, position, signature); attestations sharing
 // attestation_data batch into one BatchedAttestation — the data sent once per batch, ~97 B
 // marginal per extra vote instead of a full classic message. The transport treats

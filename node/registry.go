@@ -21,7 +21,7 @@ type Identity struct {
 	Slot, Subnet, Attester, Origin int
 }
 
-// verifyClass names the validation-as-sleep queue a topic's messages route through (§8.1):
+// verifyClass names the validation-as-sleep queue a topic's messages route through:
 // the block's fixed per-hop delay, the width-P column verifier, or a batched single-server
 // flood queue ("one CPU per flood"). Batch classes map 1:1 onto Node.verifiers keys: the
 // present-day t≈4s/t≈8s floods share "consensus" (as today), while the decoupled floods each
@@ -48,7 +48,7 @@ type descriptor struct {
 	class  verifyClass // never "" (validated at init)
 	decode func(data []byte) (obj any, id Identity, origin int, err error)
 	// partial marks the kinds the partial-message transport can carry (the attestation-class
-	// floods; partial-attestation-spec.md). Static capability only — whether a run USES the
+	// floods). Static capability only — whether a run USES the
 	// transport is per-node (Node.Partial), since the registry is process-global.
 	partial bool
 }

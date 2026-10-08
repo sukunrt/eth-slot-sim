@@ -84,7 +84,7 @@ func TestExactTopicBeatsPrefix(t *testing.T) {
 }
 
 // partialKindFor resolves a topic to its partial-kind facts — only the two partial-capable
-// prefix families match (partial-attestation-spec.md §0: everything else stays classic), and
+// prefix families match (everything else stays classic), and
 // the subnet parses out of the topic name.
 func TestPartialKindFor(t *testing.T) {
 	if kind, subnet, ok := partialKindFor(validator.AttestationTopic(7)); !ok ||

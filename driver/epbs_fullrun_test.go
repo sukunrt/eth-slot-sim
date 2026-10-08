@@ -53,7 +53,7 @@ func assertKindCDFs(t *testing.T, rec *metrics.Recorder, slot int, kinds map[str
 	}
 }
 
-// The decoupled full run under ePBS: the M6 assignment plus a 2-member PTC draw. All floods
+// The decoupled full run under ePBS: the sized assignment plus a 2-member PTC draw. All floods
 // run together — consensus block, payload + columns, the AC vote (gating on the consensus
 // block alone), finality votes/aggregates on the finality clock, and the PTC vote (payload
 // + full custody land well before the 9s deadline, so every member votes present).
@@ -94,7 +94,7 @@ func TestEPBSDecoupledFullRunOutputs(t *testing.T) {
 	})
 }
 
-// The coupled full run under ePBS: the M6 sparse-graph attestation assignment plus a
+// The coupled full run under ePBS: the sparse-graph attestation assignment plus a
 // 2-member PTC draw. Attestation coverage holds unchanged over the split block send, every
 // attester votes block off the consensus block alone, and (no columns here) the PTC gate
 // reduces to payload-seen. Race-skipped (the flood overflows TSan's epoch).

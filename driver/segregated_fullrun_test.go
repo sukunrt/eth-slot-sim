@@ -14,7 +14,7 @@ import (
 	"github.com/ethp2p/slot-sim/schedule"
 )
 
-// sizedSegregatedAssignment is sizedDecoupledAssignment's segregation twin (same M6 box: N=16,
+// sizedSegregatedAssignment is sizedDecoupledAssignment's segregation twin (same box: N=16,
 // V=32, ac_vote_size=8, k=2, fs_subnets=2, fs_aggregators=2, num_columns=8, 5 slots), plus the
 // per-validator round draw (so AC slot s carries only round-(s%k) votes) and the aggregator draw
 // moved to EVERY slot. The test asserts the seed avoids the degenerate shapes (empty cells, no

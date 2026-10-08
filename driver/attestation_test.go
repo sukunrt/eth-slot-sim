@@ -36,7 +36,7 @@ func (t *timeTracer) OnReceive(_ int, id metrics.MsgID, _ time.Time) {
 	t.arrs = append(t.arrs, id)
 }
 
-// M4: a committee of s_c attesters, all subscribed, with NO block processed (the block
+// A committee of s_c attesters, all subscribed, with NO block processed (the block
 // is held from every attester) — isolating firing from the coupling. Each attester
 // emits at the deadline voting prior; every other member receives ⇒ s_c·(s_c−1)
 // arrivals, all published exactly at slotStart + ATTESTATION_DUE.

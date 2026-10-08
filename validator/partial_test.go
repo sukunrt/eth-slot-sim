@@ -9,7 +9,7 @@ import (
 	"github.com/ethp2p/slot-sim/pb"
 )
 
-// The bucket-key property (partial-attestation-spec.md §2): every attester voting the same way
+// The bucket-key property: every attester voting the same way
 // produces byte-identical attestation_data — the bytes ARE the bucket key — and a different
 // vote produces different bytes (the fork buckets).
 func TestMakePartialAttDataDeterministic(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"github.com/ethp2p/slot-sim/node"
 )
 
-// M5 (B): hold the block from exactly one attester and the crossing is forced by
+// Hold the block from exactly one attester and the crossing is forced by
 // construction — that node votes prior, the others vote block, and the fraction is
 // exactly (s_c−1)/s_c. The proposer (node 0) is outside the committee, so nodes 2,3
 // see its block in time while node 1 never processes it.
@@ -41,7 +41,7 @@ func TestCouplingForcedFlip(t *testing.T) {
 	})
 }
 
-// M5 metric/monotonicity: move the deadline across the block-arrival time over the real
+// Metric/monotonicity: move the deadline across the block-arrival time over the real
 // receive path (no suppression). Earlier than the block can arrive ⇒ everyone votes
 // prior (0); well past it ⇒ everyone votes block (1). With the forced-flip's (s_c−1)/s_c
 // in between, the fraction is non-decreasing in the deadline.

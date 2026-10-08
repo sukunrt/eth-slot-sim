@@ -1,9 +1,7 @@
 """Configuration schema for slot-simulation runs.
 
-Covers block dissemination plus the optional attestation phase (the ``attestation:``
-block — committees, subnets, the batched verifier, and the aggregate flood). Partial
-messages are still out of scope. ``extra="forbid"`` rejects unknown keys, so a typo or a
-stale field fails loudly rather than being silently ignored.
+Block dissemination plus the optional phases, one block each. ``extra="forbid"`` rejects
+unknown keys, so a typo or a stale field fails loudly rather than being silently ignored.
 """
 
 from pathlib import Path
@@ -65,7 +63,7 @@ class GossipsubParams(BaseModel):
 
 
 class PartialConfig(BaseModel):
-    """Partial-message transport knobs (partial-attestation-spec.md §9), consulted only when
+    """Partial-message transport knobs, consulted only when
     ``attestation.transport`` is ``partial``. Defaults mirror the draft spec: 20 ms publish
     ticks, forward cap 2·D (0 sentinel), 10 IWANTs per missing position, and the 128 + 96 B
     split of classic's 240 B attestation."""
@@ -82,7 +80,7 @@ class PartialConfig(BaseModel):
 
 class AttestationConfig(BaseModel):
     """Attestation phase knobs. Present ⇒ the run adds the block→attestation response.
-    V, C, s_c are independent (only C·s_c ≤ V); see committee.py."""
+    V, C, s_c are independent (only C·s_c ≤ V)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -116,7 +114,7 @@ class DataColumnsConfig(BaseModel):
     Present+enabled ⇒ the proposer bursts one DataColumnSidecar per column subnet at t=0 and,
     with attestations on, a node votes block only once it has the block AND all its custody
     columns by the deadline. Uniform custody; requires super_node_fraction > 0 and V ≥ N (so
-    every node validates ⇒ custody 8). See data-columns-spec.md."""
+    every node validates ⇒ custody 8)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -138,7 +136,7 @@ class SyncConfig(BaseModel):
     SyncCommitteeMessage voting the head at min(block_seen, attestation_due) — un-gated by data
     availability — and `target_aggregators` per subnet emit a SignedContributionAndProof on a
     global topic at aggregate_due. Reuses the attestation deadlines (so it needs the attestation
-    block present, even with attestations disabled). See sync-committee-spec.md."""
+    block present, even with attestations disabled)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -157,7 +155,7 @@ class DecoupledConsensusConfig(BaseModel):
     out where they aren't members), then fs_aggregators validators per subnet — sampled from the
     whole set — have their host publish a population-scaled aggregate at
     finality_slot_aggregation_fraction% of the finality slot. Reuses the attestation deadline + data
-    columns (the AC gate). See decoupled-consensus-spec.md."""
+    columns (the AC gate)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -171,7 +169,7 @@ class DecoupledConsensusConfig(BaseModel):
     # IGNORED under validator_segregation (round_aggregation_fraction replaces it)
     fc_vote_offset_ms: int = 1000  # offset into the finality slot for the per-validator vote burst;
     # reinterpreted as an offset into the AC slot when segregated
-    # Validator segregation (validator-segregation-spec.md): k round groups, one per AC slot —
+    # Validator segregation: k round groups, one per AC slot —
     # round s % k's validators vote in slot s, and per-slot aggregators publish cell-scaled
     # aggregates at round_aggregation_fraction% of the AC slot (the last 100−f% is the
     # aggregate-dissemination window).
@@ -215,7 +213,7 @@ class SuperTierConfig(BaseModel):
 
 
 class ValidatorDistributionConfig(BaseModel):
-    """Validator→node distribution (the Dist seam; see skewed-validators-spec.md). uniform keeps
+    """Validator→node distribution (the Dist seam). uniform keeps
     v % N with V = attestation.validators (status quo, no schedule.json change). tiered keys off
     the supernode set: regular nodes draw 1..len(weights) keys (weighted), supernodes draw a
     truncated log-normal on [min, max] with the given mean — and V becomes EMERGENT

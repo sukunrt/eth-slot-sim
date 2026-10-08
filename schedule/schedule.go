@@ -33,8 +33,7 @@ type Params struct {
 	// Decoupled-consensus knobs (0 ⇒ phase off). AcVoteSize is the per-slot VRF-selected validator
 	// count voting on the availability chain (one global topic); AcSlotsPerFinalitySlot is k (a
 	// finality slot spans k AC slots); FsSubnets is the node-partitioned finality subnet count;
-	// FsAggregators is the aggregators drawn per finality subnet per finality slot. See
-	// decoupled-consensus-spec.md.
+	// FsAggregators is the aggregators drawn per finality subnet per finality slot.
 	AcVoteSize             int `json:"ac_vote_size,omitempty"`
 	AcSlotsPerFinalitySlot int `json:"ac_slots_per_finality_slot,omitempty"`
 	FsSubnets              int `json:"fs_subnets,omitempty"`
@@ -161,7 +160,7 @@ type Assignment struct {
 	// NumColumns is the column-subnet count; ColumnSubscribers[i] = nodes custodying column
 	// i (the full-custody backbone ∪ the ordinary nodes that drew i); FullCustody = nodes
 	// holding every column. Generated in Python, carried here verbatim (Go never re-derives
-	// the full-custody set — see data-columns-spec.md §3).
+	// the full-custody set).
 	NumColumns        int     `json:"num_columns,omitempty"`
 	ColumnSubscribers [][]int `json:"column_subscribers,omitempty"`
 	FullCustody       []int   `json:"full_custody,omitempty"`
@@ -188,18 +187,17 @@ type Assignment struct {
 	// (an independent uniform draw, stable for the run). ValidatorsPerRoundSubnet[r][i] = the
 	// (round, subnet) cell counts of the two independent draws (Σ_r per subnet =
 	// ValidatorsPerSubnet[i], ΣΣ = V) — they size the cell-scaled round aggregate. Generated in
-	// Python. See validator-segregation-spec.md.
+	// Python.
 	FinalityRoundOf          []int   `json:"finality_round_of,omitempty"`
 	ValidatorsPerRoundSubnet [][]int `json:"validators_per_round_subnet,omitempty"`
-	// ValidatorCounts[node] = hosted-validator count (the Dist seam; see
-	// skewed-validators-spec.md). When present, validator ids are contiguous by node: node i
+	// ValidatorCounts[node] = hosted-validator count (the Dist seam). When present, validator ids are contiguous by node: node i
 	// hosts [Σ counts[:i], Σ counts[:i+1]) and Params.V = Σ counts. Empty ⇒ uniform v % N.
 	// Generated in Python, carried here verbatim.
 	ValidatorCounts []int      `json:"validator_counts,omitempty"`
 	Slots           []SlotPlan `json:"slots"`
 
 	// ranks caches the finality position tables (built once on first use, so the finality
-	// draws must not be mutated afterward) — the partial transport's position space (spec §3).
+	// draws must not be mutated afterward) — the partial transport's position space.
 	ranks finalityRanks
 }
 

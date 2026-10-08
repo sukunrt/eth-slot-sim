@@ -6,11 +6,11 @@ Pure, seeded source of truth for the attestation phase. Two parts:
   on which subnet); and
 - the stable **subnet subscribe set**: for each active subnet, ≥``subscribe_floor`` nodes
   (the receivers/relayers), so every active subnet has a real mesh core. Publishers dial
-  into this set per slot; see att-subnet.md.
+  into this set per slot.
 
 `V`, `C`, `s_c` are independent knobs (only `C·s_c ≤ V`). The result serializes to
 ``schedule.json`` (consumed by both backends + the analysis), so the assignment is
-implemented once, here. Aggregation is out of scope for now.
+implemented once, here.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ class Params:
     # Data-columns phase (num_columns 0 ⇒ off). Uniform custody: every ordinary node holds
     # custody_floor columns (a seeded-random subset); full-custody nodes — F = round(
     # full_custody_fraction · |supers|), a subset of the supernodes — hold all columns and
-    # form the relay backbone. See data-columns-spec.md.
+    # form the relay backbone.
     num_columns: int = 0
     custody_floor: int = 8
     full_custody_fraction: float = 0.5
@@ -46,7 +46,7 @@ class Params:
     per_subnet_floor: int = 0  # optional thin-column backstop (0 = off; the backbone covers it)
     # Sync-committee phase (sync_subnets 0 ⇒ off). Node-based membership: sync_size member nodes
     # (a seeded subset of N), each assigned one of sync_subnets subnets round-robin; per slot,
-    # sync_target_aggregators members per subnet publish a contribution. See sync-committee-spec.md.
+    # sync_target_aggregators members per subnet publish a contribution.
     sync_size: int = 0
     sync_subnets: int = 0
     sync_target_aggregators: int = 16  # TARGET_AGGREGATORS_PER_SYNC_SUBCOMMITTEE; clamped to members
@@ -56,7 +56,7 @@ class Params:
     # partition the VALIDATOR set (finality_subnet_of, one uniform draw per validator), with a
     # stable attestation-style node subscribe set (finality_subscribers: subnets_per_node,
     # subscribe_floor); fs_aggregators validators per
-    # subnet per finality slot, sampled from the entire set. See decoupled-consensus-spec.md.
+    # subnet per finality slot, sampled from the entire set.
     decoupled: bool = False
     ac_vote_size: int = 0
     ac_slots_per_finality_slot: int = 0
@@ -68,9 +68,9 @@ class Params:
     # Validator segregation (requires decoupled): k (= ac_slots_per_finality_slot) also becomes
     # the number of round groups — AC slot s is round s % k, only validators with
     # finality_round_of[v] == s % k vote in it, and fc_aggregators are drawn per AC slot instead
-    # of per finality slot. See validator-segregation-spec.md.
+    # of per finality slot.
     validator_segregation: bool = False
-    # Validator→node distribution (the Dist seam; see skewed-validators-spec.md). "uniform":
+    # Validator→node distribution (the Dist seam). "uniform":
     # validator v → node v % N, no schedule field, V from the v knob — the status quo. "tiered":
     # regular nodes draw count i+1 with regular_weights[i]; supernodes draw a truncated log-normal
     # on [super_min, super_max] with mean super_mean. "explicit": explicit_counts verbatim. Under

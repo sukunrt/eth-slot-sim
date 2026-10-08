@@ -2,7 +2,7 @@ package schedule
 
 import "sync"
 
-// The finality position space (partial-attestation-spec.md §3, locked): a finality vote's wire
+// The finality position space: a finality vote's wire
 // identity on the partial transport is its committee position — the rank of its validator among
 // the ascending validators of its cell. The cell is the subnet's whole per-validator draw in
 // base mode, the (subnet, round) intersection under segregation. Derived purely from

@@ -125,10 +125,9 @@ FINALITY_GROUP_DEGREE = 12
 
 def supernode_ids(num_nodes: int, super_node_fraction: float, seed: int) -> set[int]:
     """The node ids that get supernode (1024/1024 Mbit) bandwidth — a pure, seeded function
-    so the committee proposer schedule (committee.py) and the topology bandwidth agree on
-    exactly the same set. Node 0 is always a supernode when the fraction is on (it is the
-    block builder); every other node is an independent draw. Empty when the fraction is ~0
-    (node 0 is then a 25/50 block builder)."""
+    so the proposer schedule and the topology bandwidth agree on exactly the same set. Node 0
+    is always a supernode when the fraction is on; every other node is an independent draw.
+    Empty when the fraction is ~0."""
     if super_node_fraction <= 0.0001:
         return set()
     rng = random.Random(seed * 1_000_003 + _SUPER_STREAM)

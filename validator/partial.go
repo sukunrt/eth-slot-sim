@@ -8,7 +8,7 @@ import (
 	"github.com/ethp2p/slot-sim/pb"
 )
 
-// Partial-transport size knobs (partial-attestation-spec.md §2). Classic's 240 B attestation
+// Partial-transport size knobs. Classic's 240 B attestation
 // splits consistently by construction: 128 (data) + 96 (sig) + identity overhead ≈ 240.
 const (
 	// PartialAttDataSize is the default marshaled size of one PartialAttData (≈ a real

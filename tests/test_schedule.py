@@ -474,7 +474,7 @@ def test_aggregators_seeded_vary_across_slots():
     assert len(set(per_slot)) > 1, "aggregators should be re-drawn per slot"
 
 
-# --- validator distribution (the Dist seam; skewed-validators-spec.md) ----------
+# --- validator distribution (the Dist seam) ----------
 #
 # tiered/explicit replace the uniform v % N map: per-node counts ride schedule.json
 # (validator_counts), validator ids are contiguous by node, and V is emergent (Σ counts).

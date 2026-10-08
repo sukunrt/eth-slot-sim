@@ -25,7 +25,7 @@ import (
 )
 
 // defaultBatchWindow is the attestation verifier's batch window when unset; it must
-// be > 0 so the verifier's idle timer parks (a zero window busy-spins, §8.1).
+// be > 0 so the verifier's idle timer parks (a zero window busy-spins).
 const defaultBatchWindow = 50 * time.Millisecond
 
 // Kind tags a received, decoded message so a Driver can dispatch on it without
@@ -87,7 +87,7 @@ type Node struct {
 	ColVerifyParallelism int
 
 	// Partial switches the attestation-class floods (standard attestations + finality votes)
-	// to the gossipsub partial-messages transport (partial-attestation-spec.md). Nil ⇒ classic.
+	// to the gossipsub partial-messages transport. Nil ⇒ classic.
 	// Set before Start; the Resolver before JoinTopics.
 	Partial *PartialOpts
 

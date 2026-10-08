@@ -27,7 +27,7 @@ func arrivalKeys(rec *metrics.Recorder, kind node.Kind) []string {
 	return keys
 }
 
-// The headline invariant (partial-attestation-spec.md §8): a classic and a partial run on ONE
+// The headline invariant: a classic and a partial run on ONE
 // schedule produce set-equal attestation arrival identity sets — same coverage, same
 // identities, transport-independent metrics. The partial run additionally passes the absolute
 // exact-coverage check (subscribers minus publisher, no dup, no leak).

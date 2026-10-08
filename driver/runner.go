@@ -18,8 +18,8 @@ import (
 // schedule means block-only. When set, the runner emits AC votes (column-gated, on one global
 // topic) in place of attestations, and — every K AC slots — finality votes + a population-scaled
 // aggregate; attestation/sync emit is suppressed. The AC-vote deadline and Δ_prep reuse the
-// existing due/prep. K/FCVoteOffset/FCAggFraction drive the finality chain (used by M4/M5).
-// Segregated switches the FC paths to per-AC-slot rounds (validator-segregation-spec.md): round
+// existing due/prep. K/FCVoteOffset/FCAggFraction drive the finality chain.
+// Segregated switches the FC paths to per-AC-slot rounds: round
 // s % K's validators vote in slot s (FCVoteOffset now offsets into the AC slot) and per-slot
 // aggregators publish cell-scaled aggregates at RoundAggFraction% of the slot (FCAggFraction is
 // ignored). It must agree with the schedule's shape (Assignment.Segregated) — the binaries
@@ -74,14 +74,14 @@ type NodeRunner struct {
 	seed        uint64        // seeds the per-slot subnet-peer dial choice
 	stablePeers map[int]bool  // the node's long-lived peers (so we know which dials are extra)
 
-	// Decoupled finality-chain knobs (set when decoupled; consumed by the FC paths, M4/M5).
+	// Decoupled finality-chain knobs (set when decoupled).
 	finalityRoundSize int           // ac_slots_per_finality_slot (k: AC slots per finality slot)
 	fcVoteOffset      time.Duration // offset into the finality slot (AC slot when segregated) for the FC vote burst
 	fcAggFraction     int           // % of the finality slot when FC aggregates publish (base mode)
 	segregated        bool          // per-AC-slot finality rounds (validator segregation)
 	roundAggFraction  int           // % of the AC slot when round aggregates publish (segregated)
 
-	// Partial transport (partial-attestation-spec.md; off ⇒ classic). The emit paths swap
+	// Partial transport (off ⇒ classic). The emit paths swap
 	// Publish for manager calls; everything else (timing, coupling, warmup, OnPublish) stays.
 	partial     bool
 	attDataSize int // marshaled attestation_data bytes per bucket
@@ -356,7 +356,7 @@ func (r *NodeRunner) Prepare() {
 	}
 	if r.sync {
 		// Every node downloads all contributions (the global topic, like aggregates); a member
-		// also meshes its one sync subnet (no backbone, no per-slot dial — see sync-committee-spec).
+		// also meshes its one sync subnet (no backbone, no per-slot dial).
 		if err := r.nd.Subscribe(validator.SyncContributionTopic); err != nil {
 			slog.Error("subscribe sync contribution topic failed", "node", r.num, "err", err)
 		}

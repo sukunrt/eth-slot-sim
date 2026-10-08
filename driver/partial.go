@@ -10,7 +10,7 @@ import (
 )
 
 // PartialParams switches the attestation-class floods (standard attestations + finality votes
-// when decoupled) to the partial-message transport (partial-attestation-spec.md §9); nil ⇒
+// when decoupled) to the partial-message transport; nil ⇒
 // classic. It is a transport, not a phase: it requires the attestation phase or decoupled
 // consensus to be on. Zero fields take the spec defaults.
 type PartialParams struct {

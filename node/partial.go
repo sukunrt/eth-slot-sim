@@ -22,8 +22,8 @@ import (
 	"github.com/ethp2p/slot-sim/pb"
 )
 
-// This file is the partial-message transport for the attestation-class floods
-// (partial-attestation-spec.md), a port of batched-attestation-sim's partialAttestationManager
+// This file is the partial-message transport for the attestation-class floods,
+// a port of batched-attestation-sim's partialAttestationManager
 // generalized to this repo's per-kind registry: one manager per node owns every partial-kind
 // topic, with the committee width and identity resolution supplied per (kind, subnet, group)
 // by the driver-injected resolver. The unit is one committee member's vote, identified on the

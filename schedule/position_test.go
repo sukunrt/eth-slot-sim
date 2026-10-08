@@ -6,7 +6,7 @@ import (
 )
 
 // AttestDuties carries each seat's committee position through to the duty — the partial
-// transport's wire identity (partial-attestation-spec.md §3): Position == AttesterRef.Position.
+// transport's wire identity: Position == AttesterRef.Position.
 func TestAttestDutiesCarryPosition(t *testing.T) {
 	a := &Assignment{
 		Params: Params{N: 4, V: 8, C: 2, Sc: 2, NumSlots: 1},
@@ -27,7 +27,7 @@ func TestAttestDutiesCarryPosition(t *testing.T) {
 	}
 }
 
-// The finality rank (spec §3, locked): position(val) = rank of val among the ascending
+// The finality rank: position(val) = rank of val among the ascending
 // validators of its subnet cell. Bijective per cell (val→position→val round-trips), cell sizes
 // equal the carried ValidatorsPerSubnet, and the group key is ignored in base mode.
 func TestFinalityRankBase(t *testing.T) {
@@ -114,7 +114,7 @@ func TestFinalityRankSegregated(t *testing.T) {
 	}
 }
 
-// HostOf is the hosting rule the partial transport's identity resolver uses (spec §6):
+// HostOf is the hosting rule the partial transport's identity resolver uses:
 // contiguous ValidatorCounts ranges when present, else uniform val % N.
 func TestHostOf(t *testing.T) {
 	a := &Assignment{Params: Params{N: 3, V: 6}}
