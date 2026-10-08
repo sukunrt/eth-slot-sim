@@ -94,14 +94,10 @@ def test_equivalence_epbs_kinds(tmp_path, capsys):
         _pub(11, 1, -1, -1, 0, 12_700),
         _arr(1, 11, 1, -1, -1, 0, 13_200),
         _arr(2, 11, 1, -1, -1, 0, 13_300),
-        # a legacy block publish alongside (mixed run): keeps the blocks section non-zero
-        _pub(1, 0, -1, -1, 0, 0),
-        _arr(1, 1, 0, -1, -1, 0, 500),
-        _arr(2, 1, 0, -1, -1, 0, 600),
     ]
     raw = _assert_equivalent(_write_run(tmp_path, 3, lines), capsys)
     kinds = raw["kinds"]
-    assert set(kinds) == {"blocks", "consensus_blocks", "execution_payloads"}
+    assert set(kinds) == {"consensus_blocks", "execution_payloads"}
     assert kinds["consensus_blocks"]["missing"] == 1
     assert kinds["execution_payloads"]["missing"] == 0
     assert kinds["execution_payloads"]["duplicates"] == 1
@@ -301,8 +297,7 @@ def test_equivalence_ptc_votes(tmp_path, capsys):
     run = _write_run(tmp_path, 4, lines, schedule=_epbs_ptc_schedule(), supernodes={0})
     raw = _assert_equivalent(run, capsys)
     kinds = raw["kinds"]
-    assert set(kinds) == {"blocks", "consensus_blocks", "execution_payloads", "ptc_votes",
-                          "attestations"}
+    assert set(kinds) == {"consensus_blocks", "execution_payloads", "ptc_votes", "attestations"}
     ptc = kinds["ptc_votes"]
     assert ptc["published"] == 3 and ptc["expected"] == 9
     assert ptc["missing"] == 4 and ptc["duplicates"] == 1  # val 3's 3 receivers + val 2's one

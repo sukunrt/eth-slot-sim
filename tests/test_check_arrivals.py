@@ -133,6 +133,13 @@ def test_check_proposers_flags_origin_off_schedule():
     assert len(bad) == 1 and "slot 1" in bad[0]
 
 
+def test_block_origins_include_the_consensus_block():
+    pubs = {(ca.BLOCK_KIND, 0, -1, -1, 2): (0, True),
+            (ca.CONSENSUS_BLOCK_KIND, 1, -1, -1, 3): (0, True),
+            (ca.EXECUTION_PAYLOAD_KIND, 1, -1, -1, 4): (0, True)}
+    assert ca.block_origins(pubs) == {0: 2, 1: 3}
+
+
 def test_load_proposers_and_supernodes(tmp_path):
     (tmp_path / "schedule.json").write_text(
         '{"subnet_subscribers": [], "slots": ['

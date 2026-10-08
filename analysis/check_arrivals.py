@@ -1033,8 +1033,8 @@ def load_supernodes(run_dir: Path) -> set[int] | None:
 
 
 def block_origins(pubs: dict[PubKey, tuple[int, bool]]) -> dict[int, int]:
-    """slot -> publishing node for each block publish (the Shadow event path)."""
-    return {s: o for (k, s, _sub, _a, o) in pubs if k == BLOCK_KIND}
+    """slot -> publishing node for each block (or ePBS consensus block) publish."""
+    return {s: o for (k, s, _sub, _a, o) in pubs if k in (BLOCK_KIND, CONSENSUS_BLOCK_KIND)}
 
 
 def check_proposers(
@@ -1257,18 +1257,19 @@ def build_report(run_dir: Path) -> dict:
     kinds = report["kinds"]
 
     print(f"nodes: {len(node_nums)}")
-    res = analyze(pubs, arrs, node_nums)
-    ok = res.ok
-    n_blocks = sum(1 for k, *_ in pubs if k == BLOCK_KIND)
-    kinds["blocks"] = _kind_report(
-        "block", "blocks", res, pubs, arrs, BLOCK_KIND, published=n_blocks
-    )
-
-    # ePBS (present when any consensus block was published): both halves are block-shaped
-    # (every node != origin receives once), plus the payload-lag headline — the extra wait
-    # the payload reveal costs each node beyond its consensus-block arrival.
+    ok = True
+    # ePBS (present when any consensus block was published) replaces the block: both halves
+    # are block-shaped (every node != origin receives once), plus the payload-lag headline —
+    # the extra wait the payload reveal costs each node beyond its consensus-block arrival.
     n_cb = sum(1 for k, *_ in pubs if k == CONSENSUS_BLOCK_KIND)
-    if n_cb:
+    if not n_cb:
+        res = analyze(pubs, arrs, node_nums)
+        ok = res.ok
+        n_blocks = sum(1 for k, *_ in pubs if k == BLOCK_KIND)
+        kinds["blocks"] = _kind_report(
+            "block", "blocks", res, pubs, arrs, BLOCK_KIND, published=n_blocks
+        )
+    else:
         cres = analyze(pubs, arrs, node_nums, kind=CONSENSUS_BLOCK_KIND)
         ok = ok and cres.ok
         kinds["consensus_blocks"] = _kind_report(

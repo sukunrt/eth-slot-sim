@@ -507,12 +507,14 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
     report: dict = {"run_dir": str(run_dir), "nodes": len(node_nums), "kinds": {}}
     kinds = report["kinds"]
     print(f"nodes: {len(node_nums)}")
-    blocks = _blocks(con, len(node_nums))
-    ok = blocks["ok"]
-    kinds["blocks"] = blocks
-
-    # ePBS: both halves are block-shaped; the payload-lag headline mirrors the reference.
-    if _pub_count(con, ca.CONSENSUS_BLOCK_KIND):
+    ok = True
+    # ePBS replaces the block: both halves are block-shaped; the payload-lag headline mirrors
+    # the reference.
+    if not _pub_count(con, ca.CONSENSUS_BLOCK_KIND):
+        blocks = _blocks(con, len(node_nums))
+        ok = blocks["ok"]
+        kinds["blocks"] = blocks
+    else:
         rep = _blocks(con, len(node_nums), ca.CONSENSUS_BLOCK_KIND,
                       "consensus block", "consensus blocks")
         ok = ok and rep["ok"]
@@ -654,7 +656,8 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
     if proposers is not None and supernodes is not None:
         origins = dict(
             con.execute(
-                f"SELECT slot, origin FROM publishes WHERE kind = {ca.BLOCK_KIND}"
+                "SELECT slot, origin FROM publishes "
+                f"WHERE kind IN ({ca.BLOCK_KIND}, {ca.CONSENSUS_BLOCK_KIND})"
             ).fetchall()
         )
         problems = ca.check_proposers(proposers, supernodes, origins)

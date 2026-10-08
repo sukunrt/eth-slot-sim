@@ -483,48 +483,33 @@ def run_comparison(config: SimConfig, output_dir: Path) -> dict[str, Any]:
     if shadow_proc.returncode != 0:
         raise RuntimeError(f"shadow failed (exit {shadow_proc.returncode}); see {run_dir}/shadow.log")
     pubs, arrs, node_nums = check_arrivals.load_run(run_dir)
-    shadow_res = check_arrivals.analyze(pubs, arrs, node_nums)
-
     csv_path = run_simnet(run_dir)
-    simnet_delays = check_arrivals.delays_from_csv(csv_path)
 
-    comparison: dict[str, Any] = {
-        "run_dir": str(run_dir),
-        "expected_arrivals": shadow_res.expected,
-        "shadow": {
-            "arrivals": shadow_res.arrivals,
-            "missing": len(shadow_res.missing),
-            "duplicates": len(shadow_res.duplicates),
-            "cdf_ms": check_arrivals.cdf(shadow_res.delays_ms),
-        },
-        "simnet": {
-            "arrivals": len(simnet_delays),
-            "cdf_ms": check_arrivals.cdf(simnet_delays),
-        },
-    }
+    def block_shaped(kind: int) -> dict[str, Any]:
+        sres = check_arrivals.analyze(pubs, arrs, node_nums, kind=kind)
+        sim_delays = check_arrivals.delays_from_csv(csv_path, kind=kind)
+        return {
+            "expected_arrivals": sres.expected,
+            "shadow": {
+                "arrivals": sres.arrivals,
+                "missing": len(sres.missing),
+                "duplicates": len(sres.duplicates),
+                "cdf_ms": check_arrivals.cdf(sres.delays_ms),
+            },
+            "simnet": {
+                "arrivals": len(sim_delays),
+                "cdf_ms": check_arrivals.cdf(sim_delays),
+            },
+        }
 
-    # ePBS: both halves are block-shaped, so the block analyzer covers them per kind (the
-    # legacy blocks section above is all-zero when epbs is on).
+    # ePBS replaces the block with the consensus block; the payload is a second block-shaped
+    # flood.
+    block_kind = (
+        check_arrivals.CONSENSUS_BLOCK_KIND if config.epbs.enabled else check_arrivals.BLOCK_KIND
+    )
+    comparison: dict[str, Any] = {"run_dir": str(run_dir), **block_shaped(block_kind)}
     if config.epbs.enabled:
-        for name, kind in (
-            ("consensus_blocks", check_arrivals.CONSENSUS_BLOCK_KIND),
-            ("execution_payloads", check_arrivals.EXECUTION_PAYLOAD_KIND),
-        ):
-            sres = check_arrivals.analyze(pubs, arrs, node_nums, kind=kind)
-            sim_delays = check_arrivals.delays_from_csv(csv_path, kind=kind)
-            comparison[name] = {
-                "expected_arrivals": sres.expected,
-                "shadow": {
-                    "arrivals": sres.arrivals,
-                    "missing": len(sres.missing),
-                    "duplicates": len(sres.duplicates),
-                    "cdf_ms": check_arrivals.cdf(sres.delays_ms),
-                },
-                "simnet": {
-                    "arrivals": len(sim_delays),
-                    "cdf_ms": check_arrivals.cdf(sim_delays),
-                },
-            }
+        comparison["execution_payloads"] = block_shaped(check_arrivals.EXECUTION_PAYLOAD_KIND)
 
     # Attestation phase: report both backends' coverage/no-leak + CDF. The simnet check
     # against schedule.json is the only automated coverage test of the real topology.json

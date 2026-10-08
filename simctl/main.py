@@ -101,18 +101,24 @@ def compare(config_path: str, output_dir: str, remote_host: str | None, dry_run:
 
 def _print_comparison(result: dict) -> None:
     """Render run_comparison's dict as a side-by-side CDF table."""
-    shadow, simnet = result["shadow"], result["simnet"]
     click.echo(f"\nrun dir: {result['run_dir']}")
-    click.echo(f"expected arrivals: {result['expected_arrivals']}")
+    _print_block_shaped("block", result)
+    if result.get("execution_payloads"):
+        _print_block_shaped("execution payload", result["execution_payloads"])
+    if result.get("attestations"):
+        _print_attestations(result["attestations"])
+
+
+def _print_block_shaped(label: str, r: dict) -> None:
+    shadow, simnet = r["shadow"], r["simnet"]
+    click.echo(f"\n{label}: expected arrivals {r['expected_arrivals']}")
     click.echo(
         f"shadow: {shadow['arrivals']} arrivals "
         f"(missing {shadow['missing']}, duplicates {shadow['duplicates']})"
     )
     click.echo(f"simnet: {simnet['arrivals']} arrivals")
-    click.echo("\narrival-delay CDF (ms):")
+    click.echo("arrival-delay CDF (ms):")
     _print_cdf_table(shadow["cdf_ms"], simnet["cdf_ms"])
-    if result.get("attestations"):
-        _print_attestations(result["attestations"])
 
 
 def _print_cdf_table(shadow_cdf: dict, simnet_cdf: dict) -> None:
