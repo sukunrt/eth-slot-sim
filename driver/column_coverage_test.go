@@ -70,7 +70,7 @@ func assertColumnCoverageNoLeakage(t *testing.T, a *schedule.Assignment, rec *me
 	}
 	for col := range a.NumColumns {
 		want := map[int]bool{}
-		for _, nd := range a.ColumnSubscribersOf(col) {
+		for _, nd := range a.ColumnSubscribers[col] {
 			if nd != proposer {
 				want[nd] = true
 			}

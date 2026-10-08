@@ -1,26 +1,17 @@
 package node
 
 import (
-	"log/slog"
 	"math"
 	"sync"
 	"time"
 )
 
-// verificationItem represents attestations submitted for batch verification. The node
-// is a single CPU: the t≈4s attestation burst queues single-file here (≈ M/D/1), so
-// per-subnet floods cost real per-hop time. Attestations is opaque — only its length
-// (the per-item cost multiplier) matters.
-type verificationItem struct {
-	Slot         int
-	Topic        string
-	Attestations []any
-}
-
-// queuedItem pairs a submitted item with its per-submit callback.
+// queuedItem is one submit: n attestations (the per-item cost multiplier) and the callback
+// to run once its batch is verified. The node is a single CPU: the t≈4s attestation burst
+// queues single-file here (≈ M/D/1), so per-subnet floods cost real per-hop time.
 type queuedItem struct {
-	item       verificationItem
-	onVerified func(verificationItem)
+	n          int
+	onVerified func()
 }
 
 // batchVerifier pipelines attestation verification. submit() pushes items into a
@@ -38,7 +29,6 @@ type batchVerifier struct {
 	perAttestationDelay time.Duration
 	batchWindow         time.Duration
 	maxBatchItems       int // max attestations drained per batch; 0 = uncapped
-	logger              *slog.Logger
 
 	mu      sync.Mutex
 	queue   []queuedItem
@@ -52,27 +42,24 @@ func newBatchVerifier(
 	perAttestationDelay time.Duration,
 	batchWindow time.Duration,
 	maxBatchItems int,
-	logger *slog.Logger,
 ) *batchVerifier {
 	return &batchVerifier{
 		verificationDelay:   verificationDelay,
 		perAttestationDelay: perAttestationDelay,
 		batchWindow:         batchWindow,
 		maxBatchItems:       maxBatchItems,
-		logger:              logger,
 		notify:              make(chan struct{}, 1),
 		done:                make(chan struct{}),
 	}
 }
 
-// submit enqueues attestations for batch verification. Non-blocking. onVerified is
-// invoked once the containing batch finishes its verification sleep; pass nil if no
-// callback is needed.
-func (v *batchVerifier) submit(item verificationItem, onVerified func(verificationItem)) {
+// submit enqueues n attestations for batch verification. Non-blocking. onVerified runs
+// once the containing batch finishes its verification sleep.
+func (v *batchVerifier) submit(n int, onVerified func()) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
-	v.queue = append(v.queue, queuedItem{item: item, onVerified: onVerified})
+	v.queue = append(v.queue, queuedItem{n: n, onVerified: onVerified})
 	// Non-blocking signal: if notify already has a value, skip.
 	select {
 	case v.notify <- struct{}{}:
@@ -80,10 +67,10 @@ func (v *batchVerifier) submit(item verificationItem, onVerified func(verificati
 	}
 }
 
-// submitAndWait enqueues a verification item and blocks until the batch completes.
-func (v *batchVerifier) submitAndWait(item verificationItem) {
+// submitAndWait enqueues n attestations and blocks until the batch completes.
+func (v *batchVerifier) submitAndWait(n int) {
 	done := make(chan struct{})
-	v.submit(item, func(verificationItem) { close(done) })
+	v.submit(n, func() { close(done) })
 	<-done
 }
 
@@ -162,7 +149,7 @@ func batchEnd(queue []queuedItem, maxItems int) int {
 	}
 	n, atts := 0, 0
 	for n < len(queue) {
-		if atts += len(queue[n].item.Attestations); n > 0 && atts > maxItems {
+		if atts += queue[n].n; n > 0 && atts > maxItems {
 			break
 		}
 		n++
@@ -177,14 +164,12 @@ func (v *batchVerifier) verifyBatch(batch []queuedItem) {
 	}
 	var totalAttestations int
 	for _, qi := range batch {
-		totalAttestations += len(qi.item.Attestations)
+		totalAttestations += qi.n
 	}
 	time.Sleep(v.verificationDelay() + time.Duration(totalAttestations)*v.perAttestationDelay)
 
 	for _, qi := range batch {
-		if qi.onVerified != nil {
-			qi.onVerified(qi.item)
-		}
+		qi.onVerified()
 	}
 }
 

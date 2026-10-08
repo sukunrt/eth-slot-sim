@@ -51,7 +51,7 @@ func fvExpectedReceivers(a *schedule.Assignment, fslot, val int) map[int]bool {
 	subnet := a.FinalitySubnetOf[val]
 	host := val % a.Params.N
 	want := map[int]bool{}
-	for _, nd := range a.FinalitySubscribersOf(subnet) {
+	for _, nd := range a.FinalitySubscribers[subnet] {
 		want[nd] = true
 	}
 	boundary := fslot * a.Params.AcSlotsPerFinalitySlot
@@ -193,7 +193,7 @@ func TestDecoupledFinalityVoteAllFanout(t *testing.T) {
 		// And nothing arrived at the non-member hosts: subnet 0's votes live on nodes 0,1 only.
 		for _, ar := range rec.Arrivals() {
 			if ar.ID.Kind == node.KindFinalityVote && ar.ID.Slot == 0 {
-				if !slices.Contains(a.FinalitySubscribersOf(ar.ID.Subnet), ar.Node) {
+				if !slices.Contains(a.FinalitySubscribers[ar.ID.Subnet], ar.Node) {
 					t.Fatalf("vote on subnet %d arrived at non-member %d", ar.ID.Subnet, ar.Node)
 				}
 			}

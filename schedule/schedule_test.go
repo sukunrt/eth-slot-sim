@@ -98,12 +98,6 @@ func TestLoadFixtureContract(t *testing.T) {
 			}
 		}
 	}
-	// Accessors agree with the raw structure.
-	for subnet := range a.Params.C {
-		if got := a.Subscribers(subnet); !slices.Equal(got, a.SubnetSubscribers[subnet]) {
-			t.Fatalf("Subscribers(%d) = %v, want %v", subnet, got, a.SubnetSubscribers[subnet])
-		}
-	}
 	for node := range a.Params.N {
 		v := a.Node(node)
 		for slot := range a.Params.NumSlots {
@@ -468,12 +462,8 @@ func TestCustodyColumns(t *testing.T) {
 	if got := a.Node(3).CustodyColumns; !slices.Equal(got, []int{1}) {
 		t.Fatalf("node3 custody = %v, want [1]", got)
 	}
-	// ColumnSubscribersOf returns a column's custodier set; out-of-range ⇒ nil.
-	if got := a.ColumnSubscribersOf(2); !slices.Equal(got, []int{0, 1, 2, 4}) {
-		t.Fatalf("ColumnSubscribersOf(2) = %v, want [0 1 2 4]", got)
-	}
-	if got := a.ColumnSubscribersOf(99); got != nil {
-		t.Fatalf("ColumnSubscribersOf(99) = %v, want nil", got)
+	if got := a.ColumnSubscribers[2]; !slices.Equal(got, []int{0, 1, 2, 4}) {
+		t.Fatalf("ColumnSubscribers[2] = %v, want [0 1 2 4]", got)
 	}
 }
 
@@ -501,12 +491,8 @@ func TestSyncMembership(t *testing.T) {
 			t.Fatalf("node %d SyncSubnet = (%d,%v), want (-1,false)", node, v.SyncSubnet, v.SyncMember)
 		}
 	}
-	// SyncSubscribersOf: a subnet's member set; out-of-range ⇒ nil.
-	if got := a.SyncSubscribersOf(1); !slices.Equal(got, []int{4, 5}) {
-		t.Fatalf("SyncSubscribersOf(1) = %v, want [4 5]", got)
-	}
-	if got := a.SyncSubscribersOf(9); got != nil {
-		t.Fatalf("SyncSubscribersOf(9) = %v, want nil", got)
+	if got := a.SyncSubscribers[1]; !slices.Equal(got, []int{4, 5}) {
+		t.Fatalf("SyncSubscribers[1] = %v, want [4 5]", got)
 	}
 	// SyncAggregateSubnets: the subnets whose aggregator set includes the node.
 	if got := a.Node(5).SyncAggregateSubnets[0]; !slices.Equal(got, []int{1}) {
@@ -584,12 +570,8 @@ func TestDecoupledMembership(t *testing.T) {
 		t.Fatalf("node5 FinalityVoteDuties = %v, want [(1,5,p2) (1,11,p5)]", got)
 	}
 
-	// FinalitySubscribersOf: a subnet's member set; out-of-range ⇒ nil.
-	if got := a.FinalitySubscribersOf(1); !slices.Equal(got, []int{1, 3, 4, 5}) {
-		t.Fatalf("FinalitySubscribersOf(1) = %v, want [1 3 4 5]", got)
-	}
-	if got := a.FinalitySubscribersOf(9); got != nil {
-		t.Fatalf("FinalitySubscribersOf(9) = %v, want nil", got)
+	if got := a.FinalitySubscribers[1]; !slices.Equal(got, []int{1, 3, 4, 5}) {
+		t.Fatalf("FinalitySubscribers[1] = %v, want [1 3 4 5]", got)
 	}
 
 	// FinalityAggregations(0): the boundary slot is 0*k=0. Node 0 aggregates both subnets (its

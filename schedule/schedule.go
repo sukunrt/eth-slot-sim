@@ -223,48 +223,12 @@ func (a *Assignment) PeersOf(node int) []int {
 	return a.Peers[node]
 }
 
-// Subscribers returns the nodes subscribing subnet (stable for the run) — the expected
-// receiver set for any attestation on it. Nil if subnet is out of range.
-func (a *Assignment) Subscribers(subnet int) []int {
-	if subnet < 0 || subnet >= len(a.SubnetSubscribers) {
-		return nil
-	}
-	return a.SubnetSubscribers[subnet]
-}
-
-// ColumnSubscribersOf returns the nodes custodying column col (its stable subscriber/relay
-// set) — the expected receiver set for that column's sidecar. Nil if col is out of range.
-func (a *Assignment) ColumnSubscribersOf(col int) []int {
-	if col < 0 || col >= len(a.ColumnSubscribers) {
-		return nil
-	}
-	return a.ColumnSubscribers[col]
-}
-
-// SyncSubscribersOf returns the member nodes on sync subnet i (its stable subscriber set) — the
-// expected receiver set for any sync message on it. Nil if i is out of range.
-func (a *Assignment) SyncSubscribersOf(subnet int) []int {
-	if subnet < 0 || subnet >= len(a.SyncSubscribers) {
-		return nil
-	}
-	return a.SyncSubscribers[subnet]
-}
-
 // Segregated reports whether this plan was generated with validator segregation
 // (per-AC-slot finality rounds): the presence of finality_round_of in schedule.json is the
 // variant detection — the schedule itself is the one source of truth, so the slot-keyed
 // accessors (FinalityVoteDuties, FinalityAggregations) branch on it, not on a driver flag.
 func (a *Assignment) Segregated() bool {
 	return len(a.FinalityRoundOf) > 0
-}
-
-// FinalitySubscribersOf returns the member nodes on finality subnet i (its stable membership) — the
-// expected receiver set for any finality vote on it. Nil if i is out of range.
-func (a *Assignment) FinalitySubscribersOf(subnet int) []int {
-	if subnet < 0 || subnet >= len(a.FinalitySubscribers) {
-		return nil
-	}
-	return a.FinalitySubscribers[subnet]
 }
 
 // AttestDuty is one attestation a node owes: which validator, on which subnet, at which

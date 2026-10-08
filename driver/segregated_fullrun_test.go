@@ -109,7 +109,7 @@ func TestSegregatedFullRunOutputs(t *testing.T) {
 		for _, slot := range []int{2, 3} {
 			for subnet, refs := range a.Slots[slot].FinalityAggregators {
 				for _, r := range refs {
-					if !slices.Contains(a.FinalitySubscribersOf(subnet), r.Node) {
+					if !slices.Contains(a.FinalitySubscribers[subnet], r.Node) {
 						foreign = true
 					}
 				}

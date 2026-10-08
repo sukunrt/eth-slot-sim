@@ -247,7 +247,7 @@ func assertCoverageNoLeakage(t *testing.T, a *schedule.Assignment, rec *metrics.
 	for _, com := range a.Slots[slot].Committees {
 		for _, ref := range com {
 			want := map[int]bool{}
-			for _, nd := range a.Subscribers(ref.Subnet) {
+			for _, nd := range a.SubnetSubscribers[ref.Subnet] {
 				if nd != ref.Node {
 					want[nd] = true
 				}

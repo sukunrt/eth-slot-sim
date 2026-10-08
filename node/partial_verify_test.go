@@ -170,7 +170,7 @@ func TestOnIncomingRPCMetadata(t *testing.T) {
 	req := newCommitteeBitmap(stubSc)
 	req.Set(3)
 	ctrl := &pb.ControlEnvelope{Metadatas: []*pb.PartsMetadata{
-		{Slot: 1, AttestationData: []byte("d"), Available: avail, Requests: req},
+		{AttestationData: []byte("d"), Available: avail, Requests: req},
 	}}
 	enc, err := proto.Marshal(ctrl)
 	if err != nil {

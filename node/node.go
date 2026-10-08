@@ -312,7 +312,7 @@ func (n *Node) batchVerifierFor(class string) *batchVerifier {
 	if window <= 0 {
 		window = defaultBatchWindow
 	}
-	v := newBatchVerifier(base, n.AttestPerItem, window, n.AttestBatchMax, slog.Default())
+	v := newBatchVerifier(base, n.AttestPerItem, window, n.AttestBatchMax)
 	go v.run()
 	n.verifiers[class] = v
 	return v
@@ -349,7 +349,7 @@ func (n *Node) registerVerifyHook(topic string) error {
 	default:
 		v := n.batchVerifierFor(string(class))
 		hook = func(context.Context, peer.ID, *pubsub.Message) pubsub.ValidationResult {
-			v.submitAndWait(verificationItem{Attestations: []any{nil}})
+			v.submitAndWait(1)
 			return pubsub.ValidationAccept
 		}
 	}

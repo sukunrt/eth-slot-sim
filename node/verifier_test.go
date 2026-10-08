@@ -1,8 +1,7 @@
 package node
 
 import (
-	"log/slog"
-	"strconv"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -13,17 +12,18 @@ import (
 // attestation flood as a single-server (M/D/1) CPU queue on the per-hop path. The test
 // suite IS the component spec; ported to stdlib asserts (the repo is testify-free).
 
-// recordingSink collects items the verifier marks verified; concurrency-safe.
+// recordingSink collects the attestation counts the verifier marks verified;
+// concurrency-safe.
 type recordingSink struct {
 	mu    sync.Mutex
-	items []verificationItem
+	items []int
 }
 
-func (r *recordingSink) callback() func(verificationItem) {
-	return func(item verificationItem) {
+func (r *recordingSink) callback(n int) func() {
+	return func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		r.items = append(r.items, item)
+		r.items = append(r.items, n)
 	}
 }
 
@@ -37,8 +37,8 @@ func (r *recordingSink) totalAttestations() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var n int
-	for _, it := range r.items {
-		n += len(it.Attestations)
+	for _, c := range r.items {
+		n += c
 	}
 	return n
 }
@@ -69,7 +69,7 @@ func newTestVerifier(
 	t *testing.T, delay func() time.Duration, perAtt, window time.Duration, maxBatch int,
 ) *batchVerifier {
 	t.Helper()
-	v := newBatchVerifier(delay, perAtt, window, maxBatch, slog.Default())
+	v := newBatchVerifier(delay, perAtt, window, maxBatch)
 	go v.run()
 	t.Cleanup(func() { v.stop() })
 	return v
@@ -84,10 +84,10 @@ func TestVerifierBatchesWithinWindow(t *testing.T) {
 		delay := &fixedDelay{delay: 5 * time.Millisecond}
 		v := newTestVerifier(t, delay.fn(), 0, 50*time.Millisecond, 0)
 
-		v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{1}}, sink.callback())
+		v.submit(1, sink.callback(1))
 		time.Sleep(10 * time.Millisecond) // verifyBatch finished, window still open
-		v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{2}}, sink.callback())
-		v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{3}}, sink.callback())
+		v.submit(1, sink.callback(1))
+		v.submit(1, sink.callback(1))
 		time.Sleep(100 * time.Millisecond)
 
 		if got := sink.totalAttestations(); got != 3 {
@@ -106,10 +106,10 @@ func TestVerifierItemsDuringVerifyAreQueued(t *testing.T) {
 		sink := &recordingSink{}
 		v := newTestVerifier(t, func() time.Duration { return 30 * time.Millisecond }, 0, 5*time.Millisecond, 0)
 
-		v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{1}}, sink.callback())
+		v.submit(1, sink.callback(1))
 		time.Sleep(10 * time.Millisecond) // mid-verification
-		v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{2}}, sink.callback())
-		v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{3}}, sink.callback())
+		v.submit(1, sink.callback(1))
+		v.submit(1, sink.callback(1))
 		time.Sleep(200 * time.Millisecond)
 
 		if got := sink.totalAttestations(); got != 3 {
@@ -126,9 +126,9 @@ func TestVerifierManyItemsNoneDropped(t *testing.T) {
 
 		const n = 50
 		var wg sync.WaitGroup
-		for i := range n {
+		for range n {
 			wg.Go(func() {
-				v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{i}}, sink.callback())
+				v.submit(1, sink.callback(1))
 			})
 		}
 		wg.Wait()
@@ -140,33 +140,21 @@ func TestVerifierManyItemsNoneDropped(t *testing.T) {
 	})
 }
 
-func TestVerifierMultipleTopicsAndSlots(t *testing.T) {
-	// Items from different (topic, slot) tuples in one batch dispatch separately with
-	// their Topic/Slot intact.
+func TestVerifierBatchDispatchesEachItem(t *testing.T) {
+	// Items sharing one batch each get their own callback, in submit order.
 	synctest.Test(t, func(t *testing.T) {
 		sink := &recordingSink{}
 		v := newTestVerifier(t, func() time.Duration { return 10 * time.Millisecond }, 0, 5*time.Millisecond, 0)
 
-		v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{1}}, sink.callback())
-		v.submit(verificationItem{Topic: "t0", Slot: 2, Attestations: []any{2}}, sink.callback())
-		v.submit(verificationItem{Topic: "t1", Slot: 1, Attestations: []any{3}}, sink.callback())
+		for _, n := range []int{1, 2, 3} {
+			v.submit(n, sink.callback(n))
+		}
 		time.Sleep(50 * time.Millisecond)
 
-		seen := map[string]int{}
 		sink.mu.Lock()
-		for _, it := range sink.items {
-			seen[it.Topic+":"+strconv.Itoa(it.Slot)] += len(it.Attestations)
-		}
-		sink.mu.Unlock()
-
-		want := map[string]int{"t0:1": 1, "t0:2": 1, "t1:1": 1}
-		if len(seen) != len(want) {
-			t.Fatalf("seen = %v, want %v", seen, want)
-		}
-		for k, v := range want {
-			if seen[k] != v {
-				t.Fatalf("seen[%q] = %d, want %d (seen=%v)", k, seen[k], v, seen)
-			}
+		defer sink.mu.Unlock()
+		if !slices.Equal(sink.items, []int{1, 2, 3}) {
+			t.Fatalf("items = %v, want [1 2 3]", sink.items)
 		}
 	})
 }
@@ -179,10 +167,10 @@ func TestVerifierBatchCapSplits(t *testing.T) {
 		delay := &fixedDelay{delay: 10 * time.Millisecond}
 		v := newTestVerifier(t, delay.fn(), 0, 5*time.Millisecond, 2)
 
-		v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{0}}, sink.callback())
+		v.submit(1, sink.callback(1))
 		time.Sleep(time.Millisecond) // batch 1 (the lone primer) is mid-verification
-		for i := range 5 {
-			v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{i}}, sink.callback())
+		for range 5 {
+			v.submit(1, sink.callback(1))
 		}
 		time.Sleep(time.Second)
 
@@ -204,10 +192,10 @@ func TestVerifierCapBoundsBatchDelay(t *testing.T) {
 		v := newTestVerifier(t, func() time.Duration { return 10 * time.Millisecond },
 			5*time.Millisecond, 5*time.Millisecond, 2)
 
-		v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{0}}, sink.callback())
+		v.submit(1, sink.callback(1))
 		time.Sleep(time.Millisecond) // primer (base + 1·perItem = 15ms) is mid-verification
-		for i := range 4 {
-			v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{i}}, sink.callback())
+		for range 4 {
+			v.submit(1, sink.callback(1))
 		}
 		// Primer done at t≈16ms; window (5ms) already expired ⇒ capped pairs drain
 		// back-to-back at +20ms each: t≈36ms and t≈56ms.
@@ -232,11 +220,11 @@ func TestVerifierStopDrainsPastCap(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sink := &recordingSink{}
 		v := newBatchVerifier(func() time.Duration { return 5 * time.Millisecond },
-			0, 2*time.Millisecond, 1, slog.Default())
+			0, 2*time.Millisecond, 1)
 		go v.run()
 
-		for i := range 3 {
-			v.submit(verificationItem{Topic: "t0", Slot: 1, Attestations: []any{i}}, sink.callback())
+		for range 3 {
+			v.submit(1, sink.callback(1))
 		}
 		v.stop() // blocks until queued items are validated
 
@@ -253,9 +241,8 @@ func TestVerifierBatchDelayGrowsWithK(t *testing.T) {
 		const base, perAtt = 10 * time.Millisecond, 2 * time.Millisecond
 		measure := func(k int) time.Duration {
 			v := newTestVerifier(t, func() time.Duration { return base }, perAtt, 5*time.Millisecond, 0)
-			atts := make([]any, k)
 			start := time.Now()
-			v.submitAndWait(verificationItem{Topic: "t0", Slot: 1, Attestations: atts})
+			v.submitAndWait(k)
 			return time.Since(start)
 		}
 		d1, d5 := measure(1), measure(5)

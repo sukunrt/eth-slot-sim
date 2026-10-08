@@ -156,8 +156,7 @@ type slotState struct {
 
 	// ePBS payload arrival (recorded once, post-verify). The PTC deadline reads it: a hosted
 	// PTC member votes payload_present only if the payload was in by then.
-	payloadSeen   bool
-	payloadSeenAt time.Time
+	payloadSeen bool
 
 	// The slot's single attestation/AC vote: claimed atomically (under r.mu) by whichever path
 	// fires first — the early block vote on readiness, or the deadline's prior-head fallback.
@@ -1131,7 +1130,7 @@ func (r *NodeRunner) publishExecutionPayload(when time.Time, slot int) {
 			}
 		}
 	}
-	r.onPayloadProcessed(slot, now)
+	r.onPayloadProcessed(slot)
 	r.markCustodyHeld(slot)
 }
 
@@ -1149,7 +1148,7 @@ func (r *NodeRunner) onReceive(rec node.Received) {
 	case node.KindColumn:
 		r.onColumnProcessed(rec.ID.Slot, rec.ID.Subnet, rec.At) // the column index rides Subnet
 	case node.KindExecutionPayload:
-		r.onPayloadProcessed(rec.ID.Slot, rec.At)
+		r.onPayloadProcessed(rec.ID.Slot)
 	}
 }
 
@@ -1199,12 +1198,10 @@ func (r *NodeRunner) onColumnProcessed(slot, col int, at time.Time) {
 	}
 }
 
-// onPayloadProcessed records the ePBS payload's arrival once (post-verify, like block-seen).
-// Nothing couples to it yet — see slotState.payloadSeen.
-func (r *NodeRunner) onPayloadProcessed(slot int, at time.Time) {
+func (r *NodeRunner) onPayloadProcessed(slot int) {
 	r.mu.Lock()
-	if ss, ok := r.slots[slot]; ok && !ss.payloadSeen {
-		ss.payloadSeen, ss.payloadSeenAt = true, at
+	if ss, ok := r.slots[slot]; ok {
+		ss.payloadSeen = true
 	}
 	r.mu.Unlock()
 }

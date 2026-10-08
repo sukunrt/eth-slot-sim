@@ -67,7 +67,7 @@ func segregatedFCAssignment(
 func svExpectedReceivers(a *schedule.Assignment, slot, val int) map[int]bool {
 	subnet := a.FinalitySubnetOf[val]
 	want := map[int]bool{}
-	for _, nd := range a.FinalitySubscribersOf(subnet) {
+	for _, nd := range a.FinalitySubscribers[subnet] {
 		want[nd] = true
 	}
 	for s := slot; s <= slot+1 && s < len(a.Slots); s++ {

@@ -34,7 +34,6 @@ message BatchedAttestation {
 // committee index space. requests is a NON-PERSISTENT IWANT — the receiver satisfies what it
 // can on its next tick and forgets the rest.
 message PartsMetadata {
-  uint32 slot             = 1; // redundant with attestation_data, for debuggability
   bytes  attestation_data = 2;
   bytes  available        = 3; // bitmap[committeeSize] — positions we hold (validated only)
   bytes  requests         = 4; // bitmap[committeeSize] — positions we want; non-persistent

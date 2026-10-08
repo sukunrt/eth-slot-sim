@@ -52,13 +52,6 @@ type PartialOpts struct {
 	Resolver               PartialResolver
 }
 
-// partialEntry is one held vote: a committee position and its signature (the shared
-// attestation_data lives on the bucket).
-type partialEntry struct {
-	Position  int
-	Signature []byte
-}
-
 // bucketPeerState is what one peer has and wants, scoped to one bucket. available bits are
 // positions the peer holds (advertised, or inferred from what it sent us); pendingWant bits
 // are positions it just requested — cleared on the next tick to the peer whether or not we
@@ -72,7 +65,7 @@ type bucketPeerState struct {
 // independent buckets — nodes MUST NOT dedupe by (group, position) across buckets.
 type partialBucket struct {
 	data         []byte
-	attestations map[int]*partialEntry
+	signatures   map[int][]byte   // held votes: position → signature (data lives on the bucket)
 	validating   map[int]struct{} // accepted into the verifier, not yet forwardable
 	validated    map[int]struct{} // verifier-promoted (or our own) — the only ones that flow
 	sendCount    map[int]int      // per-position forward count (the MaxPeersPerAttestation cap)
@@ -83,7 +76,7 @@ type partialBucket struct {
 func newPartialBucket(data []byte) *partialBucket {
 	return &partialBucket{
 		data:         slices.Clone(data),
-		attestations: make(map[int]*partialEntry),
+		signatures:   make(map[int][]byte),
 		validating:   make(map[int]struct{}),
 		validated:    make(map[int]struct{}),
 		sendCount:    make(map[int]int),
@@ -112,10 +105,10 @@ func (b *partialBucket) peer(p peer.ID, committeeSize int) *bucketPeerState {
 func (b *partialBucket) addReceived(positions []int, signatures [][]byte) []int {
 	var fresh []int
 	for i, pos := range positions {
-		if _, ok := b.attestations[pos]; ok {
+		if _, ok := b.signatures[pos]; ok {
 			continue
 		}
-		b.attestations[pos] = &partialEntry{Position: pos, Signature: signatures[i]}
+		b.signatures[pos] = signatures[i]
 		b.validating[pos] = struct{}{}
 		fresh = append(fresh, pos)
 	}
@@ -245,18 +238,18 @@ func (m *partialManager) publishLocal(topic string, group, position int, sig, da
 		panic("publishLocal: " + err.Error()) // our own emit path — a bad topic is a bug
 	}
 	b := g.bucket(data)
-	if _, ok := b.attestations[position]; ok {
+	if _, ok := b.signatures[position]; ok {
 		return
 	}
-	b.attestations[position] = &partialEntry{Position: position, Signature: sig}
+	b.signatures[position] = sig
 	b.validated[position] = struct{}{}
 }
 
 // claimToSend returns the sorted positions to send a peer for one bucket and commits the
 // bookkeeping (per-peer available, sendCount). Mesh peers get every validated position they
 // lack under the forward cap; gossip peers only what they asked for. Caller holds m.mu.
-func (m *partialManager) claimToSend(g *partialGroup, b *partialBucket,
-	bps *bucketPeerState, gossipPeer bool) []int {
+func (m *partialManager) claimToSend(b *partialBucket, bps *bucketPeerState,
+	gossipPeer bool) []int {
 	if gossipPeer && bps.pendingWant.OnesCount() <= 0 {
 		return nil
 	}
@@ -295,7 +288,7 @@ func (m *partialManager) selectIWantTargets(g *partialGroup, b *partialBucket,
 			if !bps.available.Get(pos) {
 				continue
 			}
-			if _, have := b.attestations[pos]; have {
+			if _, have := b.signatures[pos]; have {
 				continue
 			}
 			if b.requestCount[pos] >= m.maxIWant {
@@ -315,7 +308,7 @@ func (m *partialManager) selectIWantTargets(g *partialGroup, b *partialBucket,
 // when the heartbeat armed it, Requests (wantList) always. Nil when both would be empty.
 func bucketMetadata(g *partialGroup, b *partialBucket, group int,
 	wantList []int, includeAvailable bool) *pb.PartsMetadata {
-	md := &pb.PartsMetadata{Slot: uint32(group), AttestationData: b.data}
+	md := &pb.PartsMetadata{AttestationData: b.data}
 	if includeAvailable && len(b.validated) > 0 {
 		avail := newCommitteeBitmap(g.committeeSize)
 		for pos := range b.validated {
@@ -343,7 +336,7 @@ func encodeBatch(b *partialBucket, positions []int) *pb.BatchedAttestation {
 	sigs := make([][]byte, 0, len(positions))
 	for _, pos := range positions {
 		idxs = append(idxs, uint32(pos))
-		sigs = append(sigs, b.attestations[pos].Signature)
+		sigs = append(sigs, b.signatures[pos])
 	}
 	return &pb.BatchedAttestation{AttestationData: b.data, AttestorIndices: idxs, Signatures: sigs}
 }
@@ -384,7 +377,7 @@ func (m *partialManager) publishActions(topic string, group int) partialmessages
 				for key, b := range g.buckets {
 					bps := b.peer(p, g.committeeSize)
 					if peerRequestsPartial(p) {
-						if positions := m.claimToSend(g, b, bps, ps.gossipPeer); len(positions) > 0 {
+						if positions := m.claimToSend(b, bps, ps.gossipPeer); len(positions) > 0 {
 							data.Batches = append(data.Batches, encodeBatch(b, positions))
 						}
 					}
@@ -512,9 +505,8 @@ func (m *partialManager) onIncomingRPC(from peer.ID, peerStates map[peer.ID]part
 		}
 		if len(fresh) > 0 {
 			data := b.data
-			m.node.verifierFor(topic).submit(
-				verificationItem{Slot: group, Topic: topic, Attestations: make([]any, len(fresh))},
-				func(verificationItem) { m.markValidated(topic, group, data, fresh) })
+			m.node.verifierFor(topic).submit(len(fresh),
+				func() { m.markValidated(topic, group, data, fresh) })
 		}
 	}
 	return nil

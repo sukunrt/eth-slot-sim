@@ -112,7 +112,7 @@ func TestDecoupledFullRunOutputs(t *testing.T) {
 		foreign := false
 		for subnet, refs := range a.Slots[2].FinalityAggregators {
 			for _, r := range refs {
-				if !slices.Contains(a.FinalitySubscribersOf(subnet), r.Node) {
+				if !slices.Contains(a.FinalitySubscribers[subnet], r.Node) {
 					foreign = true
 				}
 			}

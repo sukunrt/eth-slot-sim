@@ -156,7 +156,7 @@ func TestPublishLocalValidatedImmediately(t *testing.T) {
 		t.Fatal("own publish parked in validating")
 	}
 	m.publishLocal(attTopic, 5, 3, []byte("sig-dup"), []byte("dataA"))
-	if got := string(b.attestations[3].Signature); got != "sig" {
+	if got := string(b.signatures[3]); got != "sig" {
 		t.Fatalf("duplicate publishLocal overwrote signature: %q", got)
 	}
 
@@ -186,7 +186,7 @@ func TestAddReceivedNewPositionsOnly(t *testing.T) {
 	if got := b.addReceived([]int{5, 8}, [][]byte{[]byte("dup"), []byte("s8")}); !slices.Equal(got, []int{8}) {
 		t.Fatalf("overlapping addReceived = %v, want [8]", got)
 	}
-	if got := string(b.attestations[5].Signature); got != "s5" {
+	if got := string(b.signatures[5]); got != "s5" {
 		t.Fatalf("redelivery overwrote signature: %q", got)
 	}
 }
@@ -205,31 +205,31 @@ func TestClaimToSend(t *testing.T) {
 
 	// Mesh peer: all validated, none validating.
 	bps := b.peer(peer.ID("mesh"), g.committeeSize)
-	if got := m.claimToSend(g, b, bps, false); !slices.Equal(got, []int{0, 1, 2}) {
+	if got := m.claimToSend(b, bps, false); !slices.Equal(got, []int{0, 1, 2}) {
 		t.Fatalf("mesh claim = %v, want [0 1 2]", got)
 	}
 	if !bps.available.Get(1) || b.sendCount[1] != 1 {
 		t.Fatal("claim must mark per-peer available and bump sendCount")
 	}
 	// Re-claim: everything already available to this peer.
-	if got := m.claimToSend(g, b, bps, false); got != nil {
+	if got := m.claimToSend(b, bps, false); got != nil {
 		t.Fatalf("re-claim = %v, want nil", got)
 	}
 
 	// Gossip peer with no want: nothing. With a want: exactly the wanted position.
 	gps := b.peer(peer.ID("gossip"), g.committeeSize)
-	if got := m.claimToSend(g, b, gps, true); got != nil {
+	if got := m.claimToSend(b, gps, true); got != nil {
 		t.Fatalf("gossip claim without want = %v, want nil", got)
 	}
 	gps.pendingWant.Set(1)
-	if got := m.claimToSend(g, b, gps, true); !slices.Equal(got, []int{1}) {
+	if got := m.claimToSend(b, gps, true); !slices.Equal(got, []int{1}) {
 		t.Fatalf("gossip claim = %v, want [1]", got)
 	}
 
 	// Budget: a position already forwarded MaxPeersPerAttestation times is not claimed again.
 	m.maxPeers = 1
 	fresh := b.peer(peer.ID("late"), g.committeeSize)
-	if got := m.claimToSend(g, b, fresh, false); got != nil {
+	if got := m.claimToSend(b, fresh, false); got != nil {
 		t.Fatalf("over-budget claim = %v, want nil (sendCount at cap)", got)
 	}
 }

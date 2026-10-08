@@ -34,7 +34,7 @@ func TestColumnFullRunOutputs(t *testing.T) {
 		}
 		want := 0
 		for col := range a.NumColumns {
-			want += len(a.ColumnSubscribersOf(col)) - 1 // proposer (node 0) is in every column
+			want += len(a.ColumnSubscribers[col]) - 1 // proposer (node 0) is in every column
 		}
 		cdf := metrics.Summarize(colDelays)
 		if cdf.Count != want {
