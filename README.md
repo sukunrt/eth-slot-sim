@@ -51,7 +51,7 @@ unknown keys. The top-level sections are:
 - Top-level values — slot count, slot length, block size, jitter, and seeds.
 
 Each phase section is optional. A phase runs only when its section is present and enabled.
-See `configs/` for examples, from `smoke.yaml` to the large `decoupled_n4000_*` runs.
+See `configs/` for examples, from `smoke.yaml` to the `heze_compare_*` runs.
 
 ## Do a Shadow run
 
