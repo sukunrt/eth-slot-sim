@@ -76,10 +76,10 @@ type NodeRunner struct {
 
 	// Decoupled finality-chain knobs (set when decoupled).
 	finalityRoundSize int           // ac_slots_per_finality_slot (k: AC slots per finality slot)
-	fcVoteOffset      time.Duration // offset into the finality slot (AC slot when segregated) for the FC vote burst
-	fcAggFraction     int           // % of the finality slot when FC aggregates publish (base mode)
+	fcVoteOffset      time.Duration // offset into the round for the FC vote burst
 	segregated        bool          // per-AC-slot finality rounds (validator segregation)
-	roundAggFraction  int           // % of the AC slot when round aggregates publish (segregated)
+	roundSlots        int           // AC slots per finality round: k, or 1 when segregated
+	finalityAggDue    time.Duration // offset into the round of the aggregation deadline
 
 	// Partial transport (off ⇒ classic). The emit paths swap
 	// Publish for manager calls; everything else (timing, coupling, warmup, OnPublish) stays.
@@ -289,8 +289,13 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 	}
 	if dc := cfg.Decoupled; dc != nil {
 		r.decoupled = true
-		r.finalityRoundSize, r.fcVoteOffset, r.fcAggFraction = dc.K, dc.FCVoteOffset, dc.FCAggFraction
-		r.segregated, r.roundAggFraction = dc.Segregated, dc.RoundAggFraction
+		r.finalityRoundSize, r.fcVoteOffset, r.segregated = dc.K, dc.FCVoteOffset, dc.Segregated
+		r.roundSlots = dc.K
+		r.finalityAggDue = time.Duration(dc.FCAggFraction) * time.Duration(dc.K) * r.slotDur / 100
+		if dc.Segregated {
+			r.roundSlots = 1
+			r.finalityAggDue = time.Duration(dc.RoundAggFraction) * r.slotDur / 100
+		}
 		r.finals = make(map[int]*finalityState)
 		r.round0Ready = make(chan struct{})
 	}
@@ -463,16 +468,7 @@ func (r *NodeRunner) setupSlot(slot int, slotStart time.Time) {
 		// and columns gate it exactly as for attestations.
 		ss.acVoteDuties = r.view.ACVoteDuties[slot]
 
-		// Finality chain: the aggregator pre-join (slot before a boundary) and, at a boundary,
-		// this node's fixed-time per-validator vote burst + (if an aggregator) its aggregate. FC
-		// state lives in r.finals, not ss, so it survives the intervening per-AC-slot endSlot
-		// pruning. The two FC shapes are wholly separate paths: per-AC-slot rounds when
-		// segregated, per-finality-slot when base.
-		if r.segregated {
-			r.armFinalitySubRound(slot, slotStart)
-		} else {
-			r.armFinality(slot, slotStart)
-		}
+		r.armFinality(slot, slotStart)
 	}
 
 	// The DA gate: this node's custody columns (from the column phase; empty ⇒ gate
@@ -671,43 +667,36 @@ func (r *NodeRunner) endSlot(slot int, ss *slotState) {
 	}
 }
 
-// armFinality drives the BASE finality chain at each AC slot (the segregated shape is armRound, a
-// wholly separate path the caller picks): the pre-join at the slot before a boundary (vote fan-out
-// warm-up + aggregator subscribe), and — at a boundary (slot % k == 0) — this node's per-validator
-// vote burst plus the aggregation deadline. The boundary slot's slotStart IS finalitySlotStart(n),
-// so the FC timers are armed off it directly. State lives in r.finals (created by the pre-join;
-// round 0 has no previous slot, so it is warmed up off the slot path via round0Warmup rather than
-// inline here) and spans k AC slots.
+// armFinality drives the finality chain at each AC slot. A round spans roundSlots AC slots (k
+// in base mode, 1 under segregation) and is keyed by slot/roundSlots. The AC slot before a
+// round warms it up off the slot path; the round's first slot arms this node's vote burst and
+// the aggregation deadline. State lives in r.finals, so the timers survive the intervening
+// endSlots.
 func (r *NodeRunner) armFinality(slot int, slotStart time.Time) {
-	if (slot+1)%r.finalityRoundSize == 0 { // the AC slot before a boundary: warm up finality slot (slot+1)/k
-		go r.prejoinFinality((slot + 1) / r.finalityRoundSize) // off the slot path (see armRound)
-	}
-	if slot%r.finalityRoundSize != 0 {
-		return
-	}
-	n := slot / r.finalityRoundSize
-	if n == 0 {
-		// Join round 0's off-path warm-up: if Run's early goroutine is still dialing this WAITS on
-		// it, if it finished this returns at once, and if slot 0 got here first this kicks it —
-		// either way the vote timer below is not armed before round 0's joins exist.
+	if slot == 0 {
 		r.round0Warmup()
 	}
+	if (slot+1)%r.roundSlots == 0 {
+		go r.prejoinFinality((slot + 1) / r.roundSlots)
+	}
+	if slot%r.roundSlots != 0 {
+		return
+	}
+	n := slot / r.roundSlots
 	r.mu.Lock()
 	fs := r.finals[n]
 	r.mu.Unlock()
-	if fs == nil { // every node votes, but guard a phase-off / partial assignment
+	if fs == nil {
 		return
 	}
 	fs.voteTimer = time.AfterFunc(time.Until(slotStart.Add(r.fcVoteOffset)), func() {
 		r.emitFinalityVotes(n, fs)
 	})
-	// Two independent one-shot timers at the aggregation deadline (fcAggFraction% · k ·
-	// slotDur, multiply before divide — k/2 AC slots out, firing independently of the per-AC-slot
-	// Run sleep, surviving the intervening endSlots because they live in r.finals): an aggregator
-	// publishes its aggregates; every node that pre-joined network state drops it at the flood's
-	// semantic end. With no aggregation phase (fraction 0) the drop falls back to reapFinality.
-	aggregationDueAt := slotStart.Add(
-		time.Duration(r.fcAggFraction) * time.Duration(r.finalityRoundSize) * r.slotDur / 100)
+	// At the aggregation deadline an aggregator publishes, every node that pre-joined drops
+	// its extra network state, and (partial transport) every node seals the round's buckets
+	// so the next round's fresh mesh members get no backlog push. With no aggregation phase,
+	// reapFinality tears down instead.
+	aggregationDueAt := slotStart.Add(r.finalityAggDue)
 	if len(fs.aggregateSubnets) > 0 {
 		fs.aggregateTimer = time.AfterFunc(time.Until(aggregationDueAt), func() {
 			r.emitFinalityAggregate(n, fs)
@@ -718,62 +707,9 @@ func (r *NodeRunner) armFinality(slot int, slotStart time.Time) {
 			r.dropFinality(fs)
 		})
 	}
-	// Partial transport: the deadline is the vote flood's semantic end — seal the round's buckets
-	// on EVERY node then, so the next round's pre-joined aggregators (fresh mesh members) get no
-	// backlog push classic would never deliver. Stragglers still count until the reap prunes.
 	if r.partial && r.view.HasFinalityAggregators {
 		fs.sealTimer = time.AfterFunc(time.Until(aggregationDueAt), func() {
 			r.nd.SealPartial(node.KindFinalityVote, n)
-		})
-	}
-}
-
-// armFinalitySubRound drives the per-AC-slot finality round (validator segregation): every slot pre-joins
-// the NEXT slot's round, then arms this round's vote burst at slotStart + fcVoteOffset and its
-// aggregation deadline at roundAggFraction% of the slot — both inside this AC slot, so the timers
-// fire before this slot's endSlot reaps the state. The per-slot pre-join overlaps the previous
-// round's teardown (its deadline) every slot; dropFinality's sparing covers that, exactly as it
-// covers the base k=2-at-50% coincidence. Round 0 has no previous slot: it is warmed up off the
-// slot path via round0Warmup rather than inline here.
-func (r *NodeRunner) armFinalitySubRound(slot int, slotStart time.Time) {
-	if slot == 0 {
-		// Join round 0's off-path warm-up: if Run's early goroutine is still dialing this WAITS on
-		// it, if it finished this returns at once, and if slot 0 got here first this kicks it —
-		// either way the vote timer below is not armed before round 0's joins exist.
-		r.round0Warmup()
-	}
-	// The next round's warm-up runs OFF the slot path: prejoinFinality ends in a synchronous
-	// Dial barrier (waves of handshakes — seconds on hosts with duties across many subnets),
-	// and anything sequenced after it here slips past its offset: this round's 1s vote fired
-	// at p50 2.7s at n4000. The goroutine has the full slot to finish.
-	go r.prejoinFinality(slot + 1) // a no-op past the run's last round (it bounds itself)
-	r.mu.Lock()
-	fs := r.finals[slot]
-	r.mu.Unlock()
-	if fs == nil { // every node votes, but guard a phase-off / partial assignment
-		return
-	}
-	fs.voteTimer = time.AfterFunc(time.Until(slotStart.Add(r.fcVoteOffset)), func() {
-		r.emitFinalityVotes(slot, fs)
-	})
-	// Publish and teardown are independent one-shot timers at the deadline (see armFinality): an
-	// aggregator publishes; anyone who pre-joined network state drops it. reapFinality is the
-	// teardown fallback when the agg phase is off.
-	aggregationDueAt := slotStart.Add(time.Duration(r.roundAggFraction) * r.slotDur / 100)
-	if len(fs.aggregateSubnets) > 0 {
-		fs.aggregateTimer = time.AfterFunc(time.Until(aggregationDueAt), func() {
-			r.emitFinalityAggregate(slot, fs)
-		})
-	}
-	if r.view.HasFinalityAggregators && fs.hasPrejoinState() {
-		fs.dropTimer = time.AfterFunc(time.Until(aggregationDueAt), func() {
-			r.dropFinality(fs)
-		})
-	}
-	// Partial transport: seal the round's buckets at the per-slot deadline (see armFinality).
-	if r.partial && r.view.HasFinalityAggregators {
-		fs.sealTimer = time.AfterFunc(time.Until(aggregationDueAt.Add(200*time.Millisecond)), func() {
-			r.nd.SealPartial(node.KindFinalityVote, slot)
 		})
 	}
 }
@@ -1033,13 +969,10 @@ func (r *NodeRunner) dropFinality(fs *finalityState) {
 // r.finals is pruned — in base mode it deliberately outlives the per-AC-slot endSlot pruning of
 // r.slots.
 func (r *NodeRunner) reapFinality(slot int) {
-	key := slot
-	if !r.segregated {
-		if (slot+1)%r.finalityRoundSize != 0 {
-			return
-		}
-		key = slot / r.finalityRoundSize
+	if (slot+1)%r.roundSlots != 0 {
+		return
 	}
+	key := slot / r.roundSlots
 	r.mu.Lock()
 	fs := r.finals[key]
 	delete(r.finals, key)
