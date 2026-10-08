@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"sync"
@@ -523,8 +524,7 @@ func (r *NodeRunner) setupSlot(slot int, slotStart time.Time) {
 			go r.publishConsensusBlock(slotStart.Add(r.blockPublishAt(slot)), slot)
 			go r.publishExecutionPayload(slotStart.Add(r.payloadPublishAt(slot)), slot)
 		} else {
-			msg := validator.MakeBlock(slot, r.num, r.blockSize)
-			go r.publishBlock(slotStart.Add(r.blockPublishAt(slot)), msg)
+			go r.publishBlock(slotStart.Add(r.blockPublishAt(slot)), slot)
 		}
 	}
 	// Slot-end cleanup runs off a timer, not the Run loop (which has moved on).
@@ -572,15 +572,6 @@ func (r *NodeRunner) payloadPublishAt(slot int) time.Duration {
 	return at
 }
 
-// shuffledSubscribers returns subnet's subscribers in a seeded order (so the 2 dialed are
-// reproducible across runs/backends), keyed by (seed, slot, subnet).
-func (r *NodeRunner) shuffledSubscribers(slot, subnet int) []int {
-	order := slices.Clone(r.view.Subscribers[subnet])
-	rng := rand.New(rand.NewPCG(r.seed, dialStream|uint64(slot)<<32|uint64(subnet)))
-	rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
-	return order
-}
-
 // dialDuties joins each non-member duty subnet and dials 2 of its subscribers, so a fan-out
 // attestation publish has somewhere to land. It runs off the slot path (r.nd.Dial is a synchronous
 // handshake barrier); it records the dialed peers under the lock — before dialing, so a racing
@@ -598,18 +589,8 @@ func (r *NodeRunner) dialDuties(slot int, ss *slotState) {
 		if err := r.nd.Join(validator.AttestationTopic(d.Subnet)); err != nil {
 			slog.Error("join duty subnet failed", "node", r.num, "subnet", d.Subnet, "err", err)
 		}
-		n := 0
-		for _, peer := range r.shuffledSubscribers(slot, d.Subnet) {
-			if n >= 2 {
-				break
-			}
-			if peer == r.num || r.stablePeers[peer] || picked[peer] {
-				continue
-			}
-			picked[peer] = true
-			dialed = append(dialed, peer)
-			n++
-		}
+		dialed = append(dialed,
+			r.pickFresh(r.view.Subscribers[d.Subnet], dialStream, slot, d.Subnet, picked)...)
 	}
 	r.mu.Lock()
 	ss.dialed = dialed
@@ -753,22 +734,9 @@ func (r *NodeRunner) prejoinFinality(n int) {
 	duties := r.view.FinalityVoteDuties[n]
 	aggSubnets := r.view.FinalityAggregations[n]
 
-	// dialTwo returns 2 fresh members of subnet to dial — extra peers only (not self, not the
-	// long-lived set, not already picked this pre-join), so the deadline drop is safe.
 	picked := map[int]bool{}
 	dialTwo := func(subnet int) []int {
-		var dialed []int
-		for _, peer := range r.shuffledFinalitySubscribers(n, subnet) {
-			if len(dialed) >= 2 {
-				break
-			}
-			if peer == r.num || r.stablePeers[peer] || picked[peer] {
-				continue
-			}
-			picked[peer] = true
-			dialed = append(dialed, peer)
-		}
-		return dialed
+		return r.pickFresh(r.view.FinalitySubscribers[subnet], finalityDialStream, n, subnet, picked)
 	}
 	var dutySubnets []int
 	for _, d := range duties {
@@ -812,14 +780,23 @@ func (r *NodeRunner) prejoinFinality(n int) {
 	}
 }
 
-// shuffledFinalitySubscribers returns finality subnet's members in a seeded order (so the pre-join
-// dials are reproducible across runs/backends), keyed by (seed, round key, subnet) — the round
-// key is the finality slot in base mode, the AC slot under segregation.
-func (r *NodeRunner) shuffledFinalitySubscribers(n, subnet int) []int {
-	order := slices.Clone(r.view.FinalitySubscribers[subnet])
-	rng := rand.New(rand.NewPCG(r.seed, finalityDialStream|uint64(n)<<32|uint64(subnet)))
+func (r *NodeRunner) pickFresh(members []int, stream uint64, key, subnet int,
+	picked map[int]bool) []int {
+	order := slices.Clone(members)
+	rng := rand.New(rand.NewPCG(r.seed, stream|uint64(key)<<32|uint64(subnet)))
 	rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
-	return order
+	var fresh []int
+	for _, peer := range order {
+		if len(fresh) >= 2 {
+			break
+		}
+		if peer == r.num || r.stablePeers[peer] || picked[peer] {
+			continue
+		}
+		picked[peer] = true
+		fresh = append(fresh, peer)
+	}
+	return fresh
 }
 
 // validatorsPerCell is the voting population behind one aggregate, carried in schedule.json —
@@ -872,28 +849,11 @@ func (r *NodeRunner) emitFinalityVotes(n int, fs *finalityState) {
 // each (subnet, group) has exactly one bucket (voted_origin 0). The group key is n, exactly
 // what FinalityVoteID rides — fslot in base mode, the AC slot under segregation.
 func (r *NodeRunner) emitFinalityVotesPartial(n int, fs *finalityState, at time.Time) {
-	sig := validator.MakePartialSignature(r.sigSize)
-	fanout := map[int][]int{} // foreign duty subnet → positions
 	for _, d := range fs.duties {
 		r.tracer.OnPublish(metrics.FinalityVoteID(n, d.Subnet, d.Val, r.num), false, at)
-		if slices.Contains(fs.ownSubnets, d.Subnet) {
-			data := validator.MakePartialAttData(n, d.Subnet, 0, r.attDataSize)
-			r.nd.PublishLocalPartial(validator.FinalityVoteTopic(d.Subnet), n, d.Position, sig, data)
-			continue
-		}
-		fanout[d.Subnet] = append(fanout[d.Subnet], d.Position)
 	}
-	for subnet, positions := range fanout {
-		data := validator.MakePartialAttData(n, subnet, 0, r.attDataSize)
-		sigs := make([][]byte, len(positions))
-		for i := range sigs {
-			sigs[i] = sig
-		}
-		if err := r.nd.FanoutPartial(validator.FinalityVoteTopic(subnet), n, positions, sigs, data); err != nil {
-			slog.Error("partial finality fanout failed",
-				"node", r.num, "finality_slot", n, "subnet", subnet, "err", err)
-		}
-	}
+	r.publishPartialVotes(n, 0, fs.duties, validator.FinalityVoteTopic,
+		func(subnet int) bool { return slices.Contains(fs.ownSubnets, subnet) })
 }
 
 // emitFinalityAggregate publishes one population-scaled aggregate per aggregated subnet on the
@@ -1004,26 +964,21 @@ func (r *NodeRunner) reapFinality(slot int) {
 // bring-up. A proposer that also attests this slot votes for its own block (block_processed =
 // now); loopback is not routed through the tracer, so this is the only place self-block-seen
 // is set.
-func (r *NodeRunner) publishBlock(when time.Time, msg validator.Message) {
+func (r *NodeRunner) publishBlock(when time.Time, slot int) {
 	time.Sleep(time.Until(when))
 	now := time.Now()
-	r.tracer.OnPublish(metrics.BlockID(msg.Slot, r.num), false, now)
+	msg := validator.MakeBlock(slot, r.num, r.blockSize)
+	r.tracer.OnPublish(metrics.BlockID(slot, r.num), false, now)
 	if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
-		slog.Error("publish block failed", "node", r.num, "slot", msg.Slot, "err", err)
+		slog.Error("publish block failed", "node", r.num, "slot", slot, "err", err)
 	}
 	if r.view.NumColumns > 0 && r.blobs > 0 {
-		for col := range r.view.NumColumns {
-			cmsg := validator.MakeColumn(msg.Slot, col, r.num, r.blobs)
-			r.tracer.OnPublish(metrics.ColumnID(msg.Slot, col, r.num), false, now)
-			if err := r.nd.Publish(r.runCtx, cmsg.Topic, cmsg.Payload); err != nil {
-				slog.Error("publish column failed", "node", r.num, "slot", msg.Slot, "column", col, "err", err)
-			}
-		}
+		r.publishColumns(slot, now)
 		// The proposer holds every column it just made; mark custody complete so it can
 		// self-vote block immediately (it never self-receives — loopback is skipped).
-		r.markColumnsComplete(msg.Slot, now)
+		r.markColumnsComplete(slot, now)
 	}
-	r.onBlockProcessed(msg.Slot, r.num, now)
+	r.onBlockProcessed(slot, r.num, now)
 }
 
 // publishConsensusBlock is publishBlock's ePBS first phase: the small consensus block at the
@@ -1054,14 +1009,7 @@ func (r *NodeRunner) publishExecutionPayload(when time.Time, slot int) {
 		slog.Error("publish execution payload failed", "node", r.num, "slot", slot, "err", err)
 	}
 	if r.blobs > 0 {
-		for col := range r.view.NumColumns {
-			cmsg := validator.MakeColumn(slot, col, r.num, r.blobs)
-			r.tracer.OnPublish(metrics.ColumnID(slot, col, r.num), false, now)
-			if err := r.nd.Publish(r.runCtx, cmsg.Topic, cmsg.Payload); err != nil {
-				slog.Error("publish column failed", "node", r.num, "slot", slot, "column", col,
-					"err", err)
-			}
-		}
+		r.publishColumns(slot, now)
 	}
 	r.onPayloadProcessed(slot)
 	r.markCustodyHeld(slot)
@@ -1128,6 +1076,17 @@ func (r *NodeRunner) onColumnProcessed(slot, col int, at time.Time) {
 	r.mu.Unlock()
 	if complete {
 		r.tryEarlyEmit(slot, ss)
+	}
+}
+
+func (r *NodeRunner) publishColumns(slot int, now time.Time) {
+	for col := range r.view.NumColumns {
+		msg := validator.MakeColumn(slot, col, r.num, r.blobs)
+		r.tracer.OnPublish(metrics.ColumnID(slot, col, r.num), false, now)
+		if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
+			slog.Error("publish column failed", "node", r.num, "slot", slot, "column", col,
+				"err", err)
+		}
 	}
 }
 
@@ -1313,25 +1272,32 @@ func (r *NodeRunner) votedOrigin(ss *slotState) int {
 // share votedOrigin, so each subnet has exactly one vote bucket here; the fork against other
 // nodes' differing votes lives in the attestation_data bytes.
 func (r *NodeRunner) emitPartial(slot int, ss *slotState, votedOrigin int, votedBlock bool, at time.Time) {
-	sig := validator.MakePartialSignature(r.sigSize)
-	fanout := map[int][]int{} // non-member duty subnet → positions
 	for _, d := range ss.attestationDuties {
 		r.tracer.OnPublish(metrics.AttestID(slot, d.Subnet, d.Val, r.num), votedBlock, at)
-		if ss.attestationSubnetsSubscribed[d.Subnet] {
-			data := validator.MakePartialAttData(slot, d.Subnet, votedOrigin, r.attDataSize)
-			r.nd.PublishLocalPartial(validator.AttestationTopic(d.Subnet), slot, d.Position, sig, data)
+	}
+	r.publishPartialVotes(slot, votedOrigin, ss.attestationDuties, validator.AttestationTopic,
+		func(subnet int) bool { return ss.attestationSubnetsSubscribed[subnet] })
+}
+
+func (r *NodeRunner) publishPartialVotes(group, votedOrigin int, duties []schedule.AttestDuty,
+	topic func(subnet int) string, member func(subnet int) bool) {
+	sig := validator.MakePartialSignature(r.sigSize)
+	fanout := map[int][]int{} // non-member duty subnet → positions
+	for _, d := range duties {
+		if member(d.Subnet) {
+			data := validator.MakePartialAttData(group, d.Subnet, votedOrigin, r.attDataSize)
+			r.nd.PublishLocalPartial(topic(d.Subnet), group, d.Position, sig, data)
 			continue
 		}
 		fanout[d.Subnet] = append(fanout[d.Subnet], d.Position)
 	}
-	for subnet, positions := range fanout {
-		data := validator.MakePartialAttData(slot, subnet, votedOrigin, r.attDataSize)
-		sigs := make([][]byte, len(positions))
-		for i := range sigs {
-			sigs[i] = sig
-		}
-		if err := r.nd.FanoutPartial(validator.AttestationTopic(subnet), slot, positions, sigs, data); err != nil {
-			slog.Error("partial fanout failed", "node", r.num, "slot", slot, "subnet", subnet, "err", err)
+	for _, subnet := range slices.Sorted(maps.Keys(fanout)) {
+		positions := fanout[subnet]
+		data := validator.MakePartialAttData(group, subnet, votedOrigin, r.attDataSize)
+		sigs := slices.Repeat([][]byte{sig}, len(positions))
+		if err := r.nd.FanoutPartial(topic(subnet), group, positions, sigs, data); err != nil {
+			slog.Error("partial fanout failed", "node", r.num, "group", group, "subnet", subnet,
+				"err", err)
 		}
 	}
 }
