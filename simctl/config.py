@@ -100,7 +100,8 @@ class AttestationConfig(BaseModel):
     # Aggregate phase (the t≈8 s SignedAggregateAndProof flood on the global topic). Each
     # committee's ~target_aggregators aggregators publish one distinct aggregate each.
     target_aggregators: int = 16  # aggregators per committee (TARGET_AGGREGATORS_PER_COMMITTEE)
-    aggregate_due_ms: int = 8000  # AGGREGATE_DUE (6667 bp of a 12 s slot); 0 ⇒ aggregates off
+    # AGGREGATE_DUE (6667 bp of a 12 s slot). 0 ⇒ no aggregators or sync aggregators are drawn.
+    aggregate_due_ms: int = 8000
     # Transport for the attestation-class floods (standard attestations + finality votes when
     # decoupled): classic one-publish-per-message gossipsub, or the partial-messages extension
     # on the same schedule. A transport, not a phase — validated to need attestations or

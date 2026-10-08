@@ -62,7 +62,7 @@ def _schedule_assignment(config: SimConfig) -> schedule.Assignment | None:
         sync_kwargs = dict(
             sync_size=sc.size,
             sync_subnets=sc.subnets,
-            sync_target_aggregators=sc.target_aggregators,
+            sync_target_aggregators=sc.target_aggregators if a.aggregate_due_ms > 0 else 0,
         )
     dist_kwargs: dict[str, Any] = {}
     vd = config.validator_distribution
@@ -101,7 +101,7 @@ def _schedule_assignment(config: SimConfig) -> schedule.Assignment | None:
             subnet_count=a.subnet_count,
             subnets_per_node=a.subnets_per_node,
             subscribe_floor=a.subscribe_floor,
-            target_aggregators=a.target_aggregators,
+            target_aggregators=a.target_aggregators if a.aggregate_due_ms > 0 else 0,
             seed=config.seed,
             num_slots=config.num_slots,
             **col_kwargs,

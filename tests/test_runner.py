@@ -234,6 +234,13 @@ def test_schedule_assignment_carries_aggregator_knobs():
     assert len(a.slots[0].aggregators) == cfg.attestation.committees  # one set per committee
 
 
+def test_aggregate_due_zero_draws_no_aggregators():
+    cfg = _attest_config(validators=24, committees=1, committee_size=2,
+                         subscribe_floor=2, aggregate_due_ms=0)
+    a = runner._schedule_assignment(cfg)
+    assert all(not aggs for s in a.slots for aggs in s.aggregators)
+
+
 def test_schedule_assignment_carries_sync_knobs():
     cfg = config.SimConfig(
         topology=config.TopologyConfig(num_nodes=16, degree=4),
