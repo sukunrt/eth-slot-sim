@@ -8,6 +8,11 @@ converts a run dir ONCE into <run-dir>/parquet/:
   publishes.parquet  kind, slot, subnet, attester, origin, voted_block, t_ns
   meta.json          {"nodes": [...]} — every host dir, so a node that received NOTHING
                      still counts in coverage checks (it appears in no parquet row)
+  bandwidth.parquet  node, t_ns, interval_ms, topic, event, kind, bytes — only when
+                     schedule.json's run sets gossipsub_bandwidth_log: one row per non-zero
+                     (window, topic, event, kind) of the "gossipsub topic bandwidth" lines.
+                     t_ns is the window END (slog time, µs precision); topic "" holds the
+                     unattributed bytes. Event tables never depend on it.
 
 The conversion is additive: raw logs are never touched, and re-running is a no-op unless
 --force. DuckDB does the heavy lifting (parallel NDJSON scan over the host glob); non-event
@@ -32,16 +37,40 @@ _COLUMNS = (
     "attester: 'BIGINT', origin: 'BIGINT', voted_block: 'BOOLEAN', t_ns: 'BIGINT'}"
 )
 
+# go-gossipsub-trace's per-kind byte fields (<kind>_bytes); a topic line carries only the
+# non-zero ones. bytes_per_second is never read: a zero-length final window logs it as an
+# error string, which would make ignore_errors drop the whole line.
+BANDWIDTH_KINDS = (
+    "publish", "subscribe", "unsubscribe", "ihave", "iwant", "idontwant", "graft", "prune",
+    "overhead", "other",
+)
+_BANDWIDTH_COLUMNS = (
+    "{msg: 'VARCHAR', time: 'VARCHAR', node: 'BIGINT', topic: 'VARCHAR', event: 'VARCHAR', "
+    "interval_ms: 'DOUBLE', " + ", ".join(f"{k}_bytes: 'BIGINT'" for k in BANDWIDTH_KINDS) + "}"
+)
+
+
+def bandwidth_logged(run_dir: Path) -> bool:
+    """True when the run set gossipsub_bandwidth_log (schedule.json's run section)."""
+    path = run_dir / "schedule.json"
+    if not path.exists():
+        return False
+    return bool(json.loads(path.read_text()).get("run", {}).get("gossipsub_bandwidth_log"))
+
 
 def convert(run_dir: Path, force: bool = False) -> Path:
     """Convert run_dir's slog stdout files into run_dir/parquet/; returns the parquet dir.
-    Idempotent: skips work if the outputs already exist (unless force)."""
+    Idempotent: skips each output that already exists (unless force), so an older parquet
+    dir only gains bandwidth.parquet."""
     hosts_dir = run_dir / "shadow.data" / "hosts"
     if not hosts_dir.is_dir():
         raise FileNotFoundError(f"no shadow.data/hosts under {run_dir}")
     out_dir = run_dir / "parquet"
     outputs = [out_dir / "arrivals.parquet", out_dir / "publishes.parquet", out_dir / "meta.json"]
-    if not force and all(p.exists() for p in outputs):
+    events = force or not all(p.exists() for p in outputs)
+    bandwidth = out_dir / "bandwidth.parquet"
+    bandwidth_todo = bandwidth_logged(run_dir) and (force or not bandwidth.exists())
+    if not events and not bandwidth_todo:
         return out_dir
 
     nodes = sorted(
@@ -56,6 +85,16 @@ def convert(run_dir: Path, force: bool = False) -> Path:
     glob = str(hosts_dir / "node*" / "slot-sim-node.*.stdout")
     con = duckdb.connect()
     con.execute("SET preserve_insertion_order = false")  # cuts sort memory on big runs
+    if events:
+        _convert_events(con, glob, out_dir)
+        (out_dir / "meta.json").write_text(json.dumps({"nodes": nodes}) + "\n")
+    if bandwidth_todo:
+        _convert_bandwidth(con, glob, bandwidth)
+    con.close()
+    return out_dir
+
+
+def _convert_events(con: duckdb.DuckDBPyConnection, glob: str, out_dir: Path) -> None:
     src = f"read_ndjson('{glob}', columns={_COLUMNS}, ignore_errors=true)"
     con.execute(
         f"""COPY (SELECT node, kind, slot, subnet, attester, origin, t_ns
@@ -72,9 +111,22 @@ def convert(run_dir: Path, force: bool = False) -> Path:
                   ORDER BY kind, slot, subnet, attester)
             TO '{out_dir / "publishes.parquet"}' (FORMAT parquet, COMPRESSION zstd)"""
     )
-    con.close()
-    (out_dir / "meta.json").write_text(json.dumps({"nodes": nodes}) + "\n")
-    return out_dir
+
+
+def _convert_bandwidth(con: duckdb.DuckDBPyConnection, glob: str, out: Path) -> None:
+    src = f"read_ndjson('{glob}', columns={_BANDWIDTH_COLUMNS}, ignore_errors=true)"
+    kinds = ", ".join(f"{k}_bytes AS {k}" for k in BANDWIDTH_KINDS)
+    con.execute(
+        f"""COPY (SELECT node, t_ns, interval_ms, topic, event, kind, bytes
+                  FROM (SELECT node, epoch_us(CAST(time AS TIMESTAMPTZ)) * 1000 AS t_ns,
+                               interval_ms, topic, event, {kinds}
+                        FROM {src}
+                        WHERE msg = 'gossipsub topic bandwidth')
+                  UNPIVOT (bytes FOR kind IN ({", ".join(BANDWIDTH_KINDS)}))
+                  WHERE bytes > 0
+                  ORDER BY node, t_ns)
+            TO '{out}' (FORMAT parquet, COMPRESSION zstd)"""
+    )
 
 
 def main(argv: list[str]) -> int:

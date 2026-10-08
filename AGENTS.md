@@ -66,6 +66,10 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   check_arrivals stays the stdlib-only REFERENCE implementation;
   the two paths are pinned to identical reports by `tests/test_duck_report.py` — extend
   both together.
+- `analysis/plot_bandwidth.py <run> --slot S` — one slot's GossipSub rate per node (median
+  home + median supernode by default), stacked by topic and by kind. Reads
+  `parquet/bandwidth.parquet`, which `to_parquet.py` writes only when the run set
+  `gossipsub_bandwidth_log`.
 - `tests/` — pytest suite for the Python side.
 
 ## Two backends, one plan

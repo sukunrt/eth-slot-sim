@@ -88,3 +88,24 @@ def test_convert_is_idempotent_unless_forced(tmp_path):
 def test_convert_requires_run_dir(tmp_path):
     with pytest.raises(FileNotFoundError):
         to_parquet.convert(tmp_path)
+
+
+def test_convert_skips_bandwidth_unless_logged(tmp_path):
+    out = to_parquet.convert(_mini_run(tmp_path))  # bandwidth lines, but no knob in schedule
+    assert not (out / "bandwidth.parquet").exists()
+    (tmp_path / "schedule.json").write_text(json.dumps({"run": {"gossipsub_bandwidth_log": False}}))
+    to_parquet.convert(tmp_path, force=True)
+    assert not (out / "bandwidth.parquet").exists()
+
+
+def test_convert_adds_bandwidth_table_without_rewriting_events(tmp_path):
+    out = to_parquet.convert(_mini_run(tmp_path))
+    before = (out / "arrivals.parquet").stat().st_mtime_ns
+    (tmp_path / "schedule.json").write_text(json.dumps({"run": {"gossipsub_bandwidth_log": True}}))
+    assert to_parquet.convert(tmp_path) == out
+    assert (out / "arrivals.parquet").stat().st_mtime_ns == before
+    rows = duckdb.connect().execute(
+        f"SELECT * FROM '{out / 'bandwidth.parquet'}' ORDER BY ALL").fetchall()
+    t_ns = 1_767_225_600 * 10**9  # 2026-01-01T00:00:00Z
+    topic = "/eth2/00000000/beacon_block/ssz_snappy"
+    assert rows == [(0, t_ns, 36.4, topic, "send", "publish", 4145)]  # totals line: no rows
