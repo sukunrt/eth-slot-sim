@@ -38,6 +38,11 @@ _BANDWIDTH = [
          "node": 0, "topic": "/eth2/00000000/beacon_block/ssz_snappy", "event": "send",
          "interval_ms": 36.4, "publish_bytes": 4145, "bytes": 4237, "final": True}
     ),
+    json.dumps(
+        {"time": "2026-01-01T00:00:00Z", "level": "INFO", "msg": "gossipsub topic bandwidth",
+         "node": 0, "topic": "/eth2/00000000/finality_vote_0/ssz_snappy", "event": "queue",
+         "interval_ms": 36.4, "partial_bytes": 900, "bytes": 905, "final": True}
+    ),
 ]
 
 
@@ -107,5 +112,8 @@ def test_convert_adds_bandwidth_table_without_rewriting_events(tmp_path):
     rows = duckdb.connect().execute(
         f"SELECT * FROM '{out / 'bandwidth.parquet'}' ORDER BY ALL").fetchall()
     t_ns = 1_767_225_600 * 10**9  # 2026-01-01T00:00:00Z
-    topic = "/eth2/00000000/beacon_block/ssz_snappy"
-    assert rows == [(0, t_ns, 36.4, topic, "send", "publish", 4145)]  # totals line: no rows
+    block, vote = (f"/eth2/00000000/{t}/ssz_snappy" for t in ("beacon_block", "finality_vote_0"))
+    assert rows == [  # totals line: no rows
+        (0, t_ns, 36.4, block, "send", "publish", 4145),
+        (0, t_ns, 36.4, vote, "queue", "partial", 900),
+    ]

@@ -42,7 +42,7 @@ _COLUMNS = (
 # error string, which would make ignore_errors drop the whole line.
 BANDWIDTH_KINDS = (
     "publish", "subscribe", "unsubscribe", "ihave", "iwant", "idontwant", "graft", "prune",
-    "overhead", "other",
+    "partial", "overhead", "other",
 )
 _BANDWIDTH_COLUMNS = (
     "{msg: 'VARCHAR', time: 'VARCHAR', node: 'BIGINT', topic: 'VARCHAR', event: 'VARCHAR', "

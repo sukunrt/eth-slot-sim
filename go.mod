@@ -4,12 +4,12 @@ go 1.26
 
 require (
 	github.com/libp2p/go-libp2p v0.47.0
-	github.com/libp2p/go-libp2p-pubsub v0.18.0
+	github.com/libp2p/go-libp2p-pubsub v0.17.1-0.20261008193949-01f2e9cb90ac
 	github.com/marcopolo/simnet v0.0.7
 	github.com/multiformats/go-multiaddr v0.16.1
 	github.com/prometheus/client_golang v1.24.1
 	github.com/quic-go/quic-go v0.59.0
-	github.com/sukunrt/go-gossipsub-trace v0.0.1
+	github.com/sukunrt/go-gossipsub-trace v0.0.3-0.20261008193949-077b486fd988
 	go.uber.org/fx v1.24.0
 	google.golang.org/protobuf v1.36.11
 )

@@ -50,9 +50,9 @@ TOPIC_ORDER = (
     "sync_committee_contribution_and_proof", "payload_attestation_message",
 )
 KIND_GROUPS = {
-    "publish": "publish (msg)", "idontwant": "idontwant", "ihave": "ihave", "iwant": "iwant",
-    "graft": "graft", "prune": "prune", "subscribe": "sub/unsub", "unsubscribe": "sub/unsub",
-    "other": "other (ext)", "overhead": "overhead",
+    "publish": "publish (msg)", "partial": "partial", "idontwant": "idontwant", "ihave": "ihave",
+    "iwant": "iwant", "graft": "graft", "prune": "prune", "subscribe": "sub/unsub",
+    "unsubscribe": "sub/unsub", "other": "other (ext)", "overhead": "overhead",
 }
 KIND_SQL = "CASE kind {} ELSE kind END".format(
     " ".join(f"WHEN '{k}' THEN '{g}'" for k, g in KIND_GROUPS.items()))
