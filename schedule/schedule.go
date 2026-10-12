@@ -123,6 +123,9 @@ type DecoupledConsensusConfig struct {
 	FCVoteOffsetMs                  int  `json:"fc_vote_offset_ms"`
 	FinalitySlotAggregationFraction int  `json:"finality_slot_aggregation_fraction"`
 	RoundAggregationFraction        int  `json:"round_aggregation_fraction"`
+	FCVoteStagger                   bool `json:"fc_vote_stagger"`
+	FCVoteStaggerTailMs             int  `json:"fc_vote_stagger_tail_ms"`
+	FCVoteStaggerStepMs             int  `json:"fc_vote_stagger_step_ms"`
 }
 
 type EPBSConfig struct {
@@ -165,6 +168,9 @@ type SlotPlan struct {
 	// hosting); the host node carries the duty. Present only on a finality-boundary slot
 	// (slot % k == 0), nil otherwise.
 	FinalityAggregators [][]AttesterRef `json:"finality_aggregators,omitempty"`
+	// FinalityVoteBuckets[subnet][position] = the publish bucket of the validator at that
+	// position of this slot's (subnet, round) cell (staggered FC votes). Nil when off.
+	FinalityVoteBuckets [][]int `json:"finality_vote_buckets,omitempty"`
 }
 
 // Assignment is the whole run's plan: the stable per-subnet subscribe set plus the
@@ -258,11 +264,13 @@ func (a *Assignment) Segregated() bool {
 // AttestDuty is one attestation a node owes: which validator, on which subnet, at which
 // committee position — the partial transport's wire identity (the committee seat for standard
 // attestations, the finality cell rank for finality votes; zero for AC votes, which stay
-// classic). Content-free — the vote is decided later, by the coupling.
+// classic). Content-free — the vote is decided later, by the coupling. Bucket is a finality
+// vote's publish bucket under the FC-vote stagger, zero otherwise.
 type AttestDuty struct {
 	Subnet   int
 	Val      int
 	Position int
+	Bucket   int
 }
 
 // ACVoteDuty is one availability-chain vote a node owes: which validator. The AC vote rides one
@@ -433,6 +441,27 @@ func (a *Assignment) Node(node int) View {
 	return v
 }
 
+// Staggered reports whether the plan carries a staggered FC-vote draw.
+func (a *Assignment) Staggered() bool {
+	return slices.ContainsFunc(a.Slots, func(sp SlotPlan) bool {
+		return len(sp.FinalityVoteBuckets) > 0
+	})
+}
+
+// MaxFinalityVoteBucket returns the highest FC-vote publish bucket in the plan; 0 when the plan
+// is not staggered.
+func (a *Assignment) MaxFinalityVoteBucket() int {
+	m := 0
+	for _, sp := range a.Slots {
+		for _, cell := range sp.FinalityVoteBuckets {
+			if len(cell) > 0 {
+				m = max(m, slices.Max(cell))
+			}
+		}
+	}
+	return m
+}
+
 // finalityVoteDuties returns the finality votes node owes in round `slot` — one (val, subnet)
 // pair per hosted validator, the subnet from FinalitySubnetOf (one node's keys can land on many
 // subnets; it fans out where it isn't a member). Base mode ignores slot: every hosted validator
@@ -449,8 +478,10 @@ func (a *Assignment) finalityVoteDuties(node, slot int) []AttestDuty {
 	var out []AttestDuty
 	duty := func(val int) {
 		if include(val) {
-			out = append(out, AttestDuty{Subnet: a.FinalitySubnetOf[val], Val: val,
-				Position: a.FinalityPosition(val)})
+			d := AttestDuty{Subnet: a.FinalitySubnetOf[val], Val: val,
+				Position: a.FinalityPosition(val)}
+			d.Bucket = a.finalityVoteBucket(slot, d.Subnet, d.Position)
+			out = append(out, d)
 		}
 	}
 	if c := a.ValidatorCounts; len(c) > 0 {
@@ -467,6 +498,17 @@ func (a *Assignment) finalityVoteDuties(node, slot int) []AttestDuty {
 		duty(val)
 	}
 	return out
+}
+
+func (a *Assignment) finalityVoteBucket(slot, subnet, position int) int {
+	if !a.Segregated() || slot >= len(a.Slots) {
+		return 0
+	}
+	buckets := a.Slots[slot].FinalityVoteBuckets
+	if subnet >= len(buckets) || position >= len(buckets[subnet]) {
+		return 0
+	}
+	return buckets[subnet][position]
 }
 
 // finalityAggregations returns the finality subnets node aggregates in round `slot` — the

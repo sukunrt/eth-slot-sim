@@ -6,6 +6,7 @@ it), so it is tested exhaustively before any network exists. Stdlib + pytest onl
 
 import json
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,7 @@ _SEGREGATED_FIXTURE_PARAMS = schedule.Params(
     decoupled=True, validator_segregation=True, ac_vote_size=4, ac_slots_per_finality_slot=2,
     fs_subnets=3, fs_aggregators=2, seed=1, num_slots=4,
 )
+_STAGGERED_FIXTURE_PARAMS = replace(_SEGREGATED_FIXTURE_PARAMS, fc_vote_stagger_buckets=3)
 
 
 def _attesters(slot: schedule.SlotPlan) -> list[schedule.AttesterRef]:
@@ -101,6 +103,8 @@ def test_same_seed_identical_seed_plus_one_differs():
                  id="decoupled"),
     pytest.param("segregated_schedule.json", _SEGREGATED_FIXTURE_PARAMS, list(range(8)),
                  id="segregated"),
+    pytest.param("staggered_schedule.json", _STAGGERED_FIXTURE_PARAMS, list(range(8)),
+                 id="staggered"),
 ])
 def test_committed_fixture_is_current(fixture, params, supers):
     # The Go contract tests (schedule/committee_test.go, schedule/schedule_test.go) load these
@@ -297,6 +301,8 @@ _RAISE_CASES = [
     pytest.param(schedule.Params(n=8, v=16, c=2, sc=4, validator_segregation=True), [0, 1],
                  None, id="segregation_requires_decoupled"),
     pytest.param(_tiered_params(), [], "supernodes", id="tiered_requires_supers"),
+    pytest.param(_decoupled_params(fc_vote_stagger_buckets=3), _DECOUPLED_SUPERS,
+                 "validator_segregation", id="stagger_requires_segregation"),
 ]
 
 
@@ -453,6 +459,27 @@ def test_segregation_off_keeps_decoupled_schedule_unchanged():
     assert all(
         ("finality_aggregators" in s) == (s["slot"] % 2 == 0) for s in d["slots"]
     )
+
+
+def test_fc_vote_buckets_dealt_per_cell():
+    params = _segregated_params(v=64, num_slots=6, fc_vote_stagger_buckets=3)
+    a = schedule.generate(params, supers=_DECOUPLED_SUPERS)
+    assert a.to_dict() == schedule.generate(params, supers=_DECOUPLED_SUPERS).to_dict()
+    for sp in a.slots:
+        cells = a.validators_per_round_subnet[sp.slot % 2]
+        assert sp.finality_vote_buckets is not None
+        assert [len(b) for b in sp.finality_vote_buckets] == cells
+        for buckets in sp.finality_vote_buckets:
+            sizes = Counter(buckets)
+            assert set(sizes) <= {0, 1, 2}
+            assert max(sizes.values()) - min(sizes[b] for b in range(3)) <= 1
+    # Same round, same cells, fresh deal.
+    assert a.slots[0].finality_vote_buckets != a.slots[2].finality_vote_buckets
+
+
+def test_fc_vote_buckets_absent_without_stagger():
+    d = schedule.generate(_segregated_params(), supers=_DECOUPLED_SUPERS).to_dict()
+    assert all("finality_vote_buckets" not in s for s in d["slots"])
 
 
 def test_aggregators_seeded_vary_across_slots():

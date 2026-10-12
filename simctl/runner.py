@@ -90,7 +90,11 @@ def _schedule_assignment(config: SimConfig) -> schedule.Assignment | None:
             fs_subnets=dcc.fs_subnets,
             fs_aggregators=dcc.fs_aggregators,
             validator_segregation=dcc.validator_segregation,
+            fc_vote_stagger_buckets=config.fc_vote_stagger_buckets(),
         )
+        if dcc.fc_vote_stagger and dcc.fc_vote_offset_ms != 0 and \
+                "fc_vote_offset_ms" in dcc.model_fields_set:
+            print(f"fc_vote_stagger: fc_vote_offset_ms ({dcc.fc_vote_offset_ms}) ignored")
     return schedule.generate(
         schedule.Params(
             n=tc.num_nodes,

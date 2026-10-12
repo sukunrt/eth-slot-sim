@@ -71,6 +71,27 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 			FinalitySlotAggregationFraction: dcc.FinalitySlotAggregationFraction,
 			ValidatorSegregation:            a.Segregated(),
 			RoundAggregationFraction:        dcc.RoundAggregationFraction}
+		if dcc.FCVoteStagger != a.Staggered() {
+			return nil, nil, fmt.Errorf("fc_vote_stagger is %v but the plan's "+
+				"finality_vote_buckets say %v", dcc.FCVoteStagger, a.Staggered())
+		}
+		if dcc.FCVoteStagger {
+			if !a.Segregated() {
+				return nil, nil, errors.New("fc_vote_stagger needs a segregated plan")
+			}
+			step := ms(dcc.FCVoteStaggerStepMs)
+			if step <= 0 {
+				return nil, nil, errors.New("fc_vote_stagger but fc_vote_stagger_step_ms is unset")
+			}
+			slot := seconds(run.SlotDurationSeconds)
+			due := time.Duration(dcc.RoundAggregationFraction) * slot / 100
+			last := time.Duration(a.MaxFinalityVoteBucket()) * step
+			if end := due - ms(dcc.FCVoteStaggerTailMs); last >= end {
+				return nil, nil, fmt.Errorf("the last FC-vote bucket publishes at %v, not "+
+					"before %v (aggregation deadline − fc_vote_stagger_tail_ms)", last, end)
+			}
+			dc.FCVoteStaggerStep = step
+		}
 	}
 
 	var ep *EPBSParams

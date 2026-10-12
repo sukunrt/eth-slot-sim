@@ -26,18 +26,27 @@ func buildNode0(t *testing.T, a *schedule.Assignment) (*node.Node, error) {
 	return nd, err
 }
 
+// staggerRun is a valid stagger section: 75% of 12s − 2s tail ⇒ buckets 0..6 at 1s steps.
+func staggerRun() schedule.DecoupledConsensusConfig {
+	return schedule.DecoupledConsensusConfig{Enabled: true, RoundAggregationFraction: 75,
+		FCVoteStagger: true, FCVoteStaggerTailMs: 2000, FCVoteStaggerStepMs: 1000}
+}
+
 // The cross-checks that used to be scattered over the Shadow binary's flag parsing (and
 // its settle-window assertion) are one set of errors on the schedule's run section.
 func TestNewNodeFromScheduleRejects(t *testing.T) {
 	decoupledPlan := func() *schedule.Assignment {
-		return &schedule.Assignment{
+		a := &schedule.Assignment{
 			Params:              schedule.Params{N: 2, Seed: 1, NumSlots: 1, AcSlotsPerFinalitySlot: 1},
 			FinalitySubscribers: [][]int{{0, 1}},
 			FinalitySubnetOf:    []int{0, 0},
 			ValidatorsPerSubnet: []int{2},
+			FinalityRoundOf:     []int{0, 0},
 			Slots:               []schedule.SlotPlan{{Slot: 0}},
 			Run:                 testRun(),
 		}
+		a.Slots[0].FinalityVoteBuckets = [][]int{{0, 6}}
+		return a
 	}
 	cases := []struct {
 		name string
@@ -62,6 +71,27 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 		{"unknown transport", "want classic or partial", func(a *schedule.Assignment) {
 			a.Run.Attestation.Transport = "quic"
 		}},
+		{"stagger without the draw", "finality_vote_buckets", func(a *schedule.Assignment) {
+			a.Run.DecoupledConsensus = staggerRun()
+			a.Slots[0].FinalityVoteBuckets = nil
+		}},
+		{"draw without the stagger", "finality_vote_buckets", func(a *schedule.Assignment) {
+			a.Run.DecoupledConsensus.Enabled = true
+			a.Run.DecoupledConsensus.RoundAggregationFraction = 75
+		}},
+		{"stagger on a base plan", "segregated", func(a *schedule.Assignment) {
+			a.Run.DecoupledConsensus = staggerRun()
+			a.FinalityRoundOf = nil
+		}},
+		{"stagger without a step", "step_ms", func(a *schedule.Assignment) {
+			a.Run.DecoupledConsensus = staggerRun()
+			a.Run.DecoupledConsensus.FCVoteStaggerStepMs = 0
+		}},
+		// 75% of 12s − 2s tail = 7s: bucket 7 publishes at 7s, on the bound.
+		{"bucket past the tail", "not before 7s", func(a *schedule.Assignment) {
+			a.Run.DecoupledConsensus = staggerRun()
+			a.Slots[0].FinalityVoteBuckets = [][]int{{0, 7}}
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,6 +103,13 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 			}
 		})
 	}
+	t.Run("valid stagger", func(t *testing.T) {
+		a := decoupledPlan()
+		a.Run.DecoupledConsensus = staggerRun()
+		if _, err := buildNode0(t, a); err != nil {
+			t.Fatalf("err = %v, want nil (bucket 6 publishes before 7s)", err)
+		}
+	})
 }
 
 // An empty plan is block-only: attest/sync are forced off silently, so the builder does

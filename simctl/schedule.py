@@ -70,6 +70,9 @@ class Params:
     # finality_round_of[v] == s % k vote in it, and fc_aggregators are drawn per AC slot instead
     # of per finality slot.
     validator_segregation: bool = False
+    # Staggered FC votes (0 ⇒ off; requires segregation): per AC slot, each (subnet, round) cell's
+    # positions are dealt into this many publish buckets (finality_vote_buckets).
+    fc_vote_stagger_buckets: int = 0
     # Validator→node distribution (the Dist seam). "uniform":
     # validator v → node v % N, no schedule field, V from the v knob — the status quo. "tiered":
     # regular nodes draw count i+1 with regular_weights[i]; supernodes draw a truncated log-normal
@@ -114,6 +117,9 @@ class SlotPlan:
     # once per finality slot. Segregated: set on EVERY slot (each AC slot is a round with its
     # own fresh draw). None otherwise.
     finality_aggregators: list[list[AttesterRef]] | None = None
+    # finality_vote_buckets[subnet][position] = the publish bucket of the validator at that
+    # position of this slot's (subnet, round) cell. None unless the FC-vote stagger is on.
+    finality_vote_buckets: list[list[int]] | None = None
 
 
 @dataclass
@@ -223,6 +229,8 @@ def _slot_dict(s: SlotPlan) -> dict:
         d["finality_aggregators"] = [
             [_ref_dict(r) for r in aggs] for aggs in s.finality_aggregators
         ]
+    if s.finality_vote_buckets is not None:  # only when the FC-vote stagger is on
+        d["finality_vote_buckets"] = s.finality_vote_buckets
     return d
 
 
@@ -290,6 +298,8 @@ def generate(p: Params, supers: list[int] | None = None) -> Assignment:
     validators_per_round_subnet: list[list[int]] | None = None
     if p.validator_segregation and not p.decoupled:
         raise ValueError("validator_segregation requires decoupled")
+    if p.fc_vote_stagger_buckets > 0 and not p.validator_segregation:
+        raise ValueError("fc_vote_stagger_buckets requires validator_segregation")
     if p.decoupled:
         if p.num_columns <= 0:
             raise ValueError("decoupled consensus needs data columns (num_columns > 0) — they gate the AC vote")
@@ -315,7 +325,7 @@ def generate(p: Params, supers: list[int] | None = None) -> Assignment:
 
     slots = [
         _slot_plan(p, slot, subscribers, proposer_pool[slot % len(proposer_pool)],
-                   node_of, sync_subscribers)
+                   node_of, sync_subscribers, validators_per_round_subnet)
         for slot in range(p.num_slots)
     ]
     return Assignment(
@@ -506,6 +516,7 @@ def _slot_plan(
     proposer: int,
     node_of: Callable[[int], int],
     sync_subscribers: list[list[int]] | None = None,
+    validators_per_round_subnet: list[list[int]] | None = None,
 ) -> SlotPlan:
     committees: list[list[AttesterRef]] = []
     subnet_of: list[int] = []
@@ -565,6 +576,15 @@ def _slot_plan(
                 ]
                 for subnet in range(p.fs_subnets)
             ]
+    # Per cell: shuffled positions dealt round-robin from a random start bucket, so bucket sizes
+    # differ by ≤ 1 and small cells don't pile into bucket 0. Stream 15: the next free after 14.
+    finality_vote_buckets: list[list[int]] | None = None
+    if p.fc_vote_stagger_buckets > 0 and validators_per_round_subnet is not None:
+        cells = validators_per_round_subnet[slot % p.ac_slots_per_finality_slot]
+        finality_vote_buckets = [
+            _deal_buckets(_rng(p.seed, 15, slot, subnet), size, p.fc_vote_stagger_buckets)
+            for subnet, size in enumerate(cells)
+        ]
     # ePBS PTC: a flat per-slot draw like ac_voters, clamped to V. Stream 14: the next free
     # after 13 (see _finality_round_of).
     ptc_voters: list[AttesterRef] | None = None
@@ -578,4 +598,15 @@ def _slot_plan(
         slot=slot, committees=committees, subnet_of=subnet_of, aggregators=aggregators,
         proposer=proposer, sync_aggregators=sync_aggregators, ac_voters=ac_voters,
         ptc_voters=ptc_voters, finality_aggregators=finality_aggregators,
+        finality_vote_buckets=finality_vote_buckets,
     )
+
+
+def _deal_buckets(rng: random.Random, size: int, buckets: int) -> list[int]:
+    order = list(range(size))
+    rng.shuffle(order)
+    start = rng.randrange(buckets)
+    out = [0] * size
+    for i, pos in enumerate(order):
+        out[pos] = (start + i) % buckets
+    return out

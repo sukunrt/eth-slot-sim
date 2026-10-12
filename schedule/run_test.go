@@ -31,7 +31,8 @@ func TestLoadRunFixtureContract(t *testing.T) {
 			VerifyParallelismSuper: 12, VerifyParallelismRegular: 3},
 		Sync: SyncConfig{Enabled: false},
 		DecoupledConsensus: DecoupledConsensusConfig{Enabled: true, FCVoteOffsetMs: 1500,
-			FinalitySlotAggregationFraction: 40, RoundAggregationFraction: 70},
+			FinalitySlotAggregationFraction: 40, RoundAggregationFraction: 70,
+			FCVoteStagger: true, FCVoteStaggerTailMs: 1500, FCVoteStaggerStepMs: 500},
 		EPBS: EPBSConfig{Enabled: true, ConsensusBlockSize: 3072, PayloadOffsetMs: 400,
 			PayloadJitterMs: 600, PTCDueMs: 8500},
 	}

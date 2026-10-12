@@ -105,6 +105,7 @@ def _fixture_config() -> config.SimConfig:
             ac_vote_size=6, ac_slots_per_finality_slot=2, fs_subnets=3, fs_aggregators=2,
             finality_slot_aggregation_fraction=40, fc_vote_offset_ms=1500,
             validator_segregation=True, round_aggregation_fraction=70,
+            fc_vote_stagger=True, fc_vote_stagger_tail_ms=1500, fc_vote_stagger_step_ms=500,
         ),
         epbs=config.EPBSConfig(
             consensus_block_size=3072, payload_offset_ms=400, payload_jitter_ms=600,
@@ -263,6 +264,28 @@ def test_schedule_assignment_carries_segregation():
     assert a.finality_round_of is not None and len(a.finality_round_of) == 32
     assert a.validators_per_round_subnet is not None  # k×fs cell counts
     assert a.slots[1].finality_aggregators is not None  # every slot is a round
+
+
+def _staggered_config(**dc):
+    return _decoupled_config(
+        decoupled_consensus=config.DecoupledConsensusConfig(
+            ac_vote_size=8, ac_slots_per_finality_slot=2, fs_subnets=2, fs_aggregators=2,
+            validator_segregation=True, round_aggregation_fraction=75, fc_vote_stagger=True,
+            **dc,
+        ),
+    )
+
+
+def test_schedule_assignment_carries_fc_vote_buckets(capsys):
+    a = runner._schedule_assignment(_staggered_config())
+    assert all(sp.finality_vote_buckets is not None for sp in a.slots)
+    assert {b for sp in a.slots for cell in sp.finality_vote_buckets for b in cell} <= set(range(7))
+    assert "ignored" not in capsys.readouterr().out  # the default offset is not a user choice
+
+
+def test_stagger_warns_on_explicit_offset(capsys):
+    runner._schedule_assignment(_staggered_config(fc_vote_offset_ms=500))
+    assert "fc_vote_offset_ms (500) ignored" in capsys.readouterr().out
 
 
 def test_stop_time_covers_startup_slots_drain():

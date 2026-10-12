@@ -137,6 +137,25 @@
             "position": 1
           }
         ]
+      ],
+      "finality_vote_buckets": [
+        [
+          10,
+          9
+        ],
+        [
+          6,
+          7,
+          9,
+          8
+        ],
+        [
+          2,
+          1,
+          3,
+          0,
+          10
+        ]
       ]
     },
     {
@@ -257,6 +276,27 @@
             "subnet": 2,
             "position": 1
           }
+        ]
+      ],
+      "finality_vote_buckets": [
+        [
+          6
+        ],
+        [
+          3,
+          8,
+          5,
+          6,
+          4,
+          7
+        ],
+        [
+          6,
+          4,
+          2,
+          5,
+          3,
+          1
         ]
       ]
     },
@@ -379,6 +419,25 @@
             "position": 1
           }
         ]
+      ],
+      "finality_vote_buckets": [
+        [
+          10,
+          9
+        ],
+        [
+          0,
+          10,
+          8,
+          9
+        ],
+        [
+          6,
+          7,
+          9,
+          10,
+          8
+        ]
       ]
     },
     {
@@ -499,6 +558,27 @@
             "subnet": 2,
             "position": 1
           }
+        ]
+      ],
+      "finality_vote_buckets": [
+        [
+          3
+        ],
+        [
+          5,
+          1,
+          0,
+          4,
+          2,
+          3
+        ],
+        [
+          0,
+          1,
+          3,
+          2,
+          10,
+          9
         ]
       ]
     }
@@ -718,7 +798,10 @@
       "finality_slot_aggregation_fraction": 40,
       "fc_vote_offset_ms": 1500,
       "validator_segregation": true,
-      "round_aggregation_fraction": 70
+      "round_aggregation_fraction": 70,
+      "fc_vote_stagger": true,
+      "fc_vote_stagger_tail_ms": 1500,
+      "fc_vote_stagger_step_ms": 500
     },
     "epbs": {
       "enabled": true,

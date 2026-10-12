@@ -138,6 +138,25 @@ def test_base_fraction_ignored_when_segregated(tmp_path):
     assert cfg.decoupled_consensus.validator_segregation is True
 
 
+@pytest.mark.parametrize("extra,want", [
+    pytest.param("  round_aggregation_fraction: 75\n", 7, id="9s_due_2s_tail"),
+    pytest.param("", 7, id="8040ms_due_rounds_up"),
+    pytest.param("  fc_vote_stagger_step_ms: 500\n", 13, id="half_second_step"),
+    # The offset is ignored under the stagger, so it may exceed the deadline.
+    pytest.param("  fc_vote_offset_ms: 9000\n", 7, id="offset_ignored"),
+])
+def test_fc_vote_stagger_buckets(tmp_path, extra, want):
+    p = tmp_path / "c.yaml"
+    p.write_text(_decoupled_yaml(dc_body=_segregated_body("  fc_vote_stagger: true\n" + extra)))
+    assert config.load_config(p).fc_vote_stagger_buckets() == want
+
+
+def test_fc_vote_stagger_buckets_off(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text(_decoupled_yaml(dc_body=_segregated_body()))
+    assert config.load_config(p).fc_vote_stagger_buckets() == 0
+
+
 def test_validator_distribution_tiered_loads_with_defaults(tmp_path):
     p = tmp_path / "c.yaml"
     p.write_text(
@@ -295,6 +314,16 @@ _RAISE_CASES = [
     # Per-AC-slot bound: fc_vote_offset_ms < round_aggregation_fraction% · slot (67%·12s = 8040ms).
     pytest.param(_decoupled_yaml(dc_body=_segregated_body("  fc_vote_offset_ms: 9000\n")),
                  None, id="vote_offset_must_precede_round_deadline"),
+    pytest.param(_decoupled_yaml(dc_body=_VOTE_OFFSET_BODY.replace("20000", "0")
+                                 + "  fc_vote_stagger: true\n"),
+                 "requires validator_segregation", id="stagger_requires_segregation"),
+    pytest.param(_decoupled_yaml(dc_body=_segregated_body(
+        "  fc_vote_stagger: true\n  fc_vote_stagger_step_ms: 0\n")),
+                 "step_ms", id="stagger_step_must_be_positive"),
+    # 67%·12s = 8040ms: the tail must leave room for bucket 0.
+    pytest.param(_decoupled_yaml(dc_body=_segregated_body(
+        "  fc_vote_stagger: true\n  fc_vote_stagger_tail_ms: 8040\n")),
+                 "tail_ms", id="stagger_tail_must_precede_round_deadline"),
     pytest.param("topology:\n"
                  "  num_nodes: 12\n"
                  "attestation:\n"

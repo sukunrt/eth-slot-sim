@@ -99,7 +99,7 @@ go generate ./pb     # after editing .proto files
 
 ## Conventions
 
-- jj (Jujutsu) for VCS; atomic commits, linear history, `Assisted-By:` trailer.
+- jj (Jujutsu) for VCS; atomic commits, linear history.
 - 100-char lines; `go vet` + modernize clean (generated `pb/*.pb.go` exempt).
 - Comment style is deliberately dense: invariants and "why", at the declaration site.
 - Feature phases are opt-in and layered: block-only → +columns → +attestations/aggregates →

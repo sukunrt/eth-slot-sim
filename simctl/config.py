@@ -168,13 +168,18 @@ class DecoupledConsensusConfig(BaseModel):
     finality_slot_aggregation_fraction: int = 50  # % of the finality slot when aggregates publish;
     # IGNORED under validator_segregation (round_aggregation_fraction replaces it)
     fc_vote_offset_ms: int = 1000  # offset into the finality slot for the per-validator vote burst;
-    # reinterpreted as an offset into the AC slot when segregated
+    # reinterpreted as an offset into the AC slot when segregated; ignored under fc_vote_stagger
     # Validator segregation: k round groups, one per AC slot —
     # round s % k's validators vote in slot s, and per-slot aggregators publish cell-scaled
     # aggregates at round_aggregation_fraction% of the AC slot (the last 100−f% is the
     # aggregate-dissemination window).
     validator_segregation: bool = False
     round_aggregation_fraction: int = 67  # % of the AC slot when round aggregates publish
+    # Staggered FC votes (segregated only): each validator votes at round start + b·step, its
+    # bucket b drawn per round, the buckets filling [0, aggregation deadline − tail).
+    fc_vote_stagger: bool = False
+    fc_vote_stagger_tail_ms: int = 2000  # blank transmission time before the aggregation deadline
+    fc_vote_stagger_step_ms: int = 1000
 
 
 class EPBSConfig(BaseModel):
@@ -350,17 +355,45 @@ class SimConfig(BaseModel):
         if dc.validator_segregation:
             if not 0 < dc.round_aggregation_fraction < 100:
                 raise ValueError("round_aggregation_fraction must be in (0, 100)")
-            agg_ms = dc.round_aggregation_fraction * self.slot_duration_seconds * 1000 // 100
-        else:
-            if not 0 < dc.finality_slot_aggregation_fraction < 100:
-                raise ValueError("finality_slot_aggregation_fraction must be in (0, 100)")
-            agg_ms = dc.finality_slot_aggregation_fraction * dc.ac_slots_per_finality_slot * \
-                self.slot_duration_seconds * 1000 // 100
-        if dc.fc_vote_offset_ms >= agg_ms:
+        elif not 0 < dc.finality_slot_aggregation_fraction < 100:
+            raise ValueError("finality_slot_aggregation_fraction must be in (0, 100)")
+        agg_ms = self.finality_aggregation_due_ms()
+        if dc.fc_vote_stagger:
+            if not dc.validator_segregation:
+                raise ValueError("fc_vote_stagger requires validator_segregation")
+            if dc.fc_vote_stagger_step_ms <= 0:
+                raise ValueError("fc_vote_stagger_step_ms must be > 0")
+            if not 0 <= dc.fc_vote_stagger_tail_ms < agg_ms:
+                raise ValueError(
+                    f"fc_vote_stagger_tail_ms ({dc.fc_vote_stagger_tail_ms}) must be in "
+                    f"[0, the aggregation deadline ({agg_ms} ms))"
+                )
+        elif dc.fc_vote_offset_ms >= agg_ms:
             raise ValueError(
                 f"fc_vote_offset_ms ({dc.fc_vote_offset_ms}) must be < the aggregation deadline ({agg_ms} ms)"
             )
         return self
+
+    def finality_aggregation_due_ms(self) -> int:
+        """The finality aggregation deadline, offset into the round: round_aggregation_fraction%
+        of the AC slot when segregated, finality_slot_aggregation_fraction% of the finality slot
+        otherwise."""
+        dc = self.decoupled_consensus
+        assert dc is not None
+        slot_ms = self.slot_duration_seconds * 1000
+        if dc.validator_segregation:
+            return dc.round_aggregation_fraction * slot_ms // 100
+        fslot_ms = dc.ac_slots_per_finality_slot * slot_ms
+        return dc.finality_slot_aggregation_fraction * fslot_ms // 100
+
+    def fc_vote_stagger_buckets(self) -> int:
+        """The FC-vote stagger bucket count: ceil((deadline − tail) / step), so bucket b votes
+        at b·step and the last bucket stays before deadline − tail. 0 when the stagger is off."""
+        dc = self.decoupled_consensus
+        if dc is None or not dc.enabled or not dc.fc_vote_stagger:
+            return 0
+        window = self.finality_aggregation_due_ms() - dc.fc_vote_stagger_tail_ms
+        return -(-window // dc.fc_vote_stagger_step_ms)
 
     def _dist_is_uniform(self) -> bool:
         return self.validator_distribution is None or self.validator_distribution.type == "uniform"

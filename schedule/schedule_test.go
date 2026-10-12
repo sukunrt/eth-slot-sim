@@ -358,6 +358,58 @@ func TestLoadSegregatedFixtureContract(t *testing.T) {
 	}
 }
 
+// TestLoadStaggeredFixtureContract guards the Python→Go handoff of the FC-vote stagger draw:
+// every slot carries one bucket per (subnet, round) cell position, the deal is balanced per
+// cell, and each finality duty carries its cell position's bucket.
+func TestLoadStaggeredFixtureContract(t *testing.T) {
+	plain, err := Load(filepath.Join("testdata", "segregated_schedule.json"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if plain.Staggered() {
+		t.Fatal("Staggered() = true on a plan without the stagger draw")
+	}
+	a, err := Load(filepath.Join("testdata", "staggered_schedule.json"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	const buckets = 3
+	if !a.Staggered() || a.MaxFinalityVoteBucket() != buckets-1 {
+		t.Fatalf("Staggered() = %v, max bucket = %d, want true, %d",
+			a.Staggered(), a.MaxFinalityVoteBucket(), buckets-1)
+	}
+	for _, sp := range a.Slots {
+		if len(sp.FinalityVoteBuckets) != a.Params.FsSubnets {
+			t.Fatalf("slot %d buckets = %d subnets, want %d",
+				sp.Slot, len(sp.FinalityVoteBuckets), a.Params.FsSubnets)
+		}
+		for subnet, cell := range sp.FinalityVoteBuckets {
+			if len(cell) != a.FinalityCellSize(subnet, sp.Slot) {
+				t.Fatalf("slot %d subnet %d buckets = %d, want the cell size %d",
+					sp.Slot, subnet, len(cell), a.FinalityCellSize(subnet, sp.Slot))
+			}
+			sizes := make([]int, buckets)
+			for _, b := range cell {
+				sizes[b]++
+			}
+			if slices.Max(sizes)-slices.Min(sizes) > 1 {
+				t.Fatalf("slot %d subnet %d bucket sizes %v differ by > 1", sp.Slot, subnet, sizes)
+			}
+		}
+	}
+	for node := range a.Params.N {
+		for slot, duties := range a.Node(node).FinalityVoteDuties {
+			for _, d := range duties {
+				want := a.Slots[slot].FinalityVoteBuckets[d.Subnet][d.Position]
+				if d.Bucket != want {
+					t.Fatalf("node %d slot %d duty %+v: bucket %d, want %d",
+						node, slot, d, d.Bucket, want)
+				}
+			}
+		}
+	}
+}
+
 // Under segregation finalityVoteDuties (the derivation View materializes) filters the hosted validators by round (slot % k), in
 // both the uniform and the ValidatorCounts hosting models; a base (non-segregated) assignment
 // ignores the slot argument entirely. Duty positions are the (subnet[, round]) cell ranks
