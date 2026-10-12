@@ -132,3 +132,111 @@ func mustDo(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// A node that leaves a topic records nothing more on it, though its peer still believes it
+// subscribed: the 300 ms link holds the unsubscribe announcement while the peer's tick pushes
+// a vote to it (at scale, a full send queue delays the announcement by seconds).
+func TestPartialUnsubscribedReceivesNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		nw, err := netsim.New(netsim.Config{N: 2, P: 1, Seed: 1,
+			MinLatency: 300 * time.Millisecond, MaxLatency: 300 * time.Millisecond})
+		if err != nil {
+			t.Fatalf("netsim: %v", err)
+		}
+		t.Cleanup(nw.Close)
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		sink := newPartialSink()
+		nodes := buildPartialNodes(t, ctx, nw, 2, 8, sink, false, 8)
+		time.Sleep(time.Second)
+		nodes[0].ConnectToPeers([]int{1})
+		for _, nd := range nodes {
+			mustDo(t, nd.JoinTopics(ctx))
+		}
+		topic := validator.FinalityVoteTopic(0)
+		for _, nd := range nodes {
+			mustDo(t, nd.Subscribe(topic))
+		}
+		time.Sleep(5 * time.Second) // mesh forms
+
+		nodes[1].Unsubscribe(topic)
+		time.Sleep(10 * time.Millisecond)
+		data := validator.MakePartialAttData(5, 0, 0, validator.PartialAttDataSize)
+		sig := validator.MakePartialSignature(validator.PartialSignatureSize)
+		nodes[0].PublishLocalPartial(topic, 5, 0, sig, data)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+
+		if got := sink.receivers(5, 0); len(got) != 0 {
+			t.Fatalf("position 0 receivers = %v, want none", got)
+		}
+	})
+}
+
+// A node receives on a partial topic only while subscribed, through every transition: Join
+// only, subscribed, unsubscribed, subscribed again (past gossipsub's 10 s unsubscribe backoff).
+// Its own fanout lands throughout.
+func TestPartialSubscribeTransitions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		nw, err := netsim.New(netsim.Config{N: 3, P: 1, Seed: 1,
+			MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
+		if err != nil {
+			t.Fatalf("netsim: %v", err)
+		}
+		t.Cleanup(nw.Close)
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		sink := newPartialSink()
+		nodes := buildPartialNodes(t, ctx, nw, 3, 8, sink, false, 8)
+		time.Sleep(time.Second)
+		nodes[0].ConnectToPeers([]int{1, 2})
+		nodes[1].ConnectToPeers([]int{2})
+		for _, nd := range nodes {
+			mustDo(t, nd.JoinTopics(ctx))
+		}
+		topic := validator.FinalityVoteTopic(0)
+		mustDo(t, nodes[0].Subscribe(topic))
+		mustDo(t, nodes[1].Subscribe(topic))
+		mustDo(t, nodes[2].Join(topic))
+		time.Sleep(3 * time.Second)
+
+		sig := validator.MakePartialSignature(validator.PartialSignatureSize)
+		round := func(group int) {
+			data := validator.MakePartialAttData(group, 0, 0, validator.PartialAttDataSize)
+			mustDo(t, nodes[2].FanoutPartial(topic, group, []int{2}, [][]byte{sig}, data))
+			nodes[0].PublishLocalPartial(topic, group, 0, sig, data)
+			time.Sleep(2 * time.Second)
+			synctest.Wait()
+		}
+		check := func(group int, wantFanout, wantVote []int) {
+			t.Helper()
+			if got := sink.receivers(group, 2); !slices.Equal(got, wantFanout) {
+				t.Fatalf("group %d: node 2's fanout receivers = %v, want %v", group, got, wantFanout)
+			}
+			if got := sink.receivers(group, 0); !slices.Equal(got, wantVote) {
+				t.Fatalf("group %d: node 0's vote receivers = %v, want %v", group, got, wantVote)
+			}
+		}
+
+		round(1)
+		check(1, []int{0, 1}, []int{1})
+
+		mustDo(t, nodes[2].Subscribe(topic))
+		time.Sleep(3 * time.Second)
+		round(2)
+		check(2, []int{0, 1}, []int{1, 2})
+
+		nodes[2].Unsubscribe(topic)
+		time.Sleep(time.Second)
+		round(3)
+		check(3, []int{0, 1}, []int{1})
+
+		time.Sleep(15 * time.Second)
+		mustDo(t, nodes[2].Subscribe(topic))
+		time.Sleep(3 * time.Second)
+		round(4)
+		check(4, []int{0, 1}, []int{1, 2})
+	})
+}

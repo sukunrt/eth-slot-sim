@@ -1,0 +1,88 @@
+nodes: 1000
+consensus blocks published: 5
+consensus block arrivals: 4995 (expected 4995)
+  missing: 0  leaked: 0  duplicates: 0  publisher drops: 0
+  consensus block CDF (ms): p50=208.0 p90=339.0 p99=1017.0 p100=1564.0
+  per-slot CDF (ms):
+    slot 0: n=999 p50=183.0 p90=265.0 p99=334.0 p100=388.0
+    slot 1: n=999 p50=212.0 p90=402.0 p99=1167.0 p100=1373.0
+    slot 2: n=999 p50=209.0 p90=363.0 p99=1045.0 p100=1564.0
+    slot 3: n=999 p50=240.0 p90=349.0 p99=723.0 p100=1168.0
+    slot 4: n=999 p50=198.0 p90=345.0 p99=1082.0 p100=1564.0
+execution payloads published: 5
+execution payload arrivals: 4995 (expected 4995)
+  missing: 0  leaked: 0  duplicates: 0  publisher drops: 0
+  execution payload CDF (ms): p50=787.0 p90=1553.0 p99=4699.0 p100=6404.0
+  per-slot CDF (ms):
+    slot 0: n=999 p50=723.0 p90=1414.0 p99=1914.0 p100=2590.0
+    slot 1: n=999 p50=765.0 p90=1704.0 p99=5100.0 p100=6404.0
+    slot 2: n=999 p50=783.0 p90=1794.0 p99=4885.0 p100=6025.0
+    slot 3: n=999 p50=877.0 p90=1467.0 p99=3876.0 p100=5896.0
+    slot 4: n=999 p50=806.0 p90=1488.0 p99=5190.0 p100=6041.0
+  payload lag CDF (ms): p50=574.0 p90=1307.0 p99=3757.0 p100=5528.0
+PTC votes published: 2560
+PTC vote arrivals: 2557440 (expected 2557440)
+  missing: 0  leaked: 0  duplicates: 0  publisher drops: 0
+  PTC vote CDF (ms): p50=369.0 p90=891.0 p99=2991.0 p100=5812.0
+  per-slot CDF (ms):
+    slot 0: n=511488 p50=346.8 p90=601.0 p99=986.0 p100=1958.0
+    slot 1: n=511488 p50=401.0 p90=998.0 p99=3522.0 p100=5710.0
+    slot 2: n=511488 p50=382.0 p90=960.0 p99=3105.0 p100=5362.0
+    slot 3: n=511488 p50=360.0 p90=922.0 p99=2187.0 p100=5376.0
+    slot 4: n=511488 p50=366.0 p90=1060.0 p99=3552.0 p100=5812.0
+  fraction payload present: 1.000
+attestations published: 0
+attestation arrivals: 0 (expected 0)
+  missing: 0  leaked: 0  duplicates: 0  publisher drops: 0
+  fraction voted block: 0.000
+columns (distinct) published: 640
+column arrivals: 159360 (expected 159360)
+  missing: 0  leaked: 0  duplicates: 0  publisher drops: 0
+  column CDF (ms): p50=122.0 p90=192.0 p99=494.0 p100=2936.0
+  per-slot CDF (ms):
+    slot 0: n=31872 p50=121.0 p90=193.0 p99=266.0 p100=483.9
+    slot 1: n=31872 p50=120.0 p90=192.0 p99=790.0 p100=2936.0
+    slot 2: n=31872 p50=128.0 p90=198.0 p99=702.0 p100=2042.0
+    slot 3: n=31872 p50=118.0 p90=185.0 p99=263.0 p100=1593.0
+    slot 4: n=31872 p50=122.0 p90=191.0 p99=662.0 p100=2661.0
+AC votes published: 2560
+AC vote arrivals: 2557440 (expected 2557440)
+  missing: 0  leaked: 0  duplicates: 0  publisher drops: 0
+  AC vote CDF (ms): p50=366.0 p90=841.0 p99=2707.0 p100=5878.0
+  per-slot CDF (ms):
+    slot 0: n=511488 p50=340.0 p90=657.0 p99=1049.0 p100=1439.0
+    slot 1: n=511488 p50=395.0 p90=996.0 p99=3249.0 p100=5878.0
+    slot 2: n=511488 p50=381.0 p90=926.0 p99=3093.0 p100=5313.0
+    slot 3: n=511488 p50=354.0 p90=769.0 p99=2012.0 p100=5586.0
+    slot 4: n=511488 p50=364.0 p90=841.0 p99=3150.0 p100=5648.0
+  fraction voted block: 1.000
+finality attestations published: 1249580
+finality attestation arrivals: 57636359 (expected 57637699)
+  missing: 1340  leaked: 0  duplicates: 0  publisher drops: 0
+  finality attestation CDF (ms): p50=155.0 p90=317.0 p99=2258.0 p100=9146.0
+  per-slot CDF (ms):
+    slot 0: n=14928475 p50=168.0 p90=503.0 p99=3293.9 p100=5423.0
+    slot 1: n=14912987 p50=181.0 p90=1514.0 p99=3868.0 p100=6876.0
+    slot 2: n=14975790 p50=183.0 p90=1379.0 p99=3669.0 p100=11078.0
+    slot 3: n=15026767 p50=184.0 p90=959.0 p99=3479.0 p100=8253.0
+    slot 4: n=11505249 p50=151.0 p90=306.0 p99=2717.0 p100=9146.0
+  top missing receivers: node 222: 411  node 998: 404  node 618: 341  node 782: 184
+finality aggregates (distinct) published: 4932
+finality aggregate arrivals: 4927068 (expected 4927068)
+  missing: 0  leaked: 0  duplicates: 0  publisher drops: 0
+  finality aggregate CDF (ms): p50=317.0 p90=1120.0 p99=2544.0 p100=15338.0
+  per-slot CDF (ms):
+    slot 0: n=998001 p50=328.0 p90=1088.0 p99=1975.0 p100=6089.0
+    slot 1: n=978021 p50=328.0 p90=1163.0 p99=2637.0 p100=10219.0
+    slot 2: n=979020 p50=313.0 p90=1108.0 p99=2801.0 p100=8973.0
+    slot 3: n=985014 p50=304.0 p90=1146.0 p99=2935.0 p100=15338.0
+    slot 4: n=987012 p50=315.0 p90=1102.0 p99=2633.0 p100=7864.0
+  vote coverage at the aggregation deadline (per slot/subnet):
+    slot 0: subnet 0: 1.000  subnet 1: 1.000  subnet 2: 1.000  subnet 3: 1.000  subnet 4: 1.000  subnet 5: 1.000  subnet 6: 1.000  subnet 7: 1.000  subnet 8: 1.000  subnet 9: 1.000  subnet 10: 1.000  subnet 11: 1.000  subnet 12: 1.000  subnet 13: 1.000  subnet 14: 1.000  subnet 15: 1.000  subnet 16: 1.000  subnet 17: 1.000  subnet 18: 1.000  subnet 19: 1.000  subnet 20: 1.000  subnet 21: 1.000  subnet 22: 1.000  subnet 23: 1.000  subnet 24: 1.000  subnet 25: 1.000  subnet 26: 1.000  subnet 27: 1.000  subnet 28: 1.000  subnet 29: 1.000  subnet 30: 1.000  subnet 31: 1.000  subnet 32: 1.000  subnet 33: 1.000  subnet 34: 1.000  subnet 35: 1.000  subnet 36: 1.000  subnet 37: 1.000  subnet 38: 1.000  subnet 39: 1.000  subnet 40: 1.000  subnet 41: 1.000  subnet 42: 1.000  subnet 43: 1.000  subnet 44: 1.000  subnet 45: 1.000  subnet 46: 1.000  subnet 47: 1.000  subnet 48: 1.000  subnet 49: 1.000  subnet 50: 1.000  subnet 51: 1.000  subnet 52: 1.000  subnet 53: 1.000  subnet 54: 1.000  subnet 55: 1.000  subnet 56: 1.000  subnet 57: 1.000  subnet 58: 1.000  subnet 59: 1.000  subnet 60: 1.000  subnet 61: 1.000  subnet 62: 1.000  subnet 63: 1.000
+    slot 1: subnet 0: 1.000  subnet 1: 1.000  subnet 2: 1.000  subnet 3: 1.000  subnet 4: 1.000  subnet 5: 1.000  subnet 6: 1.000  subnet 7: 1.000  subnet 8: 1.000  subnet 9: 1.000  subnet 10: 1.000  subnet 11: 1.000  subnet 12: 1.000  subnet 13: 1.000  subnet 14: 1.000  subnet 15: 1.000  subnet 16: 1.000  subnet 17: 1.000  subnet 18: 1.000  subnet 19: 1.000  subnet 20: 1.000  subnet 21: 1.000  subnet 22: 1.000  subnet 23: 1.000  subnet 24: 1.000  subnet 25: 1.000  subnet 26: 1.000  subnet 27: 1.000  subnet 28: 1.000  subnet 29: 1.000  subnet 30: 1.000  subnet 31: 1.000  subnet 32: 1.000  subnet 33: 1.000  subnet 34: 1.000  subnet 35: 1.000  subnet 36: 1.000  subnet 37: 1.000  subnet 38: 1.000  subnet 39: 1.000  subnet 40: 1.000  subnet 41: 1.000  subnet 42: 1.000  subnet 43: 1.000  subnet 44: 1.000  subnet 45: 1.000  subnet 46: 1.000  subnet 47: 1.000  subnet 48: 1.000  subnet 49: 1.000  subnet 50: 1.000  subnet 51: 1.000  subnet 52: 1.000  subnet 53: 1.000  subnet 54: 1.000  subnet 55: 1.000  subnet 56: 1.000  subnet 57: 1.000  subnet 58: 1.000  subnet 59: 1.000  subnet 60: 1.000  subnet 61: 1.000  subnet 62: 1.000  subnet 63: 1.000
+    slot 2: subnet 0: 1.000  subnet 1: 1.000  subnet 2: 1.000  subnet 3: 1.000  subnet 4: 1.000  subnet 5: 1.000  subnet 6: 1.000  subnet 7: 1.000  subnet 8: 1.000  subnet 9: 1.000  subnet 10: 1.000  subnet 11: 1.000  subnet 12: 1.000  subnet 13: 1.000  subnet 14: 1.000  subnet 15: 1.000  subnet 16: 1.000  subnet 17: 1.000  subnet 18: 1.000  subnet 19: 1.000  subnet 20: 1.000  subnet 21: 1.000  subnet 22: 1.000  subnet 23: 1.000  subnet 24: 1.000  subnet 25: 1.000  subnet 26: 1.000  subnet 27: 1.000  subnet 28: 1.000  subnet 29: 1.000  subnet 30: 1.000  subnet 31: 1.000  subnet 32: 1.000  subnet 33: 1.000  subnet 34: 1.000  subnet 35: 1.000  subnet 36: 1.000  subnet 37: 1.000  subnet 38: 1.000  subnet 39: 1.000  subnet 40: 1.000  subnet 41: 1.000  subnet 42: 1.000  subnet 43: 1.000  subnet 44: 1.000  subnet 45: 1.000  subnet 46: 1.000  subnet 47: 1.000  subnet 48: 1.000  subnet 49: 1.000  subnet 50: 1.000  subnet 51: 1.000  subnet 52: 1.000  subnet 53: 1.000  subnet 54: 1.000  subnet 55: 1.000  subnet 56: 1.000  subnet 57: 1.000  subnet 58: 1.000  subnet 59: 1.000  subnet 60: 1.000  subnet 61: 1.000  subnet 62: 1.000  subnet 63: 1.000
+    slot 3: subnet 0: 1.000  subnet 1: 1.000  subnet 2: 1.000  subnet 3: 1.000  subnet 4: 1.000  subnet 5: 1.000  subnet 6: 1.000  subnet 7: 1.000  subnet 8: 1.000  subnet 9: 1.000  subnet 10: 1.000  subnet 11: 1.000  subnet 12: 1.000  subnet 13: 1.000  subnet 14: 1.000  subnet 15: 1.000  subnet 16: 1.000  subnet 17: 1.000  subnet 18: 1.000  subnet 19: 1.000  subnet 20: 1.000  subnet 21: 1.000  subnet 22: 1.000  subnet 23: 1.000  subnet 24: 1.000  subnet 25: 1.000  subnet 26: 1.000  subnet 27: 1.000  subnet 28: 1.000  subnet 29: 1.000  subnet 30: 1.000  subnet 31: 1.000  subnet 32: 1.000  subnet 33: 1.000  subnet 34: 1.000  subnet 35: 1.000  subnet 36: 1.000  subnet 37: 1.000  subnet 38: 1.000  subnet 39: 1.000  subnet 40: 1.000  subnet 41: 1.000  subnet 42: 1.000  subnet 43: 1.000  subnet 44: 1.000  subnet 45: 1.000  subnet 46: 1.000  subnet 47: 1.000  subnet 48: 1.000  subnet 49: 1.000  subnet 50: 1.000  subnet 51: 1.000  subnet 52: 1.000  subnet 53: 1.000  subnet 54: 1.000  subnet 55: 1.000  subnet 56: 1.000  subnet 57: 1.000  subnet 58: 1.000  subnet 59: 1.000  subnet 60: 1.000  subnet 61: 1.000  subnet 62: 1.000  subnet 63: 1.000
+    slot 4: subnet 0: 1.000  subnet 1: 1.000  subnet 2: 1.000  subnet 3: 1.000  subnet 4: 1.000  subnet 5: 1.000  subnet 6: 1.000  subnet 7: 1.000  subnet 8: 1.000  subnet 9: 1.000  subnet 10: 1.000  subnet 11: 1.000  subnet 12: 1.000  subnet 13: 1.000  subnet 14: 1.000  subnet 15: 1.000  subnet 16: 1.000  subnet 17: 1.000  subnet 18: 1.000  subnet 19: 1.000  subnet 20: 1.000  subnet 21: 1.000  subnet 22: 1.000  subnet 23: 1.000  subnet 24: 1.000  subnet 25: 1.000  subnet 26: 1.000  subnet 27: 1.000  subnet 28: 1.000  subnet 29: 1.000  subnet 30: 1.000  subnet 31: 1.000  subnet 32: 1.000  subnet 33: 1.000  subnet 34: 1.000  subnet 35: 1.000  subnet 36: 1.000  subnet 37: 1.000  subnet 38: 1.000  subnet 39: 1.000  subnet 40: 1.000  subnet 41: 1.000  subnet 42: 1.000  subnet 43: 1.000  subnet 44: 1.000  subnet 45: 1.000  subnet 46: 1.000  subnet 47: 1.000  subnet 48: 1.000  subnet 49: 1.000  subnet 50: 1.000  subnet 51: 1.000  subnet 52: 1.000  subnet 53: 1.000  subnet 54: 1.000  subnet 55: 1.000  subnet 56: 1.000  subnet 57: 1.000  subnet 58: 1.000  subnet 59: 1.000  subnet 60: 1.000  subnet 61: 1.000  subnet 62: 1.000  subnet 63: 1.000
+validators: V=1000000 max/node=4992 top hosts: 0=4992 7=4992 29=4992 30=4992 38=4992
+proposer guard: OK (all proposers are supernodes)
+RESULT: FAIL

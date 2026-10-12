@@ -161,6 +161,8 @@ type partialManager struct {
 
 	mu     sync.Mutex
 	groups map[string]map[int]*partialGroup // topic → group key → state
+	// subscribed: the topics the node subscribes; onIncomingRPC drops RPCs on any other.
+	subscribed map[string]bool
 	// floor is the per-kind pruned watermark: group keys are time-ordered (slots / round
 	// keys), so a pruned group must STAY pruned — a straggler RPC in flight across the prune
 	// instant must not resurrect a bucket nothing will ever GC again.
@@ -182,6 +184,7 @@ func newPartialManager(n *Node) *partialManager {
 		maxIWant:      o.MaxIWantPerPosition,
 		disableGossip: o.DisableMetadataGossip,
 		groups:        make(map[string]map[int]*partialGroup),
+		subscribed:    make(map[string]bool),
 		floor:         make(map[Kind]int),
 	}
 	if m.interval <= 0 {
@@ -430,6 +433,10 @@ func (m *partialManager) publishActions(topic string, group int) partialmessages
 // enter the kind's class queue as ONE item whose Attestations length is the new-position count
 // — a 1000-vote batch costs base + 1000·perItem once, the batching win priced honestly in the
 // same M/D/1 model. The verifier callback (markValidated) promotes and fires the arrival.
+// An RPC on a topic the node does not subscribe (a fanout publisher, or an aggregator past its
+// teardown) is dropped, as classic gossipsub drops messages on unsubscribed topics: the
+// extension accepts any topic the node joined, and peers keep pushing until the unsubscribe
+// announcement reaches them.
 func (m *partialManager) onIncomingRPC(from peer.ID, peerStates map[peer.ID]partialPeerState,
 	rpc *pubsub_pb.PartialMessagesExtension) error {
 	topic := rpc.GetTopicID()
@@ -455,6 +462,9 @@ func (m *partialManager) onIncomingRPC(from peer.ID, peerStates map[peer.ID]part
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if !m.subscribed[topic] {
+		return nil
+	}
 	// A straggler for a pruned (reaped) group: not a protocol error, just stale — drop it
 	// rather than resurrect a bucket nothing will GC again.
 	if fl, ok := m.floor[kind]; ok && group <= fl {
@@ -656,6 +666,16 @@ func (m *partialManager) fanoutPublish(ps *pubsub.PubSub, topic string, group in
 		}
 	}
 	return pubsub.PublishPartial(ps, topic, groupKeyBytes(group), actions)
+}
+
+func (m *partialManager) setSubscribed(topic string, on bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if on {
+		m.subscribed[topic] = true
+	} else {
+		delete(m.subscribed, topic)
+	}
 }
 
 // seal marks every topic's kind-groups with key <= group as sealed (monotone, like prune, over

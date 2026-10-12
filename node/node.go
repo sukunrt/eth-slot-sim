@@ -101,10 +101,15 @@ type Node struct {
 	BandwidthLogger *slog.Logger
 
 	ps          *pubsub.PubSub
-	bandwidth   *gossipsubtrace.Tracer    // non-nil iff BandwidthLogger (built at Start)
-	partial     *partialManager           // non-nil iff Partial is set (built at Start)
-	verifiers   map[string]*batchVerifier // flood class → its single-server queue (lazy; see batchClass)
+	bandwidth   *gossipsubtrace.Tracer // non-nil iff BandwidthLogger (built at Start)
+	partial     *partialManager        // non-nil iff Partial is set (built at Start)
 	colVerifier *columnVerifier
+
+	// vmu guards verifiers apart from mu: the partial manager's RPC handler looks a verifier up
+	// on the pubsub event loop, and mu is held across calls that wait on that loop (Join,
+	// Subscribe, Close).
+	vmu       sync.Mutex
+	verifiers map[string]*batchVerifier // flood class → its single-server queue (lazy; see batchClass)
 
 	mu        sync.Mutex
 	topics    map[string]*pubsub.Topic
@@ -280,27 +285,36 @@ func (n *Node) Subscribe(topic string) error {
 	n.mu.Lock()
 	n.subs[topic] = sub
 	n.mu.Unlock()
+	if n.partial != nil {
+		n.partial.setSubscribed(topic, true)
+	}
 	n.wg.Go(func() { n.receive(n.rctx, sub) })
 	return nil
 }
 
 // Unsubscribe leaves topic's mesh and stops receiving — the inverse of Subscribe (the
 // finality aggregator's drop after its aggregate publishes). The topic stays joined, so
-// the node can still fan-out publish on it. Idempotent; a never-subscribed topic is a no-op.
+// the node can still fan-out publish on it; its partial RPCs are dropped from this instant.
+// Idempotent; a never-subscribed topic is a no-op.
 func (n *Node) Unsubscribe(topic string) {
 	n.mu.Lock()
 	sub, ok := n.subs[topic]
 	delete(n.subs, topic)
 	n.mu.Unlock()
 	if ok {
+		if n.partial != nil {
+			n.partial.setSubscribed(topic, false)
+		}
 		sub.Cancel() // the receive goroutine exits on the cancelled subscription
 	}
 }
 
 // batchVerifierFor returns the batched verifier for a flood class, creating it (and starting its
 // run loop) on first use, so a node spins up only the queues it actually joins. All classes use the
-// same validation-as-sleep knobs. Caller holds n.mu.
+// same validation-as-sleep knobs.
 func (n *Node) batchVerifierFor(class string) *batchVerifier {
+	n.vmu.Lock()
+	defer n.vmu.Unlock()
 	if v, ok := n.verifiers[class]; ok {
 		return v
 	}
@@ -318,11 +332,9 @@ func (n *Node) batchVerifierFor(class string) *batchVerifier {
 	return v
 }
 
-// verifierFor returns topic's class queue, creating it on first use — the locked twin of
-// batchVerifierFor for callers outside n.mu (the partial manager's RPC handler).
+// verifierFor returns topic's class queue, creating it on first use (the partial manager's RPC
+// handler).
 func (n *Node) verifierFor(topic string) *batchVerifier {
-	n.mu.Lock()
-	defer n.mu.Unlock()
 	return n.batchVerifierFor(string(verifyClassFor(topic)))
 }
 
@@ -388,12 +400,14 @@ func (n *Node) Close() {
 	for _, sub := range n.subs {
 		sub.Cancel()
 	}
+	n.mu.Unlock()
+	n.vmu.Lock()
 	verifiers := make([]*batchVerifier, 0, len(n.verifiers))
 	for _, v := range n.verifiers {
 		verifiers = append(verifiers, v)
 	}
-	n.mu.Unlock()
-	for _, v := range verifiers { // stop() blocks on drain, so release n.mu first
+	n.vmu.Unlock()
+	for _, v := range verifiers { // stop() blocks on drain, so release n.vmu first
 		v.stop()
 	}
 	n.closeBandwidth()

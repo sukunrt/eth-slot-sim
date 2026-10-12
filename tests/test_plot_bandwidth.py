@@ -12,6 +12,7 @@ from analysis import to_parquet
 
 COL = "/eth2/00000000/data_column_sidecar_{}/ssz_snappy"
 AV = "/eth2/00000000/availability_vote/ssz_snappy"
+FV = "/eth2/00000000/finality_vote_5/ssz_snappy"
 EPOCH = datetime(2000, 1, 1, tzinfo=UTC)
 
 
@@ -50,9 +51,10 @@ _LINES = {
 }
 
 
-def _run(tmp_path, proposer=1):
+def _run(tmp_path, proposer=1, lines_by_node=None):
+    lines_by_node = lines_by_node or _LINES
     hosts = tmp_path / "shadow.data" / "hosts"
-    for node, lines in _LINES.items():
+    for node, lines in lines_by_node.items():
         (hosts / f"node{node}").mkdir(parents=True)
         (hosts / f"node{node}" / f"slot-sim-node.{1000 + node}.stdout").write_text(
             "\n".join(lines) + "\n")
@@ -62,7 +64,7 @@ def _run(tmp_path, proposer=1):
         "slots": [{"proposer": proposer}, {"proposer": proposer}],
     }
     (tmp_path / "schedule.json").write_text(json.dumps(schedule))
-    nodes = [{"num": n, "upload_bw_mbps": 1024 if n in (1, 2) else 25} for n in _LINES]
+    nodes = [{"num": n, "upload_bw_mbps": 1024 if n in (1, 2) else 25} for n in lines_by_node]
     (tmp_path / "topology.json").write_text(json.dumps({"nodes": nodes}))
     to_parquet.convert(tmp_path)
     return tmp_path, tmp_path / "parquet" / "bandwidth.parquet"
@@ -108,6 +110,14 @@ def test_series_by_kind_groups_subscriptions(tmp_path):
         (100.0, 100.0, "iwant", "send", 5),
         (200.0, 100.0, "sub/unsub", "send", 10),
     ])
+
+
+def test_partial_split_folds_into_one_partial_group(tmp_path):
+    lines = {0: [_bw(0, 2100, FV, "recv", partial=800, pm_total=800, pm_metadata=200)]}
+    run_dir, path = _run(tmp_path, lines_by_node=lines)
+    w = pb.slot_window(run_dir, 1)
+    assert pb.series(duckdb.connect(), path, 0, w, "kind") == [(100.0, 100.0, "partial", "recv", 800)]
+    assert pb.node_totals(duckdb.connect(), path, w) == {0: 800}
 
 
 def test_representatives_take_class_medians_and_skip_the_proposer(tmp_path):

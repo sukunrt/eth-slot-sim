@@ -47,6 +47,31 @@ func (s *recvSink) all() []Received {
 	return append([]Received(nil), s.recs...)
 }
 
+// An RPC on a partial topic the node does not subscribe (a fanout publisher, or a member past
+// its teardown) is dropped without error: no group, no verify, no arrival.
+func TestOnIncomingRPCUnsubscribedDropped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newTestPartialManager(t)
+		sink := &recvSink{}
+		m.node.OnReceive = sink.add
+		topic := validator.AttestationTopic(1)
+		batch := &pb.BatchedAttestation{AttestationData: []byte("d"),
+			AttestorIndices: []uint32{3}, Signatures: [][]byte{[]byte("s3")}}
+		peers := map[peer.ID]partialPeerState{peer.ID("p1"): {}}
+		if err := m.onIncomingRPC(peer.ID("p1"), peers, rpcWith(t, topic, 1, batch)); err != nil {
+			t.Fatalf("onIncomingRPC: %v", err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+		if m.group(topic, 1) != nil {
+			t.Fatal("RPC on an unsubscribed topic created group state")
+		}
+		if recs := sink.all(); len(recs) != 0 {
+			t.Fatalf("arrivals on an unsubscribed topic = %+v, want none", recs)
+		}
+	})
+}
+
 // A malformed batch — indices/signatures length mismatch or a position outside the committee
 // index space — is rejected with an error and stores nothing.
 func TestOnIncomingRPCRejectsMalformed(t *testing.T) {

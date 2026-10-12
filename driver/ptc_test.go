@@ -172,6 +172,91 @@ func TestEPBSPTCNoBlockNoVote(t *testing.T) {
 	})
 }
 
+// ptcPublishes runs one slot of the PTC fixture (members 0..3, proposer 0 included) and
+// returns the publish instant of each member's PTC vote, the payload publish instant, the
+// slot start and the recorder. hold is applied to the scenario before it runs.
+func ptcPublishes(t *testing.T, hold func(*scenario)) (map[int]time.Time, time.Time, time.Time,
+	*metrics.Recorder) {
+	t.Helper()
+	a := epbsPTCAssignment(4, []int{1, 2, 3}, []int{0, 1, 2, 3}, 2)
+	clock := &pubClock{Recorder: metrics.NewRecorder(), at: map[metrics.MsgID]time.Time{}}
+	s := buildEPBSScenario(t, a, 4*time.Second, nil, clock, 3, epbsParams())
+	if hold != nil {
+		hold(s)
+	}
+	runStart := s.run(t, 1)
+	votes := map[int]time.Time{}
+	var payload time.Time
+	for id, at := range clock.at {
+		switch id.Kind {
+		case node.KindPTCVote:
+			votes[id.Origin] = at
+		case node.KindExecutionPayload:
+			payload = at
+		}
+	}
+	return votes, payload, runStart, clock.Recorder
+}
+
+// A PTC member votes as soon as it holds the block, the payload and its custody columns —
+// right after the payload, long before the due. The proposer votes at its own payload instant.
+func TestEPBSPTCVotesOnPayloadArrival(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		votes, payload, runStart, rec := ptcPublishes(t, nil)
+		due := runStart.Add(epbsParams().PTCDue)
+		if len(votes) != 4 {
+			t.Fatalf("%d PTC votes published, want 4", len(votes))
+		}
+		if !votes[0].Equal(payload) {
+			t.Fatalf("proposer voted at %v, want its payload instant %v", votes[0], payload)
+		}
+		for origin, at := range votes {
+			if at.Before(payload) || !at.Before(payload.Add(time.Second)) || !at.Before(due) {
+				t.Fatalf("member %d voted at +%v, want within 1s after the payload (+%v)",
+					origin, at.Sub(runStart), payload.Sub(runStart))
+			}
+		}
+		if got := rec.FractionVotedPTC(0); got != 1.0 {
+			t.Fatalf("FractionVotedPTC = %v, want 1.0", got)
+		}
+	})
+}
+
+// A member that never gets the payload votes at the due, present=false; the rest vote early.
+func TestEPBSPTCNoPayloadVotesAtDue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		votes, payload, runStart, rec := ptcPublishes(t, func(s *scenario) { dropPayloadTo(s, 1) })
+		due := runStart.Add(epbsParams().PTCDue)
+		if !votes[1].Equal(due) {
+			t.Fatalf("member 1 (no payload) voted at +%v, want the due +%v",
+				votes[1].Sub(runStart), due.Sub(runStart))
+		}
+		for _, origin := range []int{0, 2, 3} {
+			if !votes[origin].Before(payload.Add(time.Second)) {
+				t.Fatalf("member %d voted at +%v, want right after the payload", origin,
+					votes[origin].Sub(runStart))
+			}
+		}
+		if got, want := rec.FractionVotedPTC(0), 3.0/4.0; got != want {
+			t.Fatalf("FractionVotedPTC = %v, want %v", got, want)
+		}
+	})
+}
+
+// A member missing a custody column waits for it: it votes at the due, present=false.
+func TestEPBSPTCMissingColumnVotesAtDue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		votes, _, runStart, rec := ptcPublishes(t, func(s *scenario) { dropColumnTo(s, 2, 0) })
+		if due := runStart.Add(epbsParams().PTCDue); !votes[2].Equal(due) {
+			t.Fatalf("member 2 (missing column 0) voted at +%v, want the due +%v",
+				votes[2].Sub(runStart), due.Sub(runStart))
+		}
+		if got, want := rec.FractionVotedPTC(0), 3.0/4.0; got != want {
+			t.Fatalf("FractionVotedPTC = %v, want %v", got, want)
+		}
+	})
+}
+
 // decoupledPTCAssignment is decoupledACAssignment plus a PTC draw: PTC is an ePBS send-path
 // knob, orthogonal to the phase, so AC and PTC membership coexist in one plan.
 func decoupledPTCAssignment(n int, acVoters, ptcVoters []int, numColumns int) *schedule.Assignment {

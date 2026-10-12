@@ -39,7 +39,8 @@ func (stubResolver) Identity(kind Kind, subnet, group, position int) (val, origi
 
 // newTestPartialManager builds a manager over a bare Node (no pubsub, no network) with explicit
 // knobs — the unit seam: tests drive publishLocal / publishActions / the extension hooks
-// directly with fake peer-state maps.
+// directly with fake peer-state maps. The node counts as subscribed to attTopic, so RPCs on it
+// are received.
 func newTestPartialManager(t *testing.T) *partialManager {
 	t.Helper()
 	n := &Node{
@@ -60,7 +61,9 @@ func newTestPartialManager(t *testing.T) *partialManager {
 			v.stop()
 		}
 	})
-	return newPartialManager(n)
+	m := newPartialManager(n)
+	m.setSubscribed(attTopic, true)
+	return m
 }
 
 // attTopic is the standard-attestation partial topic the unit tests exercise.

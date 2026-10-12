@@ -48,9 +48,10 @@ type EPBSParams struct {
 	PayloadOffset      time.Duration // payload publish delay after the block instant
 	PayloadJitter      time.Duration // payload lands in [offset, offset+jitter) after it
 	// PTCDue is the payload-attestation deadline, offset into the slot (Gloas
-	// PAYLOAD_ATTESTATION_DUE_BPS = 7500 ⇒ 9s at 12s slots): each hosted PTC member votes
-	// payload_present = payload AND custody columns seen by this instant. The plan decides
-	// who votes (schedule ptc_voters); PTCDue only says when.
+	// PAYLOAD_ATTESTATION_DUE_BPS = 7500 ⇒ 9s at 12s slots). A hosted PTC member votes as soon
+	// as the consensus block, the payload and all custody columns are in (payload_present);
+	// PTCDue is the fallback: a member that has not voted by then votes what the node holds.
+	// The plan decides who votes (schedule ptc_voters).
 	PTCDue time.Duration
 }
 
@@ -195,11 +196,12 @@ type slotState struct {
 	syncAggTimer    *time.Timer
 	syncAggEmitOnce sync.Once
 
-	// ePBS PTC phase (fixed deadline, like the contribution phase). ptcDuties = the hosted PTC
-	// members this slot; the timer fires at PTCDue and records what the node saw by then.
-	ptcDuties   []schedule.PTCDuty
-	ptcTimer    *time.Timer
-	ptcEmitOnce sync.Once
+	// ePBS PTC phase. ptcDuties = the hosted PTC members this slot. They vote once the block,
+	// the payload and all custody columns are in (tryPTCEmit), else at PTCDue (the timer).
+	// ptcVoted claims the slot's one PTC burst, under r.mu.
+	ptcDuties []schedule.PTCDuty
+	ptcTimer  *time.Timer
+	ptcVoted  bool
 }
 
 // RunnerConfig is the run-wide half of a runner's construction — identical for every node in a
@@ -498,14 +500,13 @@ func (r *NodeRunner) setupSlot(slot int, slotStart time.Time) {
 	ss.columnsComplete = len(ss.custody) == 0 || r.epbs != nil
 	ss.haveColumn = make(map[int]bool, len(ss.custody))
 
-	// ePBS PTC: one timer per slot with hosted PTC members, at the payload-attestation
-	// deadline (a fixed-offset emit like the contribution phase — no coupling; the emit
-	// reads what the node saw by then).
+	// ePBS PTC: the payload-attestation deadline is the fallback for members that did not
+	// vote on payload arrival (tryPTCEmit); the emit reads what the node holds by then.
 	if r.epbs != nil && slot < len(r.view.PTCDuties) {
 		ss.ptcDuties = r.view.PTCDuties[slot]
 		if len(ss.ptcDuties) > 0 {
 			ss.ptcTimer = time.AfterFunc(time.Until(slotStart.Add(r.epbs.PTCDue)), func() {
-				r.emitPTCVote(slot, ss)
+				r.onPTCDue(slot, ss)
 			})
 		}
 	}
@@ -1073,8 +1074,8 @@ func (r *NodeRunner) publishExecutionPayload(when time.Time, slot int) {
 	if r.blobs > 0 {
 		r.publishColumns(slot, now)
 	}
+	r.markCustodyHeld(slot) // before payload-seen, so the PTC trigger sees custody complete
 	r.onPayloadProcessed(slot)
-	r.markCustodyHeld(slot)
 }
 
 // onReceive routes a decoded receipt: skip the node's own loopback (Received.Origin is the
@@ -1112,6 +1113,7 @@ func (r *NodeRunner) onBlockProcessed(slot, origin int, at time.Time) {
 	r.mu.Unlock()
 	r.tryEarlyEmit(slot, ss)
 	r.trySyncEmit(slot, ss) // sync votes head on block-seen alone (no column gate)
+	r.tryPTCEmit(slot, ss)
 }
 
 // onColumnProcessed records a custody column's arrival (post-verify, so consistent with
@@ -1129,6 +1131,7 @@ func (r *NodeRunner) onColumnProcessed(slot, col int, at time.Time) {
 	ss.haveColumn[col] = true
 	if ss.columnsComplete { // gate already satisfied (columns off, proposer, or ePBS)
 		r.mu.Unlock()
+		r.tryPTCEmit(slot, ss)
 		return
 	}
 	complete := len(ss.haveColumn) == len(ss.custody)
@@ -1139,6 +1142,7 @@ func (r *NodeRunner) onColumnProcessed(slot, col int, at time.Time) {
 	if complete {
 		r.tryEarlyEmit(slot, ss)
 	}
+	r.tryPTCEmit(slot, ss)
 }
 
 func (r *NodeRunner) publishColumns(slot int, now time.Time) {
@@ -1154,10 +1158,37 @@ func (r *NodeRunner) publishColumns(slot int, now time.Time) {
 
 func (r *NodeRunner) onPayloadProcessed(slot int) {
 	r.mu.Lock()
-	if ss, ok := r.slots[slot]; ok {
+	ss, ok := r.slots[slot]
+	if ok {
 		ss.payloadSeen = true
 	}
 	r.mu.Unlock()
+	if ok {
+		r.tryPTCEmit(slot, ss)
+	}
+}
+
+func (r *NodeRunner) tryPTCEmit(slot int, ss *slotState) {
+	r.mu.Lock()
+	ready := len(ss.ptcDuties) > 0 && !ss.ptcVoted && ss.blockSeen && ss.payloadSeen &&
+		len(ss.haveColumn) == len(ss.custody)
+	if ready {
+		ss.ptcVoted = true
+	}
+	r.mu.Unlock()
+	if ready {
+		go r.emitPTCVote(slot, ss) // off the receive loop
+	}
+}
+
+func (r *NodeRunner) onPTCDue(slot int, ss *slotState) {
+	r.mu.Lock()
+	claimed := !ss.ptcVoted
+	ss.ptcVoted = true
+	r.mu.Unlock()
+	if claimed {
+		r.emitPTCVote(slot, ss)
+	}
 }
 
 // markColumnsComplete records custody completion at `at` without a per-column count — used by
@@ -1380,28 +1411,28 @@ func (r *NodeRunner) emitACVote(slot int, ss *slotState) {
 	}
 }
 
-// emitPTCVote publishes one PTC vote per hosted member at the payload-attestation deadline
-// (ePBS): payload_present = the payload AND all custody columns arrived by now — the DA check
-// that ePBS removed from the attestation, relocated here. No consensus block seen ⇒ no votes
-// at all (spec: nothing to attest to). At most one burst per slot.
+// emitPTCVote publishes one PTC vote per hosted member (ePBS): payload_present = the payload
+// AND all custody columns arrived by now — the DA check that ePBS removed from the
+// attestation, relocated here. The caller claimed the slot's one burst (ptcVoted): on payload
+// arrival, or at the deadline. No consensus block seen ⇒ no votes at all (spec: nothing to
+// attest to).
 func (r *NodeRunner) emitPTCVote(slot int, ss *slotState) {
-	ss.ptcEmitOnce.Do(func() {
-		r.mu.Lock()
-		blockSeen := ss.blockSeen
-		present := ss.payloadSeen && len(ss.haveColumn) == len(ss.custody)
-		r.mu.Unlock()
-		if !blockSeen {
-			return
+	r.mu.Lock()
+	blockSeen := ss.blockSeen
+	present := ss.payloadSeen && len(ss.haveColumn) == len(ss.custody)
+	r.mu.Unlock()
+	if !blockSeen {
+		return
+	}
+	at := time.Now()
+	for _, d := range ss.ptcDuties {
+		msg := validator.MakePTCVote(slot, d.Val, r.num, present)
+		r.tracer.OnPublish(metrics.PTCVoteID(slot, d.Val, r.num), present, at)
+		if err := r.nd.Publish(r.runCtx, validator.PTCVoteTopic, msg.Payload); err != nil {
+			slog.Error("publish ptc vote failed",
+				"node", r.num, "slot", slot, "val", d.Val, "err", err)
 		}
-		at := time.Now()
-		for _, d := range ss.ptcDuties {
-			msg := validator.MakePTCVote(slot, d.Val, r.num, present)
-			r.tracer.OnPublish(metrics.PTCVoteID(slot, d.Val, r.num), present, at)
-			if err := r.nd.Publish(r.runCtx, validator.PTCVoteTopic, msg.Payload); err != nil {
-				slog.Error("publish ptc vote failed", "node", r.num, "slot", slot, "val", d.Val, "err", err)
-			}
-		}
-	})
+	}
 }
 
 // emitSyncMessage publishes this member's one sync-committee message on its subnet. The claim

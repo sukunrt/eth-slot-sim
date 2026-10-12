@@ -1,0 +1,177 @@
+# FC committees, against the Prysm Shadow run with --ffg-committees-per-subnet-per-slot=3:
+# committee i votes at i * 3s, its aggregators publish at (i + 1) * 3s, the last at the 9s
+# aggregation deadline. Node placement (country, supernode) and
+# validator counts follow run-shadow-sim.py --nodes 50 --validators 10000
+# --supernode-fraction 0.2 --seed 1 (Prysm node N+1 is node N).
+# 50 nodes, 10,000 validators, 2 subnets x 3 committees of ~208, aggregation 9s, PTC due 9s,
+# 1 KiB payload (no spam), no blobs, 5 slots.
+topology:
+  num_nodes: 50
+  degree: 49
+  seed: 1
+  latency_multiple: 1.0
+  placement:
+  - {country: united states, supernode: false}
+  - {country: ireland, supernode: false}
+  - {country: south korea, supernode: true}
+  - {country: united states, supernode: false}
+  - {country: france, supernode: false}
+  - {country: france, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: austria, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: hong kong, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: south korea, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: france, supernode: false}
+  - {country: japan, supernode: true}
+  - {country: united states, supernode: false}
+  - {country: lithuania, supernode: false}
+  - {country: taiwan, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: united states, supernode: false}
+  - {country: finland, supernode: false}
+  - {country: portugal, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: germany, supernode: true}
+  - {country: united states, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: france, supernode: false}
+  - {country: united states, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: france, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: hong kong, supernode: false}
+  - {country: finland, supernode: true}
+  - {country: singapore, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: latvia, supernode: false}
+  - {country: china, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: japan, supernode: false}
+  - {country: japan, supernode: false}
+  - {country: sweden, supernode: false}
+  - {country: germany, supernode: true}
+  - {country: hong kong, supernode: false}
+  - {country: united kingdom, supernode: false}
+gossipsub:
+  d: 8
+  d_low: 6
+  d_high: 12
+validator_distribution:
+  type: explicit
+  counts:
+  - 3
+  - 2
+  - 992
+  - 2
+  - 3
+  - 1
+  - 2
+  - 3
+  - 3
+  - 3
+  - 3
+  - 2
+  - 1
+  - 2
+  - 3
+  - 992
+  - 3
+  - 1
+  - 991
+  - 991
+  - 1
+  - 3
+  - 2
+  - 2
+  - 2
+  - 991
+  - 3
+  - 1
+  - 2
+  - 1
+  - 991
+  - 991
+  - 992
+  - 2
+  - 3
+  - 3
+  - 3
+  - 991
+  - 3
+  - 2
+  - 3
+  - 1
+  - 1
+  - 3
+  - 1
+  - 1
+  - 1
+  - 991
+  - 3
+  - 3
+attestation:
+  enabled: false
+  validators: 10000
+  committees: 2
+  committee_size: 625
+  subnet_count: 2
+  subnets_per_node: 2
+  subscribe_floor: 50
+  attestation_due_ms: 3000
+  aggregate_due_ms: 9000
+  target_aggregators: 64
+  transport: classic
+  prep_ms: 0
+  verify_delay_ms: 10
+  per_item_ms: 0.01
+  batch_window_ms: 10
+  batch_max_items: 300
+data_columns:
+  enabled: true
+  num_columns: 128
+  blobs: 0
+  custody_floor: 8
+  full_custody_fraction: 1.0
+  column_backbone_floor: 3
+  verify_service_ms: 3
+  verify_parallelism_super: 16
+  verify_parallelism_regular: 4
+decoupled_consensus:
+  enabled: true
+  ac_vote_size: 512
+  ac_slots_per_finality_slot: 8
+  fs_subnets: 2
+  fs_aggregators: 64
+  validator_segregation: true
+  fc_vote_offset_ms: 0
+  round_aggregation_fraction: 75
+  fc_committees_per_subnet_per_slot: 3
+epbs:
+  enabled: true
+  consensus_block_size: 2048
+  payload_offset_ms: 500
+  payload_jitter_ms: 500
+  ptc_size: 512
+  ptc_due_ms: 9000
+num_slots: 5
+slot_duration_seconds: 12
+block_size: 1024
+verify_delay_ms: 10
+offset_ms: 0
+jitter_ms: 0
+startup_seconds: 300
+dial_stagger_seconds: 1
+mesh_join_stagger_seconds: 30
+drain_seconds: 30
+stop_time_minutes: 7
+log_level: warning
+seed: 1

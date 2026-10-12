@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 600" class="chart" role="img" aria-label="Arrival time after slot start, super nodes"><style>.grid{stroke:#e1e0d9;stroke-width:1}.tick{fill:#898781;font-size:17px;font-variant-numeric:tabular-nums}.axis-title{fill:#898781;font-size:17px}.row-label{fill:#0b0b0b;font-size:21px}.panel-title{fill:#0b0b0b;font-size:22px;font-weight:600}.series-label{fill:#0b0b0b;font-size:19px}.whisker{stroke-width:2;stroke-linecap:round}.box{stroke-width:2}.median{stroke:#0b0b0b;stroke-width:2}.deadline{stroke:#52514e;stroke-width:1.5;stroke-dasharray:6 5}.note{fill:#52514e;font-size:17px}svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}</style>
+<line x1="260.0" x2="260.0" y1="20" y2="540" class="grid"/>
+<text x="260.0" y="566" class="tick" text-anchor="middle">0 s</text>
+<line x1="355.0" x2="355.0" y1="20" y2="540" class="grid"/>
+<text x="355.0" y="566" class="tick" text-anchor="middle">1 s</text>
+<line x1="450.0" x2="450.0" y1="20" y2="540" class="grid"/>
+<text x="450.0" y="566" class="tick" text-anchor="middle">2 s</text>
+<line x1="545.0" x2="545.0" y1="20" y2="540" class="grid"/>
+<text x="545.0" y="566" class="tick" text-anchor="middle">3 s</text>
+<line x1="640.0" x2="640.0" y1="20" y2="540" class="grid"/>
+<text x="640.0" y="566" class="tick" text-anchor="middle">4 s</text>
+<line x1="735.0" x2="735.0" y1="20" y2="540" class="grid"/>
+<text x="735.0" y="566" class="tick" text-anchor="middle">5 s</text>
+<line x1="830.0" x2="830.0" y1="20" y2="540" class="grid"/>
+<text x="830.0" y="566" class="tick" text-anchor="middle">6 s</text>
+<line x1="925.0" x2="925.0" y1="20" y2="540" class="grid"/>
+<text x="925.0" y="566" class="tick" text-anchor="middle">7 s</text>
+<line x1="1020.0" x2="1020.0" y1="20" y2="540" class="grid"/>
+<text x="1020.0" y="566" class="tick" text-anchor="middle">8 s</text>
+<line x1="1115.0" x2="1115.0" y1="20" y2="540" class="grid"/>
+<text x="1115.0" y="566" class="tick" text-anchor="middle">9 s</text>
+<line x1="1210.0" x2="1210.0" y1="20" y2="540" class="grid"/>
+<text x="1210.0" y="566" class="tick" text-anchor="middle">10 s</text>
+<line x1="1305.0" x2="1305.0" y1="20" y2="540" class="grid"/>
+<text x="1305.0" y="566" class="tick" text-anchor="middle">11 s</text>
+<line x1="1400.0" x2="1400.0" y1="20" y2="540" class="grid"/>
+<text x="1400.0" y="566" class="tick" text-anchor="middle">12 s</text>
+<text x="830.0" y="594" class="axis-title" text-anchor="middle">arrival time after slot start</text>
+<rect x="10" y="49.1" width="16" height="16" rx="3" fill="#F0E442"/>
+<text x="34" y="64.1" class="row-label">Block</text>
+<g class="hit" data-tip="Block: 199 arrivals&lt;br&gt;p5 114 ms · p25 156 ms · median 194 ms · p75 231 ms · p95 293 ms">
+<rect x="266.8" y="20.0" width="25.0" height="74.3" fill="transparent"/>
+<line x1="270.8" x2="287.9" y1="57.1" y2="57.1" stroke="#b4ab32" class="whisker"/>
+<line x1="270.8" x2="270.8" y1="49.1" y2="65.1" stroke="#b4ab32" class="whisker"/>
+<line x1="287.9" x2="287.9" y1="49.1" y2="65.1" stroke="#b4ab32" class="whisker"/>
+<rect x="274.8" y="43.1" width="7.1" height="28.0" rx="4" fill="#f4ec83" stroke="#b4ab32" class="box"/>
+<line x1="278.4" x2="278.4" y1="43.1" y2="71.1" class="median"/>
+</g>
+<rect x="10" y="123.4" width="16" height="16" rx="3" fill="#009E73"/>
+<text x="34" y="138.4" class="row-label">Payload</text>
+<g class="hit" data-tip="Payload: 199 arrivals&lt;br&gt;p5 255 ms · p25 332 ms · median 400 ms · p75 470 ms · p95 572 ms">
+<rect x="280.2" y="94.3" width="38.2" height="74.3" fill="transparent"/>
+<line x1="284.2" x2="314.3" y1="131.4" y2="131.4" stroke="#007656" class="whisker"/>
+<line x1="284.2" x2="284.2" y1="123.4" y2="139.4" stroke="#007656" class="whisker"/>
+<line x1="314.3" x2="314.3" y1="123.4" y2="139.4" stroke="#007656" class="whisker"/>
+<rect x="291.5" y="117.4" width="13.1" height="28.0" rx="4" fill="#58bfa3" stroke="#007656" class="box"/>
+<line x1="298.0" x2="298.0" y1="117.4" y2="145.4" class="median"/>
+</g>
+<rect x="10" y="197.7" width="16" height="16" rx="3" fill="#56B4E9"/>
+<text x="34" y="212.7" class="row-label">Data columns</text>
+<g class="hit" data-tip="Data columns: 25,472 arrivals&lt;br&gt;p5 59 ms · p25 88 ms · median 115 ms · p75 145 ms · p95 199 ms">
+<rect x="261.6" y="168.6" width="21.3" height="74.3" fill="transparent"/>
+<line x1="265.6" x2="278.9" y1="205.7" y2="205.7" stroke="#4087af" class="whisker"/>
+<line x1="265.6" x2="265.6" y1="197.7" y2="213.7" stroke="#4087af" class="whisker"/>
+<line x1="278.9" x2="278.9" y1="197.7" y2="213.7" stroke="#4087af" class="whisker"/>
+<rect x="268.4" y="191.7" width="5.4" height="28.0" rx="4" fill="#90cdef" stroke="#4087af" class="box"/>
+<line x1="270.9" x2="270.9" y1="191.7" y2="219.7" class="median"/>
+</g>
+<rect x="10" y="272.0" width="16" height="16" rx="3" fill="#E69F00"/>
+<text x="34" y="287.0" class="row-label">Goldfish votes</text>
+<g class="hit" data-tip="Goldfish votes: 101,889 arrivals&lt;br&gt;p5 274 ms · p25 383 ms · median 459 ms · p75 540 ms · p95 650 ms">
+<rect x="282.0" y="242.9" width="43.7" height="74.3" fill="transparent"/>
+<line x1="286.0" x2="321.8" y1="280.0" y2="280.0" stroke="#ac7700" class="whisker"/>
+<line x1="286.0" x2="286.0" y1="272.0" y2="288.0" stroke="#ac7700" class="whisker"/>
+<line x1="321.8" x2="321.8" y1="272.0" y2="288.0" stroke="#ac7700" class="whisker"/>
+<rect x="296.4" y="266.0" width="14.9" height="28.0" rx="4" fill="#eec058" stroke="#ac7700" class="box"/>
+<line x1="303.6" x2="303.6" y1="266.0" y2="294.0" class="median"/>
+</g>
+<rect x="10" y="346.3" width="16" height="16" rx="3" fill="#0072B2"/>
+<text x="34" y="361.3" class="row-label">FFG votes</text>
+<g class="hit" data-tip="FFG votes: 5,288,562 arrivals&lt;br&gt;p5 117 ms · p25 1.19 s · median 3.15 s · p75 5.09 s · p95 6.20 s">
+<rect x="267.1" y="317.1" width="586.2" height="74.3" fill="transparent"/>
+<line x1="271.1" x2="849.3" y1="354.3" y2="354.3" stroke="#005686" class="whisker"/>
+<line x1="271.1" x2="271.1" y1="346.3" y2="362.3" stroke="#005686" class="whisker"/>
+<line x1="849.3" x2="849.3" y1="346.3" y2="362.3" stroke="#005686" class="whisker"/>
+<rect x="372.7" y="340.3" width="371.4" height="28.0" rx="4" fill="#58a2cc" stroke="#005686" class="box"/>
+<line x1="558.9" x2="558.9" y1="340.3" y2="368.3" class="median"/>
+</g>
+<rect x="10" y="420.6" width="16" height="16" rx="3" fill="#4a3aa7"/>
+<text x="34" y="435.6" class="row-label">FFG aggregates</text>
+<g class="hit" data-tip="FFG aggregates: 196,218 arrivals&lt;br&gt;p5 9.07 s · p25 9.15 s · median 9.21 s · p75 9.27 s · p95 9.39 s">
+<rect x="1118.1" y="391.4" width="37.7" height="74.3" fill="transparent"/>
+<line x1="1122.1" x2="1151.9" y1="428.6" y2="428.6" stroke="#382c7d" class="whisker"/>
+<line x1="1122.1" x2="1122.1" y1="420.6" y2="436.6" stroke="#382c7d" class="whisker"/>
+<line x1="1151.9" x2="1151.9" y1="420.6" y2="436.6" stroke="#382c7d" class="whisker"/>
+<rect x="1129.1" y="414.6" width="11.5" height="28.0" rx="4" fill="#887ec4" stroke="#382c7d" class="box"/>
+<line x1="1134.5" x2="1134.5" y1="414.6" y2="442.6" class="median"/>
+</g>
+<rect x="10" y="494.9" width="16" height="16" rx="3" fill="#D55E00"/>
+<text x="34" y="509.9" class="row-label">PTC votes</text>
+<g class="hit" data-tip="PTC votes: 101,890 arrivals&lt;br&gt;p5 446 ms · p25 569 ms · median 647 ms · p75 715 ms · p95 922 ms">
+<rect x="298.4" y="465.7" width="53.2" height="74.3" fill="transparent"/>
+<line x1="302.4" x2="347.6" y1="502.9" y2="502.9" stroke="#a04600" class="whisker"/>
+<line x1="302.4" x2="302.4" y1="494.9" y2="510.9" stroke="#a04600" class="whisker"/>
+<line x1="347.6" x2="347.6" y1="494.9" y2="510.9" stroke="#a04600" class="whisker"/>
+<rect x="314.1" y="488.9" width="13.9" height="28.0" rx="4" fill="#e39558" stroke="#a04600" class="box"/>
+<line x1="321.5" x2="321.5" y1="488.9" y2="516.9" class="median"/>
+</g>
+</svg>

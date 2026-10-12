@@ -11,7 +11,8 @@ slot.
 The tracer logs 100 ms windows. Each window is a step of rate bytes / interval_ms, and the
 steps are smoothed by a Gaussian kernel: the curve stays non-negative and keeps each
 window's bytes as its area. --smooth-ms 0 draws the raw steps. A table of the slot's bytes
-goes to stdout. Send counts an RPC when GossipSub queues it, so a burst can top the uplink.
+goes to stdout. Send counts an RPC when its stream write returns (queue, when GossipSub
+enqueues it); the transport can still buffer it, so a burst can top the uplink.
 
 Usage: uv run python analysis/plot_bandwidth.py <run-dir> --slot S [--node N ...]
                                                 [--out PNG] [--smooth-ms MS]
@@ -50,7 +51,8 @@ TOPIC_ORDER = (
     "sync_committee_contribution_and_proof", "payload_attestation_message",
 )
 KIND_GROUPS = {
-    "publish": "publish (msg)", "partial": "partial", "idontwant": "idontwant", "ihave": "ihave",
+    "publish": "publish (msg)", "partial": "partial", "partial_message": "partial",
+    "partial_metadata": "partial", "idontwant": "idontwant", "ihave": "ihave",
     "iwant": "iwant", "graft": "graft", "prune": "prune", "subscribe": "sub/unsub",
     "unsubscribe": "sub/unsub", "other": "other (ext)", "overhead": "overhead",
 }

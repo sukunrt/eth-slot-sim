@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 560" class="chart" role="img" aria-label="FFG aggregates: send to receive"><style>.grid{stroke:#e1e0d9;stroke-width:1}.tick{fill:#898781;font-size:17px;font-variant-numeric:tabular-nums}.axis-title{fill:#898781;font-size:17px}.row-label{fill:#0b0b0b;font-size:21px}.panel-title{fill:#0b0b0b;font-size:22px;font-weight:600}.series-label{fill:#0b0b0b;font-size:19px}.whisker{stroke-width:2;stroke-linecap:round}.box{stroke-width:2}.median{stroke:#0b0b0b;stroke-width:2}.deadline{stroke:#52514e;stroke-width:1.5;stroke-dasharray:6 5}.note{fill:#52514e;font-size:17px}svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}</style>
+<text x="90" y="26" class="panel-title">FFG aggregates: send to receive</text>
+<line x1="90.0" x2="90.0" y1="50" y2="500" class="grid"/>
+<text x="90.0" y="526" class="tick" text-anchor="middle">0</text>
+<line x1="166.7" x2="166.7" y1="50" y2="500" class="grid"/>
+<text x="166.7" y="526" class="tick" text-anchor="middle">1000</text>
+<line x1="243.3" x2="243.3" y1="50" y2="500" class="grid"/>
+<text x="243.3" y="526" class="tick" text-anchor="middle">2000</text>
+<line x1="320.0" x2="320.0" y1="50" y2="500" class="grid"/>
+<text x="320.0" y="526" class="tick" text-anchor="middle">3000</text>
+<line x1="396.7" x2="396.7" y1="50" y2="500" class="grid"/>
+<text x="396.7" y="526" class="tick" text-anchor="middle">4000</text>
+<line x1="473.3" x2="473.3" y1="50" y2="500" class="grid"/>
+<text x="473.3" y="526" class="tick" text-anchor="middle">5000</text>
+<line x1="550.0" x2="550.0" y1="50" y2="500" class="grid"/>
+<text x="550.0" y="526" class="tick" text-anchor="middle">6000</text>
+<text x="320.0" y="556" class="axis-title" text-anchor="middle">delay (ms)</text>
+<line x1="90" x2="550" y1="500.0" y2="500.0" class="grid"/>
+<text x="80" y="505.0" class="tick" text-anchor="end">0</text>
+<line x1="90" x2="550" y1="275.0" y2="275.0" class="grid"/>
+<text x="80" y="280.0" class="tick" text-anchor="end">p50</text>
+<line x1="90" x2="550" y1="95.0" y2="95.0" class="grid"/>
+<text x="80" y="100.0" class="tick" text-anchor="end">p90</text>
+<line x1="90" x2="550" y1="54.5" y2="54.5" class="grid"/>
+<text x="80" y="59.5" class="tick" text-anchor="end">p99</text>
+<polyline points="90.9,500.0 93.2,495.5 94.5,491.0 95.2,486.5 95.5,482.0 95.9,477.5 96.3,473.0 96.5,468.5 97.0,464.0 97.4,459.5 97.8,455.0 98.0,450.5 98.4,446.0 98.7,441.5 98.8,437.0 99.1,432.5 99.5,428.0 99.7,423.5 99.8,419.0 100.2,414.5 100.4,410.0 100.7,405.5 100.8,401.0 101.2,396.5 101.3,392.0 101.3,387.5 101.6,383.0 101.8,378.5 102.0,374.0 102.1,369.5 102.2,365.0 102.4,360.5 102.7,356.0 102.9,351.5 103.0,347.0 103.2,342.5 103.3,338.0 103.6,333.5 103.7,329.0 103.9,324.5 104.0,320.0 104.2,315.5 104.4,311.0 104.6,306.5 104.6,302.0 104.8,297.5 105.0,293.0 105.2,288.5 105.4,284.0 105.5,279.5 105.6,275.0 105.7,270.5 105.9,266.0 106.2,261.5 106.3,257.0 106.4,252.5 106.6,248.0 106.7,243.5 107.0,239.0 107.1,234.5 107.2,230.0 107.4,225.5 107.6,221.0 107.9,216.5 108.0,212.0 108.1,207.5 108.3,203.0 108.5,198.5 108.8,194.0 108.9,189.5 109.1,185.0 109.3,180.5 109.6,176.0 109.8,171.5 110.0,167.0 110.2,162.5 110.5,158.0 110.7,153.5 110.9,149.0 111.3,144.5 111.5,140.0 111.8,135.5 112.2,131.0 112.4,126.5 112.7,122.0 113.2,117.5 113.5,113.0 113.9,108.5 114.2,104.0 114.8,99.5 115.2,95.0 115.8,90.5 116.5,86.0 117.2,81.5 118.1,77.0 119.1,72.5 120.4,68.0 122.1,63.5 124.8,59.0 130.7,54.5 146.0,52.2 167.1,50.5" fill="none" stroke="#2a78d6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="105.6" cy="275.0" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2" data-tip="Super nodes: p50 = 203 ms"/>
+<circle cx="115.2" cy="95.0" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2" data-tip="Super nodes: p90 = 329 ms"/>
+<circle cx="130.7" cy="54.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2" data-tip="Super nodes: p99 = 531 ms"/>
+<text x="562" y="281.0" class="series-label"><tspan fill="#2a78d6">━</tspan> Super nodes</text>
+<polyline points="90.9,500.0 95.1,495.5 96.1,491.0 97.0,486.5 97.7,482.0 98.4,477.5 98.9,473.0 99.4,468.5 99.8,464.0 100.3,459.5 100.7,455.0 101.2,450.5 101.5,446.0 102.0,441.5 102.3,437.0 102.7,432.5 103.1,428.0 103.3,423.5 103.9,419.0 104.1,414.5 104.6,410.0 104.9,405.5 105.1,401.0 105.6,396.5 105.8,392.0 106.3,387.5 106.6,383.0 106.9,378.5 107.3,374.0 107.6,369.5 108.1,365.0 108.3,360.5 108.9,356.0 109.2,351.5 109.6,347.0 110.0,342.5 110.5,338.0 110.9,333.5 111.4,329.0 111.7,324.5 112.3,320.0 112.7,315.5 113.2,311.0 113.7,306.5 114.2,302.0 114.8,297.5 115.2,293.0 115.8,288.5 116.5,284.0 116.9,279.5 117.5,275.0 118.2,270.5 118.8,266.0 119.3,261.5 120.1,257.0 120.7,252.5 121.5,248.0 122.1,243.5 122.8,239.0 123.6,234.5 124.3,230.0 125.2,225.5 126.0,221.0 126.9,216.5 127.8,212.0 128.9,207.5 129.9,203.0 130.9,198.5 131.9,194.0 132.8,189.5 133.9,185.0 135.1,180.5 136.1,176.0 137.3,171.5 138.5,167.0 139.8,162.5 141.1,158.0 142.7,153.5 144.1,149.0 145.7,144.5 147.7,140.0 149.7,135.5 153.0,131.0 158.5,126.5 164.1,122.0 167.5,117.5 170.4,113.0 173.3,108.5 176.0,104.0 178.6,99.5 181.5,95.0 184.9,90.5 188.8,86.0 193.3,81.5 198.8,77.0 204.6,72.5 220.8,68.0 239.8,63.5 268.9,59.0 385.4,54.5 542.7,52.2" fill="none" stroke="#e34948" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="117.5" cy="275.0" r="5" fill="#e34948" stroke="#fcfcfb" stroke-width="2" data-tip="Home nodes: p50 = 359 ms"/>
+<circle cx="181.5" cy="95.0" r="5" fill="#e34948" stroke="#fcfcfb" stroke-width="2" data-tip="Home nodes: p90 = 1193 ms"/>
+<circle cx="385.4" cy="54.5" r="5" fill="#e34948" stroke="#fcfcfb" stroke-width="2" data-tip="Home nodes: p99 = 3853 ms"/>
+<text x="562" y="307.0" class="series-label"><tspan fill="#e34948">━</tspan> Home nodes</text>
+</svg>

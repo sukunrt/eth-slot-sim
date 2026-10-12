@@ -60,7 +60,7 @@ func MakeExecutionPayload(slot, origin, size int) Message {
 
 // MakePTCVote builds one PTC vote as a publish-ready Message on the global topic. origin
 // is the publishing node (gossip origin for the loopback skip). payloadPresent records
-// whether the payload and the node's custody columns had arrived by the PTC deadline.
+// whether the payload and the node's custody columns had arrived when the member voted.
 // payload is non-zero filler sized to ≈ 176 B.
 func MakePTCVote(slot, val, origin int, payloadPresent bool) Message {
 	v := &pb.PTCVote{

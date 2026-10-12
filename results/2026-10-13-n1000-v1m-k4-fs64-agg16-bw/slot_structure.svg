@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 500" class="chart" role="img" aria-label="Slot structure"><style>.grid{stroke:#e1e0d9;stroke-width:1}.tick{fill:#898781;font-size:17px;font-variant-numeric:tabular-nums}.axis-title{fill:#898781;font-size:17px}.row-label{fill:#0b0b0b;font-size:21px}.panel-title{fill:#0b0b0b;font-size:22px;font-weight:600}.series-label{fill:#0b0b0b;font-size:19px}.whisker{stroke-width:2;stroke-linecap:round}.box{stroke-width:2}.median{stroke:#0b0b0b;stroke-width:2}.deadline{stroke:#52514e;stroke-width:1.5;stroke-dasharray:6 5}.note{fill:#52514e;font-size:17px}svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}</style>
+<line x1="300.0" x2="300.0" y1="20" y2="440" class="grid"/>
+<text x="300.0" y="466" class="tick" text-anchor="middle">0 s</text>
+<line x1="391.7" x2="391.7" y1="20" y2="440" class="grid"/>
+<text x="391.7" y="466" class="tick" text-anchor="middle">1 s</text>
+<line x1="483.3" x2="483.3" y1="20" y2="440" class="grid"/>
+<text x="483.3" y="466" class="tick" text-anchor="middle">2 s</text>
+<line x1="575.0" x2="575.0" y1="20" y2="440" class="grid"/>
+<text x="575.0" y="466" class="tick" text-anchor="middle">3 s</text>
+<line x1="666.7" x2="666.7" y1="20" y2="440" class="grid"/>
+<text x="666.7" y="466" class="tick" text-anchor="middle">4 s</text>
+<line x1="758.3" x2="758.3" y1="20" y2="440" class="grid"/>
+<text x="758.3" y="466" class="tick" text-anchor="middle">5 s</text>
+<line x1="850.0" x2="850.0" y1="20" y2="440" class="grid"/>
+<text x="850.0" y="466" class="tick" text-anchor="middle">6 s</text>
+<line x1="941.7" x2="941.7" y1="20" y2="440" class="grid"/>
+<text x="941.7" y="466" class="tick" text-anchor="middle">7 s</text>
+<line x1="1033.3" x2="1033.3" y1="20" y2="440" class="grid"/>
+<text x="1033.3" y="466" class="tick" text-anchor="middle">8 s</text>
+<line x1="1125.0" x2="1125.0" y1="20" y2="440" class="grid"/>
+<text x="1125.0" y="466" class="tick" text-anchor="middle">9 s</text>
+<line x1="1216.7" x2="1216.7" y1="20" y2="440" class="grid"/>
+<text x="1216.7" y="466" class="tick" text-anchor="middle">10 s</text>
+<line x1="1308.3" x2="1308.3" y1="20" y2="440" class="grid"/>
+<text x="1308.3" y="466" class="tick" text-anchor="middle">11 s</text>
+<line x1="1400.0" x2="1400.0" y1="20" y2="440" class="grid"/>
+<text x="1400.0" y="466" class="tick" text-anchor="middle">12 s</text>
+<text x="280" y="57.0" class="row-label" text-anchor="end">Block</text>
+<circle cx="300.0" cy="50.0" r="9" fill="#F0E442" stroke="#b4ab32" stroke-width="1.5" data-tip="consensus block at slot start"/>
+<text x="280" y="117.0" class="row-label" text-anchor="end">Payload</text>
+<circle cx="300.0" cy="110.0" r="9" fill="#009E73" stroke="#007656" stroke-width="1.5" data-tip="execution payload (128 KiB) sent with the block"/>
+<text x="280" y="177.0" class="row-label" text-anchor="end">Data columns</text>
+<circle cx="300.0" cy="170.0" r="9" fill="#56B4E9" stroke="#4087af" stroke-width="1.5" data-tip="3 blobs, sent with the payload"/>
+<text x="280" y="237.0" class="row-label" text-anchor="end">Goldfish votes</text>
+<circle cx="317.7" cy="230.0" r="9" fill="#E69F00" stroke="#ac7700" stroke-width="1.5" data-tip="512 committee members, once they have the block and their columns: median 193 ms, p5–p95 112 ms–293 ms"/>
+<text x="280" y="297.0" class="row-label" text-anchor="end">FFG votes</text>
+<rect x="296.0" y="277.0" width="8" height="26" rx="3" fill="#0072B2" data-tip="group 1 of 7 votes at 0 s"/>
+<rect x="387.7" y="277.0" width="8" height="26" rx="3" fill="#0072B2" data-tip="group 2 of 7 votes at 1 s"/>
+<rect x="479.3" y="277.0" width="8" height="26" rx="3" fill="#0072B2" data-tip="group 3 of 7 votes at 2 s"/>
+<rect x="571.0" y="277.0" width="8" height="26" rx="3" fill="#0072B2" data-tip="group 4 of 7 votes at 3 s"/>
+<rect x="662.7" y="277.0" width="8" height="26" rx="3" fill="#0072B2" data-tip="group 5 of 7 votes at 4 s"/>
+<rect x="754.3" y="277.0" width="8" height="26" rx="3" fill="#0072B2" data-tip="group 6 of 7 votes at 5 s"/>
+<rect x="846.0" y="277.0" width="8" height="26" rx="3" fill="#0072B2" data-tip="group 7 of 7 votes at 6 s"/>
+<text x="280" y="357.0" class="row-label" text-anchor="end">FFG aggregates</text>
+<path d="M1125.0,335.0 l9,15 l-9,15 l-9,-15 z" fill="#4a3aa7" data-tip="16 aggregators per subnet, 64 subnets: due at 9 s"/>
+<text x="280" y="417.0" class="row-label" text-anchor="end">PTC votes</text>
+<circle cx="336.0" cy="410.0" r="9" fill="#D55E00" stroke="#a04600" stroke-width="1.5" data-tip="once the payload and columns arrive (deadline 9 s): median 393 ms, p5–p95 252 ms–558 ms"/>
+</svg>

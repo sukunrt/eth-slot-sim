@@ -23,7 +23,7 @@ blocks (kind=10) and execution payloads (kind=11), both must reach every other n
 payload-lag metric is the per-(node, slot) gap between their first arrivals. PTC votes
 (kind=12, global topic, one per scheduled PTC member reaching every node but its
 publisher) carry the payload-present bool — the headline is the fraction that saw the
-payload (and their custody columns) by the PTC deadline.
+payload (and their custody columns) when they voted: on arrival, or at the PTC deadline.
 
 Usage: python analysis/check_arrivals.py <run-dir> [--raw]
 
