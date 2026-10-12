@@ -31,6 +31,8 @@ _SEGREGATED_FIXTURE_PARAMS = schedule.Params(
     fs_subnets=3, fs_aggregators=2, seed=1, num_slots=4,
 )
 _STAGGERED_FIXTURE_PARAMS = replace(_SEGREGATED_FIXTURE_PARAMS, fc_vote_stagger_buckets=3)
+_COMMITTEES_FIXTURE_PARAMS = replace(_SEGREGATED_FIXTURE_PARAMS,
+                                     fc_committees_per_subnet_per_slot=2)
 
 
 def _attesters(slot: schedule.SlotPlan) -> list[schedule.AttesterRef]:
@@ -105,6 +107,8 @@ def test_same_seed_identical_seed_plus_one_differs():
                  id="segregated"),
     pytest.param("staggered_schedule.json", _STAGGERED_FIXTURE_PARAMS, list(range(8)),
                  id="staggered"),
+    pytest.param("committees_schedule.json", _COMMITTEES_FIXTURE_PARAMS, list(range(8)),
+                 id="committees"),
 ])
 def test_committed_fixture_is_current(fixture, params, supers):
     # The Go contract tests (schedule/committee_test.go, schedule/schedule_test.go) load these
@@ -303,6 +307,13 @@ _RAISE_CASES = [
     pytest.param(_tiered_params(), [], "supernodes", id="tiered_requires_supers"),
     pytest.param(_decoupled_params(fc_vote_stagger_buckets=3), _DECOUPLED_SUPERS,
                  "validator_segregation", id="stagger_requires_segregation"),
+    pytest.param(_decoupled_params(fc_committees_per_subnet_per_slot=0), _DECOUPLED_SUPERS,
+                 ">= 1", id="fc_committees_at_least_one"),
+    pytest.param(_decoupled_params(fc_committees_per_subnet_per_slot=2), _DECOUPLED_SUPERS,
+                 "validator_segregation", id="fc_committees_require_segregation"),
+    pytest.param(_decoupled_params(validator_segregation=True, fc_vote_stagger_buckets=3,
+                                   fc_committees_per_subnet_per_slot=2),
+                 _DECOUPLED_SUPERS, "stagger", id="fc_committees_exclude_stagger"),
 ]
 
 
@@ -480,6 +491,25 @@ def test_fc_vote_buckets_dealt_per_cell():
 def test_fc_vote_buckets_absent_without_stagger():
     d = schedule.generate(_segregated_params(), supers=_DECOUPLED_SUPERS).to_dict()
     assert all("finality_vote_buckets" not in s for s in d["slots"])
+
+
+def test_fc_committees_draw():
+    # X = 3, S = 2: six aggregator lists per slot, committee c on subnet c % 2. The first S
+    # lists are the one-committee draw, and the committee deal is the 3-bucket stagger deal.
+    params = _segregated_params(v=64, num_slots=4, fc_committees_per_subnet_per_slot=3)
+    a = schedule.generate(params, supers=_DECOUPLED_SUPERS)
+    one = schedule.generate(_segregated_params(v=64, num_slots=4), supers=_DECOUPLED_SUPERS)
+    staggered = schedule.generate(_segregated_params(v=64, num_slots=4, fc_vote_stagger_buckets=3),
+                                  supers=_DECOUPLED_SUPERS)
+    for sp, sp1, sps in zip(a.slots, one.slots, staggered.slots):
+        assert len(sp.finality_aggregators) == 6
+        for c, aggs in enumerate(sp.finality_aggregators):
+            assert len(aggs) == 2  # fs_aggregators per committee
+            assert all(r.subnet == c % 2 for r in aggs)
+        assert sp.finality_aggregators[:2] == sp1.finality_aggregators
+        assert sp.finality_vote_buckets == sps.finality_vote_buckets
+    assert a.to_dict()["params"]["fc_committees_per_subnet_per_slot"] == 3
+    assert "fc_committees_per_subnet_per_slot" not in one.to_dict()["params"]
 
 
 def test_aggregators_seeded_vary_across_slots():

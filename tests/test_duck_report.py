@@ -303,3 +303,51 @@ def test_equivalence_ptc_votes(tmp_path, capsys):
     assert ptc["missing"] == 4 and ptc["duplicates"] == 1  # val 3's 3 receivers + val 2's one
     assert ptc["fraction_payload_present"] == 1 / 3
     assert raw["proposer_guard"]["ok"]
+
+
+def test_equivalence_fc_committees(tmp_path, capsys):
+    """FC committees (X = 2, one subnet, one round): vals 0, 2 form committee 0 (aggregator
+    host 1, publishes at 4.5s), vals 1, 3 committee 1 (host 2, at 9s). Coverage is per
+    committee: val 1 reaches host 2 after its deadline ⇒ committee 1 at 0.5, and val 0's late
+    copy at host 2 does not count, as host 2 aggregates committee 1 only."""
+    schedule = {
+        "params": {"n": 4, "v": 4, "ac_slots_per_finality_slot": 1,
+                   "fc_committees_per_subnet_per_slot": 2},
+        "subnet_subscribers": [],
+        "finality_subscribers": [[0, 1, 2, 3]],
+        "finality_subnet_of": [0, 0, 0, 0],
+        "finality_round_of": [0, 0, 0, 0],
+        "validator_counts": [1, 1, 1, 1],
+        "slots": [
+            {"slot": 0, "proposer": 0, "committees": [], "subnet_of": [],
+             "finality_vote_buckets": [[0, 1, 0, 1]],
+             "finality_aggregators": [[{"node": 1, "val": 1, "subnet": 0, "position": 0}],
+                                      [{"node": 2, "val": 2, "subnet": 0, "position": 0}]]},
+        ],
+    }
+    lines = [
+        _pub(1, 0, -1, -1, 0, 0),
+        *[_arr(i, 1, 0, -1, -1, 0, 500 + i) for i in (1, 2, 3)],
+        _pub(8, 0, 0, 0, 0, 0),
+        _arr(1, 8, 0, 0, 0, 0, 100),
+        _arr(2, 8, 0, 0, 0, 0, 9500),
+        _arr(3, 8, 0, 0, 0, 0, 100),
+        _pub(8, 0, 0, 2, 2, 0),
+        *[_arr(i, 8, 0, 0, 2, 2, 100) for i in (0, 1, 3)],
+        _pub(8, 0, 0, 1, 1, 4500),
+        _arr(0, 8, 0, 0, 1, 1, 4600),
+        _arr(2, 8, 0, 0, 1, 1, 9500),
+        _arr(3, 8, 0, 0, 1, 1, 4600),
+        _pub(8, 0, 0, 3, 3, 4500),
+        *[_arr(i, 8, 0, 0, 3, 3, 4600) for i in (0, 1, 2)],
+        _pub(9, 0, 0, 1, -1, 4500),
+        *[_arr(i, 9, 0, 0, 1, -1, 4700) for i in (0, 2, 3)],
+        _pub(9, 0, 1, 2, -1, 9000),
+        *[_arr(i, 9, 0, 1, 2, -1, 9200) for i in (0, 1, 3)],
+    ]
+    run = _write_run(tmp_path, 4, lines, schedule=schedule, supernodes={0})
+    raw = _assert_equivalent(run, capsys)
+    kinds = raw["kinds"]
+    assert kinds["finality_attestations"]["missing"] == 0
+    assert kinds["finality_attestations"]["coverage_at_deadline"] == {"0": {"0": 1.0, "1": 0.5}}
+    assert kinds["finality_aggregates"]["missing"] == 0

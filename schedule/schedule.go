@@ -33,11 +33,13 @@ type Params struct {
 	// Decoupled-consensus knobs (0 ⇒ phase off). AcVoteSize is the per-slot VRF-selected validator
 	// count voting on the availability chain (one global topic); AcSlotsPerFinalitySlot is k (a
 	// finality slot spans k AC slots); FsSubnets is the node-partitioned finality subnet count;
-	// FsAggregators is the aggregators drawn per finality subnet per finality slot.
-	AcVoteSize             int `json:"ac_vote_size,omitempty"`
-	AcSlotsPerFinalitySlot int `json:"ac_slots_per_finality_slot,omitempty"`
-	FsSubnets              int `json:"fs_subnets,omitempty"`
-	FsAggregators          int `json:"fs_aggregators,omitempty"`
+	// FsAggregators is the aggregators drawn per finality committee per round.
+	// FCCommitteesPerSubnetPerSlot is X, the committees per subnet per round (0 ⇒ 1).
+	AcVoteSize                   int `json:"ac_vote_size,omitempty"`
+	AcSlotsPerFinalitySlot       int `json:"ac_slots_per_finality_slot,omitempty"`
+	FsSubnets                    int `json:"fs_subnets,omitempty"`
+	FsAggregators                int `json:"fs_aggregators,omitempty"`
+	FCCommitteesPerSubnetPerSlot int `json:"fc_committees_per_subnet_per_slot,omitempty"`
 	// PTCSize is the per-slot VRF-selected Payload Timeliness Committee size (ePBS; 0 ⇒ no
 	// PTC votes drawn).
 	PTCSize int `json:"ptc_size,omitempty"`
@@ -126,6 +128,7 @@ type DecoupledConsensusConfig struct {
 	FCVoteStagger                   bool `json:"fc_vote_stagger"`
 	FCVoteStaggerTailMs             int  `json:"fc_vote_stagger_tail_ms"`
 	FCVoteStaggerStepMs             int  `json:"fc_vote_stagger_step_ms"`
+	FCCommitteesPerSubnetPerSlot    int  `json:"fc_committees_per_subnet_per_slot"`
 }
 
 type EPBSConfig struct {
@@ -163,13 +166,15 @@ type SlotPlan struct {
 	// PTCVoters = the VRF-selected Payload Timeliness Committee this slot — a flat set like
 	// ACVoters (no committees, no subnets; one global topic). Empty/nil when PTC is off.
 	PTCVoters []AttesterRef `json:"ptc_voters,omitempty"`
-	// FinalityAggregators[i] = the aggregator refs for finality subnet i this finality slot —
+	// FinalityAggregators[c] = the aggregator refs for finality committee c this round —
 	// fs_aggregators VALIDATORS sampled from the entire set (unrelated to subnet membership or
-	// hosting); the host node carries the duty. Present only on a finality-boundary slot
-	// (slot % k == 0), nil otherwise.
+	// hosting); the host node carries the duty. Committee c is subnet c % S at committee
+	// position c / S (S finality subnets), so c == subnet with one committee per subnet.
+	// Present only on a finality-boundary slot (slot % k == 0) or, segregated, on every slot.
 	FinalityAggregators [][]AttesterRef `json:"finality_aggregators,omitempty"`
-	// FinalityVoteBuckets[subnet][position] = the publish bucket of the validator at that
-	// position of this slot's (subnet, round) cell (staggered FC votes). Nil when off.
+	// FinalityVoteBuckets[subnet][position] = the publish bucket (staggered FC votes) or the
+	// committee position (FC committees) of the validator at that position of this slot's
+	// (subnet, round) cell. Nil when both are off.
 	FinalityVoteBuckets [][]int `json:"finality_vote_buckets,omitempty"`
 }
 
@@ -265,7 +270,8 @@ func (a *Assignment) Segregated() bool {
 // committee position — the partial transport's wire identity (the committee seat for standard
 // attestations, the finality cell rank for finality votes; zero for AC votes, which stay
 // classic). Content-free — the vote is decided later, by the coupling. Bucket is a finality
-// vote's publish bucket under the FC-vote stagger, zero otherwise.
+// vote's publish bucket under the FC-vote stagger, its committee position under FC committees,
+// zero otherwise.
 type AttestDuty struct {
 	Subnet   int
 	Val      int
@@ -307,7 +313,10 @@ type View struct {
 	// (ceil(NumSlots/k) rounds, duties identical every round), the AC slot under segregation
 	// (NumSlots rounds, round n%k's validators only). Nil when the plan has no finality chain.
 	FinalityVoteDuties   [][]AttestDuty // one (val, subnet) per hosted validator voting in round n
-	FinalityAggregations [][]int        // finality subnets this node aggregates in round n (deduped)
+	FinalityAggregations [][]int        // finality committees this node aggregates in round n
+	// FinalityCommitteeSizes[n][c] = committee c's voting population in round n (sizes its
+	// aggregates). Nil unless the plan has FC committees.
+	FinalityCommitteeSizes [][]int
 
 	// Plan-wide phase facts: whether the plan draws committee / sync-subnet / finality
 	// aggregators at all. The runner's download-side joins, the finality teardown deadline,
@@ -437,19 +446,31 @@ func (a *Assignment) Node(node int) View {
 			v.FinalityVoteDuties[n] = a.finalityVoteDuties(node, n)
 			v.FinalityAggregations[n] = a.finalityAggregations(node, n)
 		}
+		if a.FinalityCommittees() > 1 {
+			v.FinalityCommitteeSizes = make([][]int, rounds)
+			for n := range rounds {
+				v.FinalityCommitteeSizes[n] = a.finalityCommitteeSizes(n)
+			}
+		}
 	}
 	return v
 }
 
-// Staggered reports whether the plan carries a staggered FC-vote draw.
-func (a *Assignment) Staggered() bool {
+// FinalityCommittees returns X, the finality committees per subnet per round (at least 1).
+func (a *Assignment) FinalityCommittees() int {
+	return max(1, a.Params.FCCommitteesPerSubnetPerSlot)
+}
+
+// HasFinalityVoteBuckets reports whether the plan carries an FC-vote bucket draw (the stagger
+// or FC committees).
+func (a *Assignment) HasFinalityVoteBuckets() bool {
 	return slices.ContainsFunc(a.Slots, func(sp SlotPlan) bool {
 		return len(sp.FinalityVoteBuckets) > 0
 	})
 }
 
-// MaxFinalityVoteBucket returns the highest FC-vote publish bucket in the plan; 0 when the plan
-// is not staggered.
+// MaxFinalityVoteBucket returns the highest FC-vote bucket in the plan; 0 when the plan has
+// none.
 func (a *Assignment) MaxFinalityVoteBucket() int {
 	m := 0
 	for _, sp := range a.Slots {
@@ -511,8 +532,8 @@ func (a *Assignment) finalityVoteBucket(slot, subnet, position int) int {
 	return buckets[subnet][position]
 }
 
-// finalityAggregations returns the finality subnets node aggregates in round `slot` — the
-// subnets with an aggregator ref hosted here, deduped (two selected validators on one node
+// finalityAggregations returns the finality committees node aggregates in round `slot` — the
+// committees with an aggregator ref hosted here, deduped (two selected validators on one node
 // yield one aggregate). Aggregator validators are sampled from the ENTIRE set, so the node is
 // generally NOT a member of these subnets: it pre-joins their meshes one AC slot ahead. Base
 // mode: the round's draw is stored on the boundary AC slot (slot·k). Under segregation every
@@ -531,13 +552,31 @@ func (a *Assignment) finalityAggregations(node, slot int) []int {
 		return nil
 	}
 	var out []int
-	for s, aggs := range a.Slots[idx].FinalityAggregators {
+	for c, aggs := range a.Slots[idx].FinalityAggregators {
 		for _, r := range aggs {
 			if r.Node == node {
-				out = append(out, s) // subnets ascend, so out is sorted
+				out = append(out, c) // committees ascend, so out is sorted
 				break
 			}
 		}
 	}
 	return out
+}
+
+// finalityCommitteeSizes returns the committee populations of round (AC slot) n, indexed by
+// committee c: the positions of subnet c % S's cell dealt to committee position c / S.
+func (a *Assignment) finalityCommitteeSizes(n int) []int {
+	x, s := a.FinalityCommittees(), len(a.FinalitySubscribers)
+	sizes := make([]int, x*s)
+	if n >= len(a.Slots) {
+		return sizes
+	}
+	for subnet, cell := range a.Slots[n].FinalityVoteBuckets {
+		for _, i := range cell {
+			if i < x && subnet < s {
+				sizes[i*s+subnet]++
+			}
+		}
+	}
+	return sizes
 }

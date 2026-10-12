@@ -708,9 +708,11 @@ def _finality_receivers(
     votes is their whole job — REQUIRED receivers, not leaks. Under segregation `allowed` also
     includes the NEXT slot's aggregator hosts: they pre-join at the start of slot s (for s+1),
     BEFORE slot s's votes publish, so they hear the round's tail by construction — legitimate
-    receivers, but not required (their mesh may still be forming). (The publisher is excluded by
-    the callers, which know each vote's host.)"""
+    receivers, but not required (their mesh may still be forming). With FC committees the hosts
+    of every committee c on the subnet (c % S) count: each holds the subnet until the deadline.
+    (The publisher is excluded by the callers, which know each vote's host.)"""
     members = {i: set(m) for i, m in enumerate(schedule_data["finality_subscribers"])}
+    subnets = len(schedule_data["finality_subscribers"])
     k = schedule_data["params"]["ac_slots_per_finality_slot"]
     segregated = "finality_round_of" in schedule_data
     agg_hosts: dict[tuple[int, int], set[int]] = {}
@@ -718,8 +720,8 @@ def _finality_receivers(
         if not segregated and sp["slot"] % k != 0:
             continue
         key = sp["slot"] if segregated else sp["slot"] // k
-        for subnet, refs in enumerate(sp.get("finality_aggregators") or []):
-            agg_hosts[(key, subnet)] = {r["node"] for r in refs}
+        for c, refs in enumerate(sp.get("finality_aggregators") or []):
+            agg_hosts.setdefault((key, c % subnets), set()).update(r["node"] for r in refs)
 
     def required(key: int, subnet: int) -> set[int]:
         return members.get(subnet, set()) | agg_hosts.get((key, subnet), set())
@@ -856,12 +858,31 @@ def analyze_finality_votes_csv(path: Path, schedule_data: dict) -> SyncMessageRe
     )
 
 
+def _fc_committees(schedule_data: dict) -> int:
+    return schedule_data["params"].get("fc_committees_per_subnet_per_slot", 1)
+
+
+def _finality_committee_of(schedule_data: dict) -> Callable[[int, int, int], int]:
+    if _fc_committees(schedule_data) <= 1:
+        return lambda _key, subnet, _val: subnet
+    subnets = len(schedule_data["finality_subscribers"])
+    rounds = schedule_data["finality_round_of"]
+    sizes: Counter = Counter()
+    rank = []
+    for val, subnet in enumerate(schedule_data["finality_subnet_of"]):
+        rank.append(sizes[(subnet, rounds[val])])
+        sizes[(subnet, rounds[val])] += 1
+    buckets = {sp["slot"]: sp["finality_vote_buckets"] for sp in schedule_data["slots"]}
+    return lambda key, subnet, val: buckets[key][subnet][rank[val]] * subnets + subnet
+
+
 def _finality_aggregate_published(schedule_data: dict) -> tuple[set[tuple[int, int, int]], int]:
-    """The published finality aggregates (round key, subnet, aggregator host node) — one per
+    """The published finality aggregates (round key, committee, aggregator host node) — one per
     distinct HOST (two selected validators on one node dedupe to one aggregate) — and N. Base:
     finality_aggregators rides each finality-BOUNDARY slot (slot % k == 0), keyed by the
     finality slot (slot // k). Segregated (finality_round_of present): EVERY slot carries a
-    fresh draw, keyed by the AC slot itself."""
+    fresh draw, keyed by the AC slot itself. The committee is the aggregator list's index (the
+    subnet with one committee per subnet), as the aggregate's subnet field carries it."""
     n = schedule_data["params"]["n"]
     k = schedule_data["params"]["ac_slots_per_finality_slot"]
     segregated = "finality_round_of" in schedule_data
@@ -870,24 +891,26 @@ def _finality_aggregate_published(schedule_data: dict) -> tuple[set[tuple[int, i
         if not segregated and sp["slot"] % k != 0:
             continue
         key = sp["slot"] if segregated else sp["slot"] // k
-        for subnet, refs in enumerate(sp.get("finality_aggregators") or []):
+        for c, refs in enumerate(sp.get("finality_aggregators") or []):
             for ref in refs:
-                published.add((key, subnet, ref["node"]))
+                published.add((key, c, ref["node"]))
     return published, n
 
 
 def finality_coverage_at_deadline(
     pubs: dict[PubKey, tuple[int, bool]], arrs: list[Arrival], schedule_data: dict
 ) -> dict[tuple[int, int], float]:
-    """Per (round key, subnet): the fraction of the round's published votes that reached the
-    round's aggregator HOSTS by the aggregation deadline — "how much of the round's vote does
+    """Per (round key, committee): the fraction of the committee's published votes that reached
+    its aggregator HOSTS by the aggregation deadline — "how much of the round's vote does
     each aggregate capture?", the Python twin of the Go Recorder's FinalityCoverageAtDeadline
     (a headline metric, NOT an invariant: a late tail lowers it without being a failure). The
     deadline is observed, not configured: each host's own FinalityAggregate publish instant
-    (all of a round's aggregates publish at one fixed-time deadline by construction). A vote is
-    not expected back at its own publisher; (key, subnet) cells whose hosts published no
+    (all of a committee's aggregates publish at one fixed instant by construction). A vote is
+    not expected back at its own publisher; (key, committee) cells whose hosts published no
     aggregate are skipped (no deadline to measure against). Keys are finality slots in base
-    mode, AC slots under segregation — whatever rides the slot field. Shadow-slog only: the
+    mode, AC slots under segregation — whatever rides the slot field. A vote's committee is
+    i·S + subnet, i = finality_vote_buckets at its cell rank (the ascending-validator rank of
+    schedule/position.go); it is the subnet with one committee per subnet. Shadow-slog only: the
     simnet CSV carries per-message delays, not the absolute instants this comparison needs."""
     agg_pub_t = {(s, sub, a): t for (k, s, sub, a, _o), (t, _v) in pubs.items()
                  if k == FINALITY_AGGREGATE_KIND}
@@ -900,24 +923,40 @@ def finality_coverage_at_deadline(
             first_arr[key] = t
     published, _n = _finality_aggregate_published(schedule_data)
     hosts: dict[tuple[int, int], set[int]] = {}
-    for key, subnet, host in published:
-        hosts.setdefault((key, subnet), set()).add(host)
+    for key, c, host in published:
+        hosts.setdefault((key, c), set()).add(host)
+    committee_of = _finality_committee_of(schedule_data)
     total: Counter = Counter()
     covered: Counter = Counter()
     for (k, s, sub, val, origin), (_t, _v) in pubs.items():
         if k != FINALITY_VOTE_KIND:
             continue
-        for host in hosts.get((s, sub), ()):
+        c = committee_of(s, sub, val)
+        for host in hosts.get((s, c), ()):
             if host == origin:
                 continue
-            due = agg_pub_t.get((s, sub, host))
+            due = agg_pub_t.get((s, c, host))
             if due is None:
                 continue  # this host never published: no deadline for the pair
-            total[(s, sub)] += 1
+            total[(s, c)] += 1
             at = first_arr.get((host, s, sub, val, origin))
             if at is not None and at <= due:
-                covered[(s, sub)] += 1
+                covered[(s, c)] += 1
     return {cell: covered[cell] / n for cell, n in total.items()}
+
+
+def _print_coverage_at_deadline(
+    kinds: dict, cov: dict[tuple[int, int], float], schedule_data: dict
+) -> None:
+    label = "committee" if _fc_committees(schedule_data) > 1 else "subnet"
+    by_slot: dict[str, dict[str, float]] = {}
+    for (slot, cell), frac in sorted(cov.items()):
+        by_slot.setdefault(str(slot), {})[str(cell)] = round(frac, 4)
+    kinds["finality_attestations"]["coverage_at_deadline"] = by_slot
+    print(f"  vote coverage at the aggregation deadline (per slot/{label}):")
+    for slot, cells in by_slot.items():
+        line = "  ".join(f"{label} {c}: {f:.3f}" for c, f in cells.items())
+        print(f"    slot {slot}: {line}")
 
 
 def analyze_finality_aggregates(
@@ -1320,14 +1359,7 @@ def build_report(run_dir: Path) -> dict:
                 # segregation — k points per fslot), not a pass/fail invariant.
                 cov = finality_coverage_at_deadline(pubs, arrs, schedule_data)
                 if cov:
-                    by_slot: dict[str, dict[str, float]] = {}
-                    for (slot, subnet), frac in sorted(cov.items()):
-                        by_slot.setdefault(str(slot), {})[str(subnet)] = round(frac, 4)
-                    kinds["finality_attestations"]["coverage_at_deadline"] = by_slot
-                    print("  vote coverage at the aggregation deadline (per slot/subnet):")
-                    for slot, subs in by_slot.items():
-                        line = "  ".join(f"subnet {s}: {f:.3f}" for s, f in subs.items())
-                        print(f"    slot {slot}: {line}")
+                    _print_coverage_at_deadline(kinds, cov, schedule_data)
 
         counts = schedule_data.get("validator_counts")
         if counts:

@@ -66,7 +66,8 @@ func segregatedFCAssignment(
 // subnet ∪ the NEXT slot's aggregator hosts — those pre-join (Subscribe) at beginSlot(slot),
 // before the vote publishes at +fc_vote_offset, so they hear the current round's tail by
 // construction (the per-slot cadence's inherent overlap; in base mode the next pre-join always
-// lands after the votes). Minus the publishing host when it is in the set.
+// lands after the votes). Minus the publishing host when it is in the set. With FC committees
+// the hosts of every committee on the subnet count: each holds the subnet until the deadline.
 func svExpectedReceivers(a *schedule.Assignment, slot, val int) map[int]bool {
 	subnet := a.FinalitySubnetOf[val]
 	want := map[int]bool{}
@@ -74,8 +75,11 @@ func svExpectedReceivers(a *schedule.Assignment, slot, val int) map[int]bool {
 		want[nd] = true
 	}
 	for s := slot; s <= slot+1 && s < len(a.Slots); s++ {
-		if refs := a.Slots[s].FinalityAggregators; refs != nil {
-			for _, r := range refs[subnet] {
+		for c, refs := range a.Slots[s].FinalityAggregators {
+			if c%len(a.FinalitySubscribers) != subnet {
+				continue
+			}
+			for _, r := range refs {
 				want[r.Node] = true
 			}
 		}

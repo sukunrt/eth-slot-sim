@@ -157,6 +157,16 @@ def test_fc_vote_stagger_buckets_off(tmp_path):
     assert config.load_config(p).fc_vote_stagger_buckets() == 0
 
 
+def test_fc_committees_loads(tmp_path):
+    # The offset is ignored under FC committees, so it may exceed the deadline.
+    p = tmp_path / "c.yaml"
+    p.write_text(_decoupled_yaml(dc_body=_segregated_body(
+        "  fc_committees_per_subnet_per_slot: 4\n  fc_vote_offset_ms: 9000\n")))
+    cfg = config.load_config(p)
+    assert cfg.decoupled_consensus.fc_committees_per_subnet_per_slot == 4
+    assert cfg.fc_vote_stagger_buckets() == 0
+
+
 def test_validator_distribution_tiered_loads_with_defaults(tmp_path):
     p = tmp_path / "c.yaml"
     p.write_text(
@@ -324,6 +334,19 @@ _RAISE_CASES = [
     pytest.param(_decoupled_yaml(dc_body=_segregated_body(
         "  fc_vote_stagger: true\n  fc_vote_stagger_tail_ms: 8040\n")),
                  "tail_ms", id="stagger_tail_must_precede_round_deadline"),
+    pytest.param(_decoupled_yaml(dc_body=_segregated_body(
+        "  fc_committees_per_subnet_per_slot: 0\n")),
+                 ">= 1", id="fc_committees_at_least_one"),
+    pytest.param(_decoupled_yaml(dc_body=_VOTE_OFFSET_BODY.replace("20000", "0")
+                                 + "  fc_committees_per_subnet_per_slot: 2\n"),
+                 "needs validator_segregation", id="fc_committees_require_segregation"),
+    pytest.param(_decoupled_yaml(dc_body=_segregated_body(
+        "  fc_committees_per_subnet_per_slot: 2\n  fc_vote_stagger: true\n")),
+                 "excludes fc_vote_stagger", id="fc_committees_exclude_stagger"),
+    # 67%·12s = 8040ms: B[1] = floor(8040/X) must be > 0.
+    pytest.param(_decoupled_yaml(dc_body=_segregated_body(
+        "  fc_committees_per_subnet_per_slot: 8041\n")),
+                 "aggregation deadline", id="fc_committees_fit_the_deadline"),
     pytest.param("topology:\n"
                  "  num_nodes: 12\n"
                  "attestation:\n"

@@ -32,6 +32,16 @@ func staggerRun() schedule.DecoupledConsensusConfig {
 		FCVoteStagger: true, FCVoteStaggerTailMs: 2000, FCVoteStaggerStepMs: 1000}
 }
 
+// committeesPlan makes decoupledPlan an FC-committees plan: X = 2 over its one subnet.
+func committeesPlan(a *schedule.Assignment) {
+	a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
+		RoundAggregationFraction: 75, FCCommitteesPerSubnetPerSlot: 2}
+	a.Params.FCCommitteesPerSubnetPerSlot = 2
+	a.Slots[0].FinalityVoteBuckets = [][]int{{0, 1}}
+	a.Slots[0].FinalityAggregators = [][]schedule.AttesterRef{
+		{{Node: 0, Val: 0, Subnet: 0}}, {{Node: 1, Val: 1, Subnet: 0}}}
+}
+
 // The cross-checks that used to be scattered over the Shadow binary's flag parsing (and
 // its settle-window assertion) are one set of errors on the schedule's run section.
 func TestNewNodeFromScheduleRejects(t *testing.T) {
@@ -92,6 +102,30 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 			a.Run.DecoupledConsensus = staggerRun()
 			a.Slots[0].FinalityVoteBuckets = [][]int{{0, 7}}
 		}},
+		{"committees not in the plan", "the plan has 1", func(a *schedule.Assignment) {
+			committeesPlan(a)
+			a.Params.FCCommitteesPerSubnetPerSlot = 0
+		}},
+		{"committees without the draw", "finality_vote_buckets", func(a *schedule.Assignment) {
+			committeesPlan(a)
+			a.Slots[0].FinalityVoteBuckets = nil
+		}},
+		{"committees on a base plan", "segregated", func(a *schedule.Assignment) {
+			committeesPlan(a)
+			a.FinalityRoundOf = nil
+		}},
+		{"committees with the stagger", "excludes fc_vote_stagger", func(a *schedule.Assignment) {
+			committeesPlan(a)
+			a.Run.DecoupledConsensus.FCVoteStagger = true
+		}},
+		{"committee position past X", "committee position 2", func(a *schedule.Assignment) {
+			committeesPlan(a)
+			a.Slots[0].FinalityVoteBuckets = [][]int{{0, 2}}
+		}},
+		{"aggregators per subnet", "want 2 committees", func(a *schedule.Assignment) {
+			committeesPlan(a)
+			a.Slots[0].FinalityAggregators = a.Slots[0].FinalityAggregators[:1]
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,6 +142,13 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 		a.Run.DecoupledConsensus = staggerRun()
 		if _, err := buildNode0(t, a); err != nil {
 			t.Fatalf("err = %v, want nil (bucket 6 publishes before 7s)", err)
+		}
+	})
+	t.Run("valid committees", func(t *testing.T) {
+		a := decoupledPlan()
+		committeesPlan(a)
+		if _, err := buildNode0(t, a); err != nil {
+			t.Fatalf("err = %v, want nil", err)
 		}
 	})
 }

@@ -71,9 +71,21 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 			FinalitySlotAggregationFraction: dcc.FinalitySlotAggregationFraction,
 			ValidatorSegregation:            a.Segregated(),
 			RoundAggregationFraction:        dcc.RoundAggregationFraction}
-		if dcc.FCVoteStagger != a.Staggered() {
-			return nil, nil, fmt.Errorf("fc_vote_stagger is %v but the plan's "+
-				"finality_vote_buckets say %v", dcc.FCVoteStagger, a.Staggered())
+		x := max(1, dcc.FCCommitteesPerSubnetPerSlot)
+		if x != a.FinalityCommittees() {
+			return nil, nil, fmt.Errorf("fc_committees_per_subnet_per_slot is %d but the plan "+
+				"has %d", x, a.FinalityCommittees())
+		}
+		if want := dcc.FCVoteStagger || x > 1; want != a.HasFinalityVoteBuckets() {
+			return nil, nil, fmt.Errorf("fc_vote_stagger is %v and "+
+				"fc_committees_per_subnet_per_slot is %d, but the plan's finality_vote_buckets "+
+				"say %v", dcc.FCVoteStagger, x, a.HasFinalityVoteBuckets())
+		}
+		if x > 1 {
+			if err := checkFCCommittees(a, x, dcc.FCVoteStagger); err != nil {
+				return nil, nil, err
+			}
+			dc.FCCommittees = x
 		}
 		if dcc.FCVoteStagger {
 			if !a.Segregated() {
@@ -162,6 +174,26 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 	})
 	r.Attach() // sets nd.OnReceive before JoinTopics
 	return nd, r, nil
+}
+
+func checkFCCommittees(a *schedule.Assignment, x int, stagger bool) error {
+	if !a.Segregated() {
+		return errors.New("fc_committees_per_subnet_per_slot > 1 needs a segregated plan")
+	}
+	if stagger {
+		return errors.New("fc_committees_per_subnet_per_slot > 1 excludes fc_vote_stagger")
+	}
+	if m := a.MaxFinalityVoteBucket(); m >= x {
+		return fmt.Errorf("the plan has committee position %d, want < %d", m, x)
+	}
+	want := x * len(a.FinalitySubscribers)
+	for _, sp := range a.Slots {
+		if got := len(sp.FinalityAggregators); got > 0 && got != want {
+			return fmt.Errorf("slot %d has %d finality aggregator lists, want %d committees",
+				sp.Slot, got, want)
+		}
+	}
+	return nil
 }
 
 // RunNode is the whole life of one node: build, start, dial, join, settle, run the slots,

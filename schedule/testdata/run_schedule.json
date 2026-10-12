@@ -801,7 +801,8 @@
       "round_aggregation_fraction": 70,
       "fc_vote_stagger": true,
       "fc_vote_stagger_tail_ms": 1500,
-      "fc_vote_stagger_step_ms": 500
+      "fc_vote_stagger_step_ms": 500,
+      "fc_committees_per_subnet_per_slot": 1
     },
     "epbs": {
       "enabled": true,

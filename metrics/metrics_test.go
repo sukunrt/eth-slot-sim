@@ -155,6 +155,21 @@ func TestRecorderFinalityCoverageAtDeadline(t *testing.T) {
 	}
 }
 
+// Committee coverage counts only the member votes: val 11's in-time arrival alone ⇒ 1.0.
+func TestRecorderFinalityCommitteeCoverageAtDeadline(t *testing.T) {
+	r := NewRecorder()
+	t0 := time.Unix(1000, 0)
+	r.OnPublish(FinalityVoteID(1, 0, 10, 0), false, t0)
+	r.OnPublish(FinalityVoteID(1, 0, 11, 1), false, t0)
+	r.OnReceive(0, FinalityVoteID(1, 0, 11, 1), t0.Add(20*time.Millisecond))
+	r.OnReceive(1, FinalityVoteID(1, 0, 10, 0), t0.Add(5*time.Second))
+	member := func(val int) bool { return val == 11 }
+	got := r.FinalityCommitteeCoverageAtDeadline(1, 0, member, []int{0, 1}, 4*time.Second)
+	if got != 1 {
+		t.Fatalf("FinalityCommitteeCoverageAtDeadline = %v, want 1 (val 11 only)", got)
+	}
+}
+
 func TestRecorderConcurrent(t *testing.T) {
 	r := NewRecorder()
 	t0 := time.Unix(1000, 0)

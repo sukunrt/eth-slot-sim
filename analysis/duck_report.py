@@ -464,29 +464,43 @@ def _finality_votes(con, schedule_data: dict) -> tuple[dict, bool]:
 
 
 def _coverage_at_deadline(con, schedule_data: dict) -> dict[tuple[int, int], float]:
-    """finality_coverage_at_deadline in SQL: per (round key, subnet), the fraction of
-    published votes whose FIRST copy reached each aggregator host by that host's own
-    aggregate-publish instant. Hosts come from the schedule draw; pairs whose host never
-    published an aggregate have no deadline and are skipped (inner join)."""
+    """finality_coverage_at_deadline in SQL: per (round key, committee), the fraction of
+    the committee's published votes whose FIRST copy reached each aggregator host by that
+    host's own aggregate-publish instant. Hosts come from the schedule draw; pairs whose host
+    never published an aggregate have no deadline and are skipped (inner join). The aggregate's
+    subnet field carries the committee; a vote's committee is its subnet unless FC committees
+    are on, then check_arrivals._finality_committee_of maps it."""
+    kind = ca.FINALITY_VOTE_KIND
     published, _n = ca._finality_aggregate_published(schedule_data)
     _insert(con, "fa_hosts", "slot BIGINT, subnet BIGINT, host BIGINT", sorted(published))
+    votes = (f"SELECT DISTINCT slot, subnet, attester AS val, origin, subnet AS committee "
+             f"FROM publishes WHERE kind = {kind}")
+    if ca._fc_committees(schedule_data) > 1:
+        committee_of = ca._finality_committee_of(schedule_data)
+        keys = con.execute(
+            f"SELECT DISTINCT slot, subnet, attester FROM publishes WHERE kind = {kind}"
+        ).fetchall()
+        _insert(con, "fv_committee", "slot BIGINT, subnet BIGINT, val BIGINT, committee BIGINT",
+                [(s, sub, v, committee_of(s, sub, v)) for s, sub, v in keys])
+        votes = (f"SELECT DISTINCT p.slot, p.subnet, p.attester AS val, p.origin, m.committee "
+                 f"FROM publishes p JOIN fv_committee m ON m.slot = p.slot "
+                 f"AND m.subnet = p.subnet AND m.val = p.attester WHERE p.kind = {kind}")
     rows = con.execute(
-        f"""WITH votes AS (SELECT DISTINCT slot, subnet, attester AS val, origin
-                           FROM publishes WHERE kind = {ca.FINALITY_VOTE_KIND}),
+        f"""WITH votes AS ({votes}),
         agg_t AS (SELECT slot, subnet, attester AS host, min(t_ns) AS due
                   FROM publishes WHERE kind = {ca.FINALITY_AGGREGATE_KIND} GROUP BY ALL),
         first_arr AS (SELECT node, slot, subnet, attester, origin, min(t_ns) AS t
-                      FROM arrivals WHERE kind = {ca.FINALITY_VOTE_KIND} GROUP BY ALL)
-        SELECT v.slot, v.subnet, count(*),
+                      FROM arrivals WHERE kind = {kind} GROUP BY ALL)
+        SELECT v.slot, v.committee, count(*),
                sum(CASE WHEN f.t IS NOT NULL AND f.t <= g.due THEN 1 ELSE 0 END)
         FROM votes v
-        JOIN fa_hosts h ON h.slot = v.slot AND h.subnet = v.subnet AND h.host != v.origin
-        JOIN agg_t g ON g.slot = v.slot AND g.subnet = v.subnet AND g.host = h.host
+        JOIN fa_hosts h ON h.slot = v.slot AND h.subnet = v.committee AND h.host != v.origin
+        JOIN agg_t g ON g.slot = v.slot AND g.subnet = v.committee AND g.host = h.host
         LEFT JOIN first_arr f ON f.node = h.host AND f.slot = v.slot AND f.subnet = v.subnet
             AND f.attester = v.val AND f.origin = v.origin
-        GROUP BY v.slot, v.subnet"""
+        GROUP BY v.slot, v.committee"""
     ).fetchall()
-    return {(s, sub): covered / total for s, sub, total, covered in rows}
+    return {(s, c): covered / total for s, c, total, covered in rows}
 
 
 def build_report(run_dir: Path, parquet_dir: Path) -> dict:
@@ -628,14 +642,7 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
                 kinds["finality_aggregates"] = rep
                 cov = _coverage_at_deadline(con, schedule_data)
                 if cov:
-                    by_slot: dict[str, dict[str, float]] = {}
-                    for (slot, subnet), frac in sorted(cov.items()):
-                        by_slot.setdefault(str(slot), {})[str(subnet)] = round(frac, 4)
-                    kinds["finality_attestations"]["coverage_at_deadline"] = by_slot
-                    print("  vote coverage at the aggregation deadline (per slot/subnet):")
-                    for slot, subs in by_slot.items():
-                        line = "  ".join(f"subnet {s}: {f:.3f}" for s, f in subs.items())
-                        print(f"    slot {slot}: {line}")
+                    ca._print_coverage_at_deadline(kinds, cov, schedule_data)
 
         counts = schedule_data.get("validator_counts")
         if counts:

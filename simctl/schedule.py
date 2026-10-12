@@ -73,6 +73,10 @@ class Params:
     # Staggered FC votes (0 ⇒ off; requires segregation): per AC slot, each (subnet, round) cell's
     # positions are dealt into this many publish buckets (finality_vote_buckets).
     fc_vote_stagger_buckets: int = 0
+    # FC committees (> 1 requires segregation, excludes the stagger): per AC slot, each (subnet,
+    # round) cell is dealt into this many committees (finality_vote_buckets, bucket = committee
+    # position i), and finality_aggregators is indexed by committee c = i·fs_subnets + subnet.
+    fc_committees_per_subnet_per_slot: int = 1
     # Validator→node distribution (the Dist seam). "uniform":
     # validator v → node v % N, no schedule field, V from the v knob — the status quo. "tiered":
     # regular nodes draw count i+1 with regular_weights[i]; supernodes draw a truncated log-normal
@@ -111,14 +115,16 @@ class SlotPlan:
     # ptc_voters = the VRF-selected Payload Timeliness Committee this slot — a flat set like
     # ac_voters (one global topic). None when PTC is off.
     ptc_voters: list[AttesterRef] | None = None
-    # finality_aggregators[i] = the aggregator refs for finality subnet i — fs_aggregators
+    # finality_aggregators[c] = the aggregator refs for finality committee c — fs_aggregators
     # VALIDATORS sampled from the entire set (unrelated to subnet membership or hosting); the
     # host node carries the duty. Base: set only on a finality-boundary slot (slot % k == 0),
     # once per finality slot. Segregated: set on EVERY slot (each AC slot is a round with its
-    # own fresh draw). None otherwise.
+    # own fresh draw). None otherwise. Committee c is subnet c % fs_subnets at position
+    # c // fs_subnets; c == subnet unless fc_committees_per_subnet_per_slot > 1.
     finality_aggregators: list[list[AttesterRef]] | None = None
-    # finality_vote_buckets[subnet][position] = the publish bucket of the validator at that
-    # position of this slot's (subnet, round) cell. None unless the FC-vote stagger is on.
+    # finality_vote_buckets[subnet][position] = the publish bucket (stagger) or the committee
+    # position (FC committees) of the validator at that position of this slot's (subnet, round)
+    # cell. None unless one of the two is on.
     finality_vote_buckets: list[list[int]] | None = None
 
 
@@ -188,6 +194,9 @@ class Assignment:
             d["params"]["ac_slots_per_finality_slot"] = self.params.ac_slots_per_finality_slot
             d["params"]["fs_subnets"] = self.params.fs_subnets
             d["params"]["fs_aggregators"] = self.params.fs_aggregators
+            if self.params.fc_committees_per_subnet_per_slot > 1:
+                d["params"]["fc_committees_per_subnet_per_slot"] = \
+                    self.params.fc_committees_per_subnet_per_slot
             d["finality_subscribers"] = self.finality_subscribers
             d["finality_subnet_of"] = self.finality_subnet_of
             d["validators_per_subnet"] = self.validators_per_subnet
@@ -229,7 +238,7 @@ def _slot_dict(s: SlotPlan) -> dict:
         d["finality_aggregators"] = [
             [_ref_dict(r) for r in aggs] for aggs in s.finality_aggregators
         ]
-    if s.finality_vote_buckets is not None:  # only when the FC-vote stagger is on
+    if s.finality_vote_buckets is not None:  # only under the stagger or FC committees
         d["finality_vote_buckets"] = s.finality_vote_buckets
     return d
 
@@ -300,6 +309,13 @@ def generate(p: Params, supers: list[int] | None = None) -> Assignment:
         raise ValueError("validator_segregation requires decoupled")
     if p.fc_vote_stagger_buckets > 0 and not p.validator_segregation:
         raise ValueError("fc_vote_stagger_buckets requires validator_segregation")
+    if p.fc_committees_per_subnet_per_slot < 1:
+        raise ValueError("fc_committees_per_subnet_per_slot must be >= 1")
+    if p.fc_committees_per_subnet_per_slot > 1:
+        if not p.validator_segregation:
+            raise ValueError("fc_committees_per_subnet_per_slot > 1 requires validator_segregation")
+        if p.fc_vote_stagger_buckets > 0:
+            raise ValueError("fc_committees_per_subnet_per_slot > 1 excludes the stagger")
     if p.decoupled:
         if p.num_columns <= 0:
             raise ValueError("decoupled consensus needs data columns (num_columns > 0) — they gate the AC vote")
@@ -568,21 +584,28 @@ def _slot_plan(
             agg_rng = _rng(p.seed, 10, slot)
         elif slot % p.ac_slots_per_finality_slot == 0:  # a finality-slot boundary
             agg_rng = _rng(p.seed, 10, slot // p.ac_slots_per_finality_slot)
+        # One list per committee c (subnet c % fs_subnets), drawn in c order, so with one
+        # committee per subnet the draw is the per-subnet one.
         if agg_rng is not None:
+            fc_committees = p.fc_committees_per_subnet_per_slot * p.fs_subnets
             finality_aggregators = [
                 [
-                    AttesterRef(node=node_of(v), val=v, subnet=subnet, position=pos)
+                    AttesterRef(node=node_of(v), val=v, subnet=c % p.fs_subnets, position=pos)
                     for pos, v in enumerate(agg_rng.sample(range(p.v), min(p.fs_aggregators, p.v)))
                 ]
-                for subnet in range(p.fs_subnets)
+                for c in range(fc_committees)
             ]
     # Per cell: shuffled positions dealt round-robin from a random start bucket, so bucket sizes
     # differ by ≤ 1 and small cells don't pile into bucket 0. Stream 15: the next free after 14.
+    # FC committees reuse the deal: bucket i is committee position i.
+    buckets = p.fc_vote_stagger_buckets
+    if p.fc_committees_per_subnet_per_slot > 1:
+        buckets = p.fc_committees_per_subnet_per_slot
     finality_vote_buckets: list[list[int]] | None = None
-    if p.fc_vote_stagger_buckets > 0 and validators_per_round_subnet is not None:
+    if buckets > 0 and validators_per_round_subnet is not None:
         cells = validators_per_round_subnet[slot % p.ac_slots_per_finality_slot]
         finality_vote_buckets = [
-            _deal_buckets(_rng(p.seed, 15, slot, subnet), size, p.fc_vote_stagger_buckets)
+            _deal_buckets(_rng(p.seed, 15, slot, subnet), size, buckets)
             for subnet, size in enumerate(cells)
         ]
     # ePBS PTC: a flat per-slot draw like ac_voters, clamped to V. Stream 14: the next free

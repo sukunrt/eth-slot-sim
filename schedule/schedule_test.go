@@ -366,17 +366,17 @@ func TestLoadStaggeredFixtureContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if plain.Staggered() {
-		t.Fatal("Staggered() = true on a plan without the stagger draw")
+	if plain.HasFinalityVoteBuckets() {
+		t.Fatal("HasFinalityVoteBuckets() = true on a plan without the stagger draw")
 	}
 	a, err := Load(filepath.Join("testdata", "staggered_schedule.json"))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	const buckets = 3
-	if !a.Staggered() || a.MaxFinalityVoteBucket() != buckets-1 {
-		t.Fatalf("Staggered() = %v, max bucket = %d, want true, %d",
-			a.Staggered(), a.MaxFinalityVoteBucket(), buckets-1)
+	if !a.HasFinalityVoteBuckets() || a.MaxFinalityVoteBucket() != buckets-1 {
+		t.Fatalf("HasFinalityVoteBuckets() = %v, max bucket = %d, want true, %d",
+			a.HasFinalityVoteBuckets(), a.MaxFinalityVoteBucket(), buckets-1)
 	}
 	for _, sp := range a.Slots {
 		if len(sp.FinalityVoteBuckets) != a.Params.FsSubnets {
@@ -407,6 +407,60 @@ func TestLoadStaggeredFixtureContract(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestLoadCommitteesFixtureContract guards the Python→Go handoff of FC committees (X = 2,
+// S = 3): X·S aggregator lists per slot with committee c on subnet c % S, committee positions
+// below X on every duty, aggregations as committee indices, and committee sizes that sum to the
+// cell sizes.
+func TestLoadCommitteesFixtureContract(t *testing.T) {
+	a, err := Load(filepath.Join("testdata", "committees_schedule.json"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	const x = 2
+	s := a.Params.FsSubnets
+	if a.FinalityCommittees() != x || !a.HasFinalityVoteBuckets() ||
+		a.MaxFinalityVoteBucket() != x-1 {
+		t.Fatalf("FinalityCommittees() = %d, buckets %v, max %d, want %d, true, %d",
+			a.FinalityCommittees(), a.HasFinalityVoteBuckets(), a.MaxFinalityVoteBucket(), x, x-1)
+	}
+	for _, sp := range a.Slots {
+		if len(sp.FinalityAggregators) != x*s {
+			t.Fatalf("slot %d: %d aggregator lists, want %d",
+				sp.Slot, len(sp.FinalityAggregators), x*s)
+		}
+		for c, refs := range sp.FinalityAggregators {
+			for _, r := range refs {
+				if r.Subnet != c%s {
+					t.Fatalf("slot %d committee %d ref %+v: subnet, want %d", sp.Slot, c, r, c%s)
+				}
+			}
+		}
+	}
+	for node := range a.Params.N {
+		v := a.Node(node)
+		for n, sizes := range v.FinalityCommitteeSizes {
+			for subnet := range s {
+				got, want := sizes[subnet]+sizes[s+subnet], a.FinalityCellSize(subnet, n)
+				if got != want {
+					t.Fatalf("round %d subnet %d: committee sizes sum %d, want cell size %d",
+						n, subnet, got, want)
+				}
+			}
+		}
+		for n, cs := range v.FinalityAggregations {
+			for _, c := range cs {
+				if !slices.ContainsFunc(a.Slots[n].FinalityAggregators[c],
+					func(r AttesterRef) bool { return r.Node == node }) {
+					t.Fatalf("node %d round %d aggregates committee %d without a duty", node, n, c)
+				}
+			}
+		}
+	}
+	if got := a.Node(0).FinalityCommitteeSizes; len(got) != a.Params.NumSlots {
+		t.Fatalf("FinalityCommitteeSizes has %d rounds, want %d", len(got), a.Params.NumSlots)
 	}
 }
 

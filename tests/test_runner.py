@@ -288,6 +288,21 @@ def test_stagger_warns_on_explicit_offset(capsys):
     assert "fc_vote_offset_ms (500) ignored" in capsys.readouterr().out
 
 
+def test_schedule_assignment_carries_fc_committees(capsys):
+    a = runner._schedule_assignment(_decoupled_config(
+        decoupled_consensus=config.DecoupledConsensusConfig(
+            ac_vote_size=8, ac_slots_per_finality_slot=2, fs_subnets=2, fs_aggregators=2,
+            validator_segregation=True, fc_committees_per_subnet_per_slot=3,
+            fc_vote_offset_ms=500,
+        ),
+    ))
+    assert a.params.fc_committees_per_subnet_per_slot == 3
+    assert all(len(sp.finality_aggregators) == 6 for sp in a.slots)
+    assert {b for sp in a.slots for cell in sp.finality_vote_buckets for b in cell} <= {0, 1, 2}
+    assert "fc_committees_per_subnet_per_slot: fc_vote_offset_ms (500) ignored" in \
+        capsys.readouterr().out
+
+
 def test_stop_time_covers_startup_slots_drain():
     # startup 120s + 10 slots * 12s + the run's own 40s drain > the config's 1 min floor.
     cfg = config.SimConfig(num_slots=10, slot_duration_seconds=12, startup_seconds=120,

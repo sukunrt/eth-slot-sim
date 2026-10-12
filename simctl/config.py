@@ -180,6 +180,10 @@ class DecoupledConsensusConfig(BaseModel):
     fc_vote_stagger: bool = False
     fc_vote_stagger_tail_ms: int = 2000  # blank transmission time before the aggregation deadline
     fc_vote_stagger_step_ms: int = 1000
+    # FC committees (segregated only): with X > 1 each (subnet, round) cell is dealt into X
+    # committees per slot; committee i votes at floor(i·D/X) ms and its aggregators publish at
+    # floor((i+1)·D/X) ms, D the aggregation deadline. fs_aggregators then counts per committee.
+    fc_committees_per_subnet_per_slot: int = 1
 
 
 class EPBSConfig(BaseModel):
@@ -358,7 +362,18 @@ class SimConfig(BaseModel):
         elif not 0 < dc.finality_slot_aggregation_fraction < 100:
             raise ValueError("finality_slot_aggregation_fraction must be in (0, 100)")
         agg_ms = self.finality_aggregation_due_ms()
-        if dc.fc_vote_stagger:
+        x = dc.fc_committees_per_subnet_per_slot
+        knob = "fc_committees_per_subnet_per_slot"
+        if x < 1:
+            raise ValueError(f"{knob} must be >= 1")
+        if x > 1:
+            if not dc.validator_segregation:
+                raise ValueError(f"{knob} > 1 needs validator_segregation")
+            if dc.fc_vote_stagger:
+                raise ValueError(f"{knob} > 1 excludes fc_vote_stagger")
+            if x > agg_ms:
+                raise ValueError(f"{knob} ({x}) > the aggregation deadline ({agg_ms} ms)")
+        elif dc.fc_vote_stagger:
             if not dc.validator_segregation:
                 raise ValueError("fc_vote_stagger requires validator_segregation")
             if dc.fc_vote_stagger_step_ms <= 0:

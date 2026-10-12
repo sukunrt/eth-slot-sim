@@ -101,11 +101,12 @@ func FinalityVoteID(fslot, subnet, val, origin int) MsgID {
 }
 
 // FinalityAggregateID is the MsgID for the one distinct aggregate published by aggregator (a
-// node) for finality subnet's subcommittee in finality slot fslot, on the global topic. Under
-// validator segregation the fslot argument carries the AC slot (one aggregate burst per round).
-func FinalityAggregateID(fslot, subnet, aggregator int) MsgID {
+// node) for finality committee c in finality slot fslot, on the global topic. c rides Subnet:
+// committee c is subnet c % S at committee position c / S, so c is the subnet with one committee
+// per subnet. Under validator segregation the fslot argument carries the AC slot.
+func FinalityAggregateID(fslot, c, aggregator int) MsgID {
 	return MsgID{node.KindFinalityAggregate,
-		node.Identity{Slot: fslot, Subnet: subnet, Attester: aggregator, Origin: -1}}
+		node.Identity{Slot: fslot, Subnet: c, Attester: aggregator, Origin: -1}}
 }
 
 // Tracer receives app-level publish/receive events. votedBlock is meaningful only for
@@ -295,12 +296,20 @@ func (r *Recorder) CustodyCompleteRate(slot int, custody map[int][]int, due time
 // aggregator hosts and the round's deadline) — the denominator is the actual published count,
 // so the round's cell size is implicit.
 func (r *Recorder) FinalityCoverageAtDeadline(fslot, subnet int, aggregators []int, due time.Duration) float64 {
+	return r.FinalityCommitteeCoverageAtDeadline(fslot, subnet, nil, aggregators, due)
+}
+
+// FinalityCommitteeCoverageAtDeadline is FinalityCoverageAtDeadline over one committee: only
+// the votes of validators in member count. A nil member counts every vote of the subnet.
+func (r *Recorder) FinalityCommitteeCoverageAtDeadline(fslot, subnet int, member func(val int) bool,
+	aggregators []int, due time.Duration) float64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	type voteKey struct{ val, origin, agg int }
 	var votes []MsgID
 	for id := range r.pub {
-		if id.Kind == node.KindFinalityVote && id.Slot == fslot && id.Subnet == subnet {
+		if id.Kind == node.KindFinalityVote && id.Slot == fslot && id.Subnet == subnet &&
+			(member == nil || member(id.Attester)) {
 			votes = append(votes, id)
 		}
 	}
