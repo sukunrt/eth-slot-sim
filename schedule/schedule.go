@@ -1,11 +1,10 @@
-// Package schedule is the Go consumer of the per-run schedule that
-// simctl/schedule.py generates: the proposer schedule, the attestation committees +
-// subnet subscribers, and the data-column custody. It unmarshals schedule.json into typed
-// values and exposes per-node accessors; it holds no generation logic. The schedule is
-// produced once, in Python (the topology seam: validators→nodes→committees→subnets), and
-// passed in. The exported structs are exactly the schedule.json schema, so the unmarshal
-// output and a hand-built value are the same type — tests build arbitrary schedules as
-// in-memory literals, independent of the Python generator.
+// Package schedule is the per-run schedule: the proposer schedule, the attestation committees
+// + subnet subscribers, the data-column custody, and the sync and finality memberships.
+// Generate draws it (generate.go), once per run, in the planner (the topology seam:
+// validators→nodes→committees→subnets); the nodes unmarshal schedule.json into typed values
+// and read it through per-node accessors. The exported structs are exactly the schedule.json
+// schema, so the unmarshal output and a hand-built value are the same type — tests build
+// arbitrary schedules as in-memory literals, independent of the generator.
 package schedule
 
 import (
@@ -45,10 +44,11 @@ type Params struct {
 	PTCSize int `json:"ptc_size,omitempty"`
 }
 
-// Run is the scenario: simctl's resolved config, with every default filled in and each absent
-// phase written as disabled. Go mirrors only the knobs it reads, with the same names (snake_case
-// in JSON, CamelCase here). Go has no per-field defaults: an omitted key unmarshals to a zero
-// that is a wrong value, so Python writes every key. RPCLogNode's off value is -1.
+// Run is the scenario: the resolved config (config.Config.Resolved), with every default filled
+// in and each absent phase written as disabled. Run mirrors only the knobs the nodes read, with
+// the same names (snake_case in JSON, CamelCase here). It has no per-field defaults: an omitted
+// key unmarshals to a zero that is a wrong value, so the planner writes every key.
+// RPCLogNode's off value is -1.
 type Run struct {
 	SlotDurationSeconds int `json:"slot_duration_seconds"`
 	BlockSize           int `json:"block_size"`
@@ -184,7 +184,7 @@ type Assignment struct {
 	Params Params `json:"params"`
 	// Run is the scenario both backends execute; Peers[i] is node i's sorted long-lived
 	// neighbour list, drawn from the same topology Shadow's GML is built from. Both are
-	// written by simctl for every run — a hand-built test assignment may leave Peers nil
+	// written by the planner for every run — a hand-built test assignment may leave Peers nil
 	// (PeersOf then returns nil and the node dials nothing).
 	Run   Run     `json:"run"`
 	Peers [][]int `json:"peers,omitempty"`
@@ -194,15 +194,15 @@ type Assignment struct {
 	// Data-columns custody (the dissemination + gate phase). Empty/0 when the phase is off.
 	// NumColumns is the column-subnet count; ColumnSubscribers[i] = nodes custodying column
 	// i (the full-custody backbone ∪ the ordinary nodes that drew i); FullCustody = nodes
-	// holding every column. Generated in Python, carried here verbatim (Go never re-derives
+	// holding every column. Drawn by Generate, carried here verbatim (the nodes never re-derive
 	// the full-custody set).
 	NumColumns        int     `json:"num_columns,omitempty"`
 	ColumnSubscribers [][]int `json:"column_subscribers,omitempty"`
 	FullCustody       []int   `json:"full_custody,omitempty"`
 	// Sync-committee membership (the dissemination + contribution phase). Empty when off.
 	// SyncSubscribers[i] = the member nodes on sync subnet i (stable for the run; a member is on
-	// exactly one subnet) — both the subnet's mesh and the per-subnet coverage set. Generated in
-	// Python, carried here verbatim. The transpose of the per-node membership attribute.
+	// exactly one subnet) — both the subnet's mesh and the per-subnet coverage set. Drawn by
+	// Generate, carried here verbatim. The transpose of the per-node membership attribute.
 	SyncSubscribers [][]int `json:"sync_subscribers,omitempty"`
 	// Decoupled-consensus membership (empty when the phase is off). FinalitySubscribers[i] = the
 	// member nodes on finality subnet i — the attestation-style subscribe draw (subnets_per_node
@@ -212,7 +212,7 @@ type Assignment struct {
 	// uniform draw per validator, decoupled from where keys live); a node publishes on its
 	// duties' subnets via fan-out when it isn't a member. ValidatorsPerSubnet[i] = that draw's
 	// per-subnet counts (~V/S ± binomial noise), carried for the scaled aggregate size and the
-	// coverage count. Generated in Python.
+	// coverage count. Drawn by Generate.
 	FinalitySubscribers [][]int `json:"finality_subscribers,omitempty"`
 	FinalitySubnetOf    []int   `json:"finality_subnet_of,omitempty"`
 	ValidatorsPerSubnet []int   `json:"validators_per_subnet,omitempty"`
@@ -221,13 +221,13 @@ type Assignment struct {
 	// in: AC slot s is round s % k, and only round-(s%k) validators emit finality votes in it
 	// (an independent uniform draw, stable for the run). ValidatorsPerRoundSubnet[r][i] = the
 	// (round, subnet) cell counts of the two independent draws (Σ_r per subnet =
-	// ValidatorsPerSubnet[i], ΣΣ = V) — they size the cell-scaled round aggregate. Generated in
-	// Python.
+	// ValidatorsPerSubnet[i], ΣΣ = V) — they size the cell-scaled round aggregate. Drawn by
+	// Generate.
 	FinalityRoundOf          []int   `json:"finality_round_of,omitempty"`
 	ValidatorsPerRoundSubnet [][]int `json:"validators_per_round_subnet,omitempty"`
 	// ValidatorCounts[node] = hosted-validator count (the Dist seam). When present, validator ids are contiguous by node: node i
 	// hosts [Σ counts[:i], Σ counts[:i+1]) and Params.V = Σ counts. Empty ⇒ uniform v % N.
-	// Generated in Python, carried here verbatim.
+	// Drawn by Generate, carried here verbatim.
 	ValidatorCounts []int      `json:"validator_counts,omitempty"`
 	Slots           []SlotPlan `json:"slots"`
 
@@ -236,7 +236,7 @@ type Assignment struct {
 	ranks finalityRanks
 }
 
-// Load reads a schedule.json produced by simctl/schedule.py.
+// Load reads a schedule.json written by the planner (package plan).
 func Load(path string) (*Assignment, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -302,7 +302,7 @@ type View struct {
 	NumColumns int // column-subnet count (0 ⇒ the column phase is off)
 
 	// Per-AC-slot duties, indexed by slot (each len == the plan's slot count).
-	Proposes             []bool         // this node publishes slot s's block (the Python draw)
+	Proposes             []bool         // this node publishes slot s's block
 	AttestDuties         [][]AttestDuty // one per hosted validator seated in slot s's committees
 	ACVoteDuties         [][]ACVoteDuty // one per hosted validator in slot s's VRF draw
 	PTCDuties            [][]PTCDuty    // one per hosted validator in slot s's PTC draw (ePBS)

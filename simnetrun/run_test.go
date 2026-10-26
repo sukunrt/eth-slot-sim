@@ -19,6 +19,7 @@ import (
 	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/netsim"
 	"github.com/ethp2p/slot-sim/schedule"
+	"github.com/ethp2p/slot-sim/topology"
 )
 
 // params is only the three per-run paths: the scenario itself lives in schedule.json,
@@ -41,7 +42,7 @@ func TestRun(t *testing.T) {
 	}
 	p := loadParams(t, path)
 
-	topo, err := netsim.LoadTopology(p.Topology)
+	topo, err := topology.Load(p.Topology)
 	if err != nil {
 		t.Fatalf("load topology %s: %v", p.Topology, err)
 	}

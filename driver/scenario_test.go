@@ -153,7 +153,7 @@ func (s *scenario) run(t *testing.T, numSlots int) time.Time {
 	return runStart
 }
 
-// genAssignment builds a sized assignment the way simctl/schedule.py does: each node
+// genAssignment builds a sized assignment the way schedule.Generate does: each node
 // subscribes `spn` random subnets, any subnet under `floor` is topped up, and each slot
 // independently draws C committees of s_c. A test fixture builder — it need not match
 // Python's RNG, since the test asserts against this assignment's own subscriber sets.

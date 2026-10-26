@@ -111,14 +111,14 @@ run output. Python only analyzes.
 - A behavior change is its own step.
 
 Known behavior changes:
-- The Go draw uses a different RNG than Python: same seed, different draw.
+- A Go RNG in place of `pyrand` (optional): same seed, different draw.
 - Block validation vs block processing split (same for the payload).
 - The new PTC rule.
 
 ## Steps
-1. **Remove the Python runner.** Go owns config, draw, topology, peer graph, Shadow files,
-   build, local and remote runs, and `compare`. `simctl/` and its tests go; `analysis/`
-   stays. The run dir keeps today's file shapes, so the rest of Go does not change.
+1. **Remove the Python runner.** Done. Go owns config, draw, topology, peer graph, Shadow
+   files, build, local and remote runs, and `compare` (`cmd/simctl`). The draw is
+   bit-exact with Python (`pyrand`), so the step changes no plan. `analysis/` stays.
 2. Analysis: DuckDB only.
 3. Network primitives + adapter. Dials, joins and drops leave `runner.go`.
 4. Core as `core(plan, in) <-chan Op` over a plan of duties; executor.
@@ -132,4 +132,3 @@ Steps 2-7 are a proposed order.
 - Duty types in the plan.
 - The `subscriptions` table: shape and windows.
 - Config schema.
-- Go CLI name (keep `simctl`?).

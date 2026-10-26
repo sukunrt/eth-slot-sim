@@ -14,7 +14,7 @@ import (
 	"github.com/ethp2p/slot-sim/schedule"
 )
 
-// genSyncAssignment builds a sized sync assignment the way simctl/schedule.py does: `size` member
+// genSyncAssignment builds a sized sync assignment the way schedule.Generate does: `size` member
 // nodes drawn from 1..n-1, round-robin into `subnets` subnets; per slot, `targetAgg` aggregators
 // per subnet drawn from its members. Node 0 (kept out of the membership) proposes the block. A
 // test fixture builder with its own RNG — the test asserts against this assignment's own sets.

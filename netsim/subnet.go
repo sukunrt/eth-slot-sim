@@ -12,7 +12,7 @@ import (
 // keeps ~K long-lived peers, biased so each subnet's subscribers form a connected subgraph
 // (an attestation handed to a couple of them floods to all of them). The block topic rides
 // the same graph. Latency and bandwidth come from cfg as in New; N is the assignment's.
-// This is the in-process Go-test analogue of simctl/topology.py's builder — the two satisfy
+// This is the in-process Go-test analogue of topology.Subnet — the two satisfy
 // the same invariants (per-subnet connectivity, ~K degree) rather than being byte-identical
 // (a cross-backend run shares one topology.json, so only one of them ever builds it).
 // finalityGroupDegree is the same-subnet neighbor floor for finality-subnet members

@@ -1,0 +1,6 @@
+topology: {num_nodes: 60, degree: 14, seed: 4, super_node_fraction: 0.2}
+attestation: {enabled: false, validators: 3000}
+data_columns: {num_columns: 32}
+decoupled_consensus: {ac_vote_size: 200, ac_slots_per_finality_slot: 3, fs_subnets: 8, fs_aggregators: 4}
+num_slots: 7
+seed: 11

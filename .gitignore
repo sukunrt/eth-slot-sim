@@ -1,6 +1,7 @@
 # Go
 /slot-sim-node
 /slot-sim
+/.simctl
 
 # simctl run outputs
 runs/

@@ -1,0 +1,7 @@
+topology: {num_nodes: 60, degree: 12, seed: 5, super_node_fraction: 0.2, min_node_to_node_latency_ms: 3, latency_multiple: 1.5}
+attestation: {validators: 600, committees: 4, committee_size: 20, subnets_per_node: 2, subscribe_floor: 8, target_aggregators: 5}
+data_columns: {num_columns: 32, custody_floor: 4, per_subnet_floor: 12, full_custody_fraction: 0.4}
+sync: {size: 40, subnets: 4, target_aggregators: 3}
+epbs: {ptc_size: 50}
+num_slots: 4
+seed: 3

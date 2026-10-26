@@ -10,7 +10,7 @@ import (
 	"github.com/ethp2p/slot-sim/schedule"
 )
 
-// genColumnAssignment builds a data-column assignment by hand (the way simctl/schedule.py
+// genColumnAssignment builds a data-column assignment by hand (the way schedule.Generate
 // does): the full-custody nodes hold every column (the relay backbone; the proposer is drawn
 // from them), and each ordinary node draws custodyFloor random columns. No attestation
 // committees — a focused column-coverage fixture. V=N so every node validates.

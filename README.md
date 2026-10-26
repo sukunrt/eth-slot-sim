@@ -12,15 +12,18 @@ compare their results directly.
 
 1. **Simnet**. This backend runs all nodes in one Go process. The Go tests use it.
 2. **Shadow**. This backend runs one process for each node under the Shadow virtual clock.
-   The `simctl` tool builds, runs, and analyzes each Shadow run.
+   The `simctl` tool (`cmd/simctl`) makes the plan, builds the node binary, and runs
+   Shadow.
 
 ## Structure of the repository
 
 - Go packages: `pb` (wire messages), `validator` (message builders), `node` (libp2p and
-  gossipsub), `schedule` (plan reader), `metrics` (event tracing), `driver` (slot clock and
-  node runner), `netsim` (in-process network), `cmd/slot-sim-node` (Shadow binary).
-- Python: `simctl` (command-line tool), `analysis` (report tools), `configs` (run
-  configurations), `tests` (pytest suite).
+  gossipsub), `config` (run configuration), `schedule` (the schedule draw and reader),
+  `topology` (network graph), `plan` (run dir files), `shadow` (Shadow config), `metrics`
+  (event tracing), `driver` (slot clock and node runner), `netsim` (in-process network),
+  `cmd/slot-sim-node` (Shadow binary), `cmd/simctl` (command-line tool).
+- Python: `analysis` (report tools), `tests` (pytest suite).
+- `configs` (run configurations).
 
 See `AGENTS.md` for the full package map.
 
@@ -35,8 +38,8 @@ Make sure that you have Go and `uv`. For Shadow runs, you must also have Shadow.
 
 ## Configuration
 
-A run configuration is one YAML file. The schema is in `simctl/config.py`. The schema rejects
-unknown keys. The top-level sections are:
+A run configuration is one YAML file. The schema is in `config/config.go`. The schema
+rejects unknown keys. The top-level sections are:
 
 - `topology` — node count, peer degree, seed, latency, supernode fraction.
 - `gossipsub` — mesh parameters d, d_low, d_high.
@@ -56,11 +59,14 @@ See `configs/` for examples, from `smoke.yaml` to the `heze_compare_*` runs.
 ## Do a Shadow run
 
 1. Select a configuration file from `configs/`.
-2. Run this command: `uv run simctl run --config configs/<x>.yaml`
+2. Run this command: `go run ./cmd/simctl run --config configs/<x>.yaml`
 3. To run on the remote host, add `--remote sukun@ethp2p`.
 
 A remote run writes two tarballs to `~/eth-slot-sim/runs/` on the remote host. Pull the
 `<name>-parquet.tar.gz` file for analysis.
+
+To run the same plan on Shadow and simnet and compare the arrival CDFs, use
+`go run ./cmd/simctl compare --config configs/<x>.yaml`.
 
 ## Analyze a run
 

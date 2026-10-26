@@ -14,7 +14,7 @@ import (
 	"github.com/ethp2p/slot-sim/schedule"
 )
 
-// sizedDecoupledAssignment builds the sized decoupled assignment the way simctl/schedule.py does
+// sizedDecoupledAssignment builds the sized decoupled assignment the way schedule.Generate does
 // (its own RNG — the test asserts against this assignment's own sets): N=16, V=32, ac_vote_size=8,
 // k=2, fs_subnets=2, fs_aggregators=2, num_columns=8. The full-custody backbone {0,1,2,3} proposes
 // and originates columns; every node custodies every column (so the AC gate is satisfiable). FC

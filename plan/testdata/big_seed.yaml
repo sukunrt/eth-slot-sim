@@ -1,0 +1,5 @@
+topology: {num_nodes: 15, degree: 4, seed: 123456789, super_node_fraction: 0.3}
+attestation: {validators: 150, committees: 2, committee_size: 5}
+data_columns: {num_columns: 8, custody_floor: 2}
+num_slots: 2
+seed: 98765

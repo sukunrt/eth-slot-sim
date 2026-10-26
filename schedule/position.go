@@ -6,8 +6,8 @@ import "sync"
 // identity on the partial transport is its committee position — the rank of its validator among
 // the ascending validators of its cell. The cell is the subnet's whole per-validator draw in
 // base mode, the (subnet, round) intersection under segregation. Derived purely from
-// FinalitySubnetOf (+ FinalityRoundOf), so Go and Python agree by construction with no
-// schedule.json change; cell sizes equal the carried ValidatorsPerSubnet /
+// FinalitySubnetOf (+ FinalityRoundOf), so the planner and the nodes agree by construction
+// with no schedule.json change; cell sizes equal the carried ValidatorsPerSubnet /
 // ValidatorsPerRoundSubnet counts (pinned by position_test.go).
 type finalityRanks struct {
 	once  sync.Once

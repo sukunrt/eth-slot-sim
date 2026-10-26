@@ -26,11 +26,12 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 
 	"github.com/ethp2p/slot-sim/node"
+	"github.com/ethp2p/slot-sim/topology"
 )
 
 // Bandwidth classes in Mbps. Supernodes get ~1 Gbps; regular nodes are
-// asymmetric home-staker links. These mirror simctl/topology.py's get_bandwidth
-// so the random and topology paths place the same classes.
+// asymmetric home-staker links. These mirror the topology package's classes so the
+// random and topology paths place the same classes.
 const (
 	regularUpMbps   = 25
 	regularDownMbps = 50
@@ -80,12 +81,12 @@ func New(cfg Config) (*Netsim, error) {
 	return &Netsim{sim: sim, hosts: hosts, peers: peerGraph(cfg.N, cfg.P, cfg.Seed), supers: supers}, nil
 }
 
-// NewFromTopology builds a network from a simctl topology: per-node bandwidth,
+// NewFromTopology builds a network from a topology: per-node bandwidth,
 // directed per-edge country latency, and the topology's edges as the peer
 // graph. It consumes the same topology.json the Shadow backend does, so a
 // simnet run and a Shadow run of one topology are directly comparable. Node
 // numbers must form the contiguous range [0, len(Nodes)).
-func NewFromTopology(topo *Topology) (*Netsim, error) {
+func NewFromTopology(topo *topology.Topology) (*Netsim, error) {
 	n := len(topo.Nodes)
 	links := make([]simnet.NodeBiDiLinkSettings, n)
 	placed := make([]bool, n)
@@ -217,7 +218,7 @@ const defaultLatency = 100 * time.Millisecond
 // is) and returns a lock-free per-packet lookup — no rand or allocation on the
 // routing hot path. topology.json carries both directions of every link, so the
 // fallback is a safety net, not an expected path.
-func latencyFromEdges(edges []TopoEdge) func(*simnet.Packet) time.Duration {
+func latencyFromEdges(edges []topology.Edge) func(*simnet.Packet) time.Duration {
 	lat := make(map[uint64]time.Duration, len(edges))
 	for _, e := range edges {
 		k := ipDirKey(simnet.IntToPublicIPv4(e.Source), simnet.IntToPublicIPv4(e.Target))
@@ -282,7 +283,7 @@ func peerGraph(n, p int, seed uint64) [][]int {
 // adjacencyFromEdges builds the undirected peer graph from topology edges: two
 // nodes are peers if an edge joins them in either direction. Returns symmetric
 // adjacency (each edge on both endpoints), as Peers requires.
-func adjacencyFromEdges(n int, edges []TopoEdge) [][]int {
+func adjacencyFromEdges(n int, edges []topology.Edge) [][]int {
 	seen := make([]map[int]bool, n)
 	for i := range seen {
 		seen[i] = make(map[int]bool)

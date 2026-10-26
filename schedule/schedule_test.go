@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// The contract test: a schedule.json that simctl/schedule.py actually produced
+// The contract test: a schedule.json that the Python planner actually produced
 // unmarshals into the Go structs and the accessors agree with the raw data. This
 // guards the Python→Go schema handoff — a renamed/missing field would leave a struct
 // field zero and the self-consistency checks would fail.
@@ -114,7 +114,7 @@ func TestLoadFixtureContract(t *testing.T) {
 }
 
 // TestLoadDecoupledFixtureContract guards the Python→Go schema handoff for the decoupled-consensus
-// fields: a schedule.json that simctl/schedule.py actually produced (decoupled mode) unmarshals
+// fields: a schedule.json that the Python planner actually produced (decoupled mode) unmarshals
 // into the new structs and the accessors agree. A renamed/missing json tag would leave a field zero.
 func TestLoadDecoupledFixtureContract(t *testing.T) {
 	a, err := Load(filepath.Join("testdata", "decoupled_schedule.json"))
@@ -233,7 +233,7 @@ func TestLoadDecoupledFixtureContract(t *testing.T) {
 }
 
 // TestLoadSegregatedFixtureContract guards the Python→Go schema handoff for the
-// validator-segregation fields: a schedule.json produced by simctl/schedule.py with
+// validator-segregation fields: a schedule.json produced by the Python planner with
 // validator_segregation on unmarshals into the new fields and the slot-keyed accessors agree.
 func TestLoadSegregatedFixtureContract(t *testing.T) {
 	a, err := Load(filepath.Join("testdata", "segregated_schedule.json"))

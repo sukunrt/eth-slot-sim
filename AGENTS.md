@@ -23,14 +23,24 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   proto + `validator.Make*` + one registry entry (+ a Python analyzer). Verification is
   modeled as sleep: fixed per-hop (block), width-P semaphore (columns), batched
   single-server queues (floods).
-- `schedule/` — Go consumer of `schedule.json`. **Generation lives in Python**
-  (`simctl/schedule.py` for the draw, `simctl/runner.py:build_schedule_doc` for the merge);
-  Go only reads it. This is the topology seam: validators → nodes →
-  committees/subnets/custody/finality membership are all drawn once, in Python, so both
-  backends run the identical plan. The file also carries `run` (the resolved config;
-  `schedule.Run` mirrors the knobs Go reads, with the same names — Go has no per-field
+- `pyrand/` — CPython 3.13's `random.Random`, draw for draw (Mersenne Twister, sample,
+  shuffle, choices, lognormvariate). The planner was ported from Python with it, so each
+  seed's plan is the one Python drew.
+- `config/` — the run config: YAML decoded strictly (unknown keys fail), all defaults and
+  cross-checks in one file. `Resolved()` is schedule.json's `run` section.
+- `schedule/` — `schedule.json`: `generate.go` draws it (the topology seam: validators →
+  nodes → committees/subnets/custody/sync/finality membership, drawn once), the rest is the
+  nodes' reader and per-node accessors. The file also carries `run` (the resolved config;
+  `schedule.Run` mirrors the knobs the nodes read, with the same names — no per-field
   defaults) and `peers` (each node's long-lived neighbours), so it is the ONLY input either
   backend needs.
+- `topology/` — `topology.json`: countries (embedded `data/`), bandwidths, the peer graph
+  (`Random` for block-only, `Subnet` for scheduled runs, `Place` for a fixed placement),
+  latency with `latency_multiple` baked in.
+- `plan/` — config → draw + topology + peer graph; writes `schedule.json`, `topology.json`
+  and `config.yaml` into the run dir. `testdata/golden.json` pins the draws (hashes recorded
+  when the Go planner matched the Python one); `-update` only for a deliberate draw change.
+- `shadow/` — `shadow.yaml` and its inline GML network.
 - `metrics/` — `Tracer` (publish/receive events), `MsgID` = Kind + `node.Identity`
   (identity policy lives on the registry entries; `roundtrip_test.go` pins publish vs
   receive sides), in-memory `Recorder` for tests, `SlogTracer` for Shadow runs, CSV dump.
@@ -43,21 +53,21 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   `driver.Backend`.
 - `cmd/slot-sim-node/` — the one-process-per-node binary for Shadow runs; two flags only
   (`-node-num`, `-schedule`) plus the QUIC/DNS Shadow backend, then one `RunNode` call.
+- `cmd/simctl/` — the run tool (`go run ./cmd/simctl run|compare --config X`): writes the
+  run dir, builds `slot-sim-node`, runs Shadow (and, for `compare`, simnet), then calls the
+  Python analysis (`analysis.to_parquet`, `analysis.compare`). `--remote` goes through
+  `remote/` (rsync, nohup'd remote simctl, poll, tar).
 - `simnetrun/` — sized in-process comparison run, build-tagged: compiled only with
-  `-tags simnetrun` (driven by simctl, not by the normal test suite). Its params are three
-  paths (topology, schedule, csv); the scenario rides schedule.json. Uses
+  `-tags simnetrun` (driven by `simctl compare`, not by the normal test suite). Its params
+  are three paths (topology, schedule, csv); the scenario rides schedule.json. Uses
   `testing/synctest`.
 
-## Python side
+Configs live in `configs/*.yaml`. A knob has one name everywhere: snake_case in the config
+and JSON, CamelCase in Go. Adding a knob = `config` field + default + its `schedule.Run`
+mirror + its use in `fromschedule.go`.
 
-- `simctl/` — the CLI (`uv run simctl ...`): pydantic config (`config.py`), schedule
-  generation (`schedule.py`), Shadow topology (`topology.py`, which bakes
-  `latency_multiple` into topology.json), local/remote run orchestration (`runner.py`,
-  `remote.py`). Configs in `configs/*.yaml`. `runner.py:_run_section` +
-  `build_schedule_doc` write schedule.json's `run` + `peers` on EVERY run (block-only
-  included). A knob has one name everywhere: snake_case in the config and JSON, CamelCase
-  in Go. Adding a knob = config field + its `schedule.Run` mirror + its use in
-  `fromschedule.go`.
+## Python side (analysis only)
+
 - `analysis/check_arrivals.py` — parses Shadow slog output / simnet CSV into coverage +
   delay CDFs per message kind. **Contract with Go**: kind ints 1..12 and the MsgID field
   encoding (pinned by `node/registry_test.go` + `metrics/roundtrip_test.go`); don't
@@ -68,6 +78,8 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   check_arrivals stays the stdlib-only REFERENCE implementation;
   the two paths are pinned to identical reports by `tests/test_duck_report.py` — extend
   both together.
+- `analysis/compare.py <run>` — `simctl compare`'s Shadow-vs-simnet table and
+  `compare.json`.
 - `analysis/plot_bandwidth.py <run> --slot S` — one slot's GossipSub rate per node (median
   home + median supernode by default), stacked by topic and by kind. Reads
   `parquet/bandwidth.parquet`, which `to_parquet.py` writes only when the run set
@@ -78,12 +90,12 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
 
 1. **Simnet (in-process)**: `driver` + `netsim`, used by the Go tests (incl. e2e full-run
    tests in `driver/*_fullrun_test.go`) and by `simnetrun` for sized comparisons.
-2. **Shadow**: `simctl run --config configs/<x>.yaml [--remote sukun@ethp2p]` builds
-   `cmd/slot-sim-node`, generates `schedule.json` + Shadow topology, runs one process per
-   node under Shadow's virtual clock, then analyzes. A `--remote` run is nohup'd on the
-   remote and leaves two tarballs in `~/eth-slot-sim/runs/`: `<name>.tar.gz` (raw slog, the
-   durable artifact) and `<name>-parquet.tar.gz` (small; pull this one and run
-   `analysis/check_arrivals.py <run-dir>`).
+2. **Shadow**: `go run ./cmd/simctl run --config configs/<x>.yaml [--remote sukun@ethp2p]`
+   builds `cmd/slot-sim-node`, writes `schedule.json` + `topology.json` + `shadow.yaml`, runs
+   one process per node under Shadow's virtual clock, then converts the logs to parquet. A
+   `--remote` run is nohup'd on the remote and leaves two tarballs in `~/eth-slot-sim/runs/`:
+   `<name>.tar.gz` (raw slog, the durable artifact) and `<name>-parquet.tar.gz` (small; pull
+   this one and run `analysis/check_arrivals.py <run-dir>`).
 
 Both read the same `schedule.json`, so results are comparable by construction.
 
@@ -93,7 +105,7 @@ Both read the same `schedule.json`, so results are comparable by construction.
 go test ./...        # full Go suite (e2e full-runs included, ~25s)
 go vet ./...
 uv run pytest        # Python suite
-uv run simctl run --config configs/<x>.yaml   # Shadow run (add --remote sukun@ethp2p)
+go run ./cmd/simctl run --config configs/<x>.yaml   # Shadow run (add --remote sukun@ethp2p)
 go generate ./pb     # after editing .proto files
 ```
 
