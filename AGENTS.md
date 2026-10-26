@@ -40,7 +40,9 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
 - `plan/` — config → draw + topology + peer graph; writes `schedule.json`, `topology.json`
   and `config.yaml` into the run dir. `testdata/golden.json` pins the draws (hashes recorded
   when the Go planner matched the Python one); `-update` only for a deliberate draw change.
-- `shadow/` — `shadow.yaml` and its inline GML network.
+- `shadow/` — `shadow.yaml` and its inline GML network, plus a GML parser (`ParseGML`,
+  `ParseGMLGraph`): the round-trip test reads the graph in `shadow.yaml` back and checks it
+  equals the topology.
 - `metrics/` — `Tracer` (publish/receive events), `MsgID` = Kind + `node.Identity`
   (identity policy lives on the registry entries; `roundtrip_test.go` pins publish vs
   receive sides), in-memory `Recorder` for tests, `SlogTracer` for Shadow runs, CSV dump.

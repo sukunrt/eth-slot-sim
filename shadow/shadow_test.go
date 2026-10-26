@@ -1,6 +1,7 @@
 package shadow
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -71,6 +72,63 @@ func TestGML(t *testing.T) {
 	// One self-loop per node, one edge per topology edge.
 	if got, want := strings.Count(gml, "edge ["), len(topo.Nodes)+len(topo.Edges); got != want {
 		t.Errorf("%d edges, want %d", got, want)
+	}
+}
+
+// The graph Shadow reads from shadow.yaml is the topology: each node's bandwidth, a 1 ms
+// self-loop per node, then each topology edge with its latency.
+func TestGMLRoundTrip(t *testing.T) {
+	topo := topology.Random(topology.Params{
+		NumNodes: 30, Degree: 6, Seed: 3, SuperNodeFraction: 0.3, LatencyMultiple: 1,
+	})
+	c := toyConfig()
+	c.Topology.NumNodes = len(topo.Nodes)
+	path := filepath.Join(t.TempDir(), "shadow.yaml")
+	if err := Write(path, c, topo, "/run/schedule.json", "./slot-sim-node"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	inline, _ := at(doc, "network", "graph", "inline").(string)
+	g, err := ParseGMLGraph(inline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Directed || len(g.Attrs) != 0 {
+		t.Errorf("directed %v, attrs %v; want undirected, none", g.Directed, g.Attrs)
+	}
+	str := func(f string, a ...any) GMLValue {
+		return GMLValue{Kind: GMLString, Str: fmt.Sprintf(f, a...)}
+	}
+	var wantNodes []GMLNode
+	var wantEdges []GMLEdge
+	link := func(src, dst, latencyMs int) GMLEdge {
+		return GMLEdge{Source: int64(src), Target: int64(dst), Attrs: map[string]GMLValue{
+			"latency":     str("%d ms", latencyMs),
+			"packet_loss": {Kind: GMLFloat},
+		}}
+	}
+	for _, n := range topo.Nodes {
+		wantNodes = append(wantNodes, GMLNode{ID: int64(n.Num), Attrs: map[string]GMLValue{
+			"host_bandwidth_up":   str("%d Mbit", n.UploadMbps),
+			"host_bandwidth_down": str("%d Mbit", n.DownloadMbps),
+		}})
+		wantEdges = append(wantEdges, link(n.Num, n.Num, 1))
+	}
+	for _, e := range topo.Edges {
+		wantEdges = append(wantEdges, link(e.Source, e.Target, e.LatencyMs))
+	}
+	if !reflect.DeepEqual(g.Nodes, wantNodes) {
+		t.Errorf("nodes differ from the topology:\n%+v\nwant\n%+v", g.Nodes, wantNodes)
+	}
+	if !reflect.DeepEqual(g.Edges, wantEdges) {
+		t.Errorf("edges differ from the topology:\n%+v\nwant\n%+v", g.Edges, wantEdges)
 	}
 }
 
