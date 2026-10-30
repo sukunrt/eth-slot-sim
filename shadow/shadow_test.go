@@ -80,6 +80,7 @@ func TestGML(t *testing.T) {
 func TestGMLRoundTrip(t *testing.T) {
 	topo := topology.Random(topology.Params{
 		NumNodes: 30, Degree: 6, Seed: 3, SuperNodeFraction: 0.3, LatencyMultiple: 1,
+		Bandwidth: topology.DefaultBandwidth,
 	})
 	c := toyConfig()
 	c.Topology.NumNodes = len(topo.Nodes)

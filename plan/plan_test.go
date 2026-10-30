@@ -230,14 +230,17 @@ func TestPlacementDrivesTopologyAndProposers(t *testing.T) {
 		placement[i] = config.NodePlacement{Country: countries[i],
 			Supernode: slices.Contains(supers, i)}
 	}
+	bw := c.Topology
 	c.Topology = config.Topology{NumNodes: 12, Degree: 5, Seed: 3, LatencyMultiple: 1,
+		HomeUploadMbps: bw.HomeUploadMbps, HomeDownloadMbps: bw.HomeDownloadMbps,
+		SuperUploadMbps: bw.SuperUploadMbps, SuperDownloadMbps: bw.SuperDownloadMbps,
 		Placement: placement}
 	p := build(t, c)
 	var gotCountries []string
 	var gotSupers []int
 	for _, n := range p.Topology.Nodes {
 		gotCountries = append(gotCountries, n.Country)
-		if n.UploadMbps == 1024 {
+		if n.Supernode && n.UploadMbps == bw.SuperUploadMbps {
 			gotSupers = append(gotSupers, n.Num)
 		}
 	}

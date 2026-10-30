@@ -1,0 +1,1083 @@
+# dc-devnet-1 run 1 before partial attestations (2026-10-08 15:59-16:19 UTC).
+# 500 nodes placed by devnet region (devnet node N+1 is node N); nodes 1-200 are supernodes
+# with 200 validators, nodes 201-500 home nodes with 1. Home 50/50 Mbit, super 500/500.
+# 40,300 validators, 2 subnets, every node on both, 128 aggregators, aggregation 9s,
+# FFG votes in 7 one-second buckets (--decoupled-ffg-vote-spread), no blobs, 1 KiB payload,
+# 8 slots, GossipSub bandwidth log on.
+topology:
+  num_nodes: 500
+  degree: 70
+  seed: 1
+  latency_multiple: 1.0
+  home_upload_mbps: 50
+  home_download_mbps: 50
+  super_upload_mbps: 500
+  super_download_mbps: 500
+  placement:
+  - {country: united states, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: india, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: india, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: india, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: india, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: india, supernode: true}
+  - {country: india, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: india, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: india, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: india, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: india, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: india, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: india, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: india, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: india, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: india, supernode: true}
+  - {country: india, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: india, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: india, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: india, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: australia, supernode: true}
+  - {country: canada, supernode: true}
+  - {country: united states, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: netherlands, supernode: true}
+  - {country: india, supernode: true}
+  - {country: germany, supernode: true}
+  - {country: united kingdom, supernode: true}
+  - {country: singapore, supernode: true}
+  - {country: canada, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: india, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: india, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: india, supernode: false}
+  - {country: india, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: india, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: india, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: india, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: india, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: india, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: india, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: india, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: india, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: india, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: india, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: india, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: india, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: india, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: india, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: india, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: india, supernode: false}
+  - {country: india, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: india, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: india, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: india, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: india, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: india, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: india, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: india, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: india, supernode: false}
+  - {country: india, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: india, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: india, supernode: false}
+  - {country: india, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: india, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: india, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: india, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: india, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: singapore, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: germany, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: netherlands, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: canada, supernode: false}
+  - {country: india, supernode: false}
+  - {country: australia, supernode: false}
+  - {country: india, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: india, supernode: false}
+  - {country: united kingdom, supernode: false}
+  - {country: united states, supernode: false}
+  - {country: india, supernode: false}
+gossipsub:
+  d: 8
+  d_low: 6
+  d_high: 12
+validator_distribution:
+  type: explicit
+  counts:
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 200
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+  - 1
+attestation:
+  enabled: false
+  validators: 40300
+  committees: 2
+  committee_size: 2519
+  subnet_count: 2
+  subnets_per_node: 2
+  subscribe_floor: 100
+  attestation_due_ms: 3000
+  aggregate_due_ms: 9000
+  target_aggregators: 128
+  transport: classic
+  prep_ms: 0
+  verify_delay_ms: 10
+  per_item_ms: 0.01
+  batch_window_ms: 10
+  batch_max_items: 300
+data_columns:
+  enabled: true
+  num_columns: 128
+  blobs: 0
+  custody_floor: 8
+  full_custody_fraction: 1.0
+  column_backbone_floor: 3
+  verify_service_ms: 3
+  verify_parallelism_super: 16
+  verify_parallelism_regular: 4
+decoupled_consensus:
+  enabled: true
+  ac_vote_size: 512
+  ac_slots_per_finality_slot: 8
+  fs_subnets: 2
+  fs_aggregators: 128
+  validator_segregation: true
+  fc_vote_offset_ms: 0
+  round_aggregation_fraction: 75
+  fc_vote_stagger: true
+  fc_vote_stagger_tail_ms: 2000
+  fc_vote_stagger_step_ms: 1000
+epbs:
+  enabled: true
+  consensus_block_size: 2048
+  payload_offset_ms: 500
+  payload_jitter_ms: 500
+  ptc_size: 512
+  ptc_due_ms: 9000
+num_slots: 8
+slot_duration_seconds: 12
+block_size: 1024
+verify_delay_ms: 10
+offset_ms: 0
+jitter_ms: 0
+startup_seconds: 300
+dial_stagger_seconds: 1
+mesh_join_stagger_seconds: 30
+drain_seconds: 30
+stop_time_minutes: 8
+log_level: warning
+seed: 1
+gossipsub_bandwidth_log: true

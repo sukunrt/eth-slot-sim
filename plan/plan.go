@@ -35,6 +35,8 @@ func Build(c *config.Config) (*Plan, error) {
 		SuperNodeFraction: tc.SuperNodeFraction,
 		MinLatencyMs:      tc.MinLatencyMs,
 		LatencyMultiple:   tc.LatencyMultiple,
+		Bandwidth: topology.Bandwidth{HomeUp: tc.HomeUploadMbps, HomeDown: tc.HomeDownloadMbps,
+			SuperUp: tc.SuperUploadMbps, SuperDown: tc.SuperDownloadMbps},
 	}
 	var topo *topology.Topology
 	if a != nil {

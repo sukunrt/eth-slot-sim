@@ -1008,12 +1008,13 @@ def load_proposers(run_dir: Path) -> list[int] | None:
 
 
 def load_supernodes(run_dir: Path) -> set[int] | None:
-    """Node ids with supernode (>=1024 Mbit) upload from topology.json, or None if absent."""
+    """Supernode ids from topology.json, or None if absent. Runs from before the supernode
+    flag mark supernodes by 1024 Mbit upload."""
     path = run_dir / "topology.json"
     if not path.exists():
         return None
     nodes = json.loads(path.read_text())["nodes"]
-    return {n["num"] for n in nodes if n["upload_bw_mbps"] >= 1024}
+    return {n["num"] for n in nodes if n.get("supernode", n["upload_bw_mbps"] >= 1024)}
 
 
 def block_origins(pubs: dict[PubKey, tuple[int, bool]]) -> dict[int, int]:

@@ -738,6 +738,10 @@
       "super_node_fraction": 0.5,
       "latency_multiple": 2.0,
       "min_node_to_node_latency_ms": 1,
+      "home_upload_mbps": 25,
+      "home_download_mbps": 50,
+      "super_upload_mbps": 1024,
+      "super_download_mbps": 1024,
       "placement": null
     },
     "gossipsub": {

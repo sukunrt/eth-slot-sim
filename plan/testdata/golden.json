@@ -1,34 +1,34 @@
 {
   "attestation": {
     "schedule": "cea2dd58b1ae7d2cc6949978b02def915567921edc24250540dbd9c12d6795e0",
-    "topology": "18c59a9af15227d8e3ef4ac1409522d86ee7df87bfee4ab000a98151da8a9a29"
+    "topology": "75b2169de5c8f0a806c57f8957722790f30eb4e861ca94b404d342a3985acc36"
   },
   "big_seed": {
     "schedule": "8316c83c16b987ae0bcfc38b187f85c907daf87abed31a1d0b6730dfba9de885",
-    "topology": "2dd1168c27a22eba6d19efb7faca6c0c9e3751568b6e6dcf524a225e99806fe8"
+    "topology": "15021ee3286c898532271e07996ec045aaf257379f199206ff55f5a193a6339d"
   },
   "block_only": {
     "schedule": "93192de42455d7b0eff34dffbe5b3eb6b44b8c4017e043215cd20deffb5c132d",
-    "topology": "a7460f234f20e166352d151d4c7211579d8dfb9c45d9808b2705a2374475d751"
+    "topology": "89f2ee62e5d2e3ae0793062476f63e697e527ef8ec5718900a85b6fb009193e1"
   },
   "decoupled": {
     "schedule": "d0fbe104abec98ad3653f95534ad1203a708c640b6d3acc800f671618fc116b9",
-    "topology": "b028dee80e6cf156fe40cb76457903d53bcb5930747944b9a05d892541a1230a"
+    "topology": "e1537763b3c10bf0d0d71613ce140b88f7e11b1fb794d77fc6e888afe117c99e"
   },
   "placed_explicit_committees": {
     "schedule": "27cf24dabba6f811e25322e0c8c38aa284aeebfcde24cee7eaad7ae91a48a269",
-    "topology": "b52efe80c23e1510933f2df353f4cdfe943dbc76c38e6fe4718a3f5850957627"
+    "topology": "62404cb419367397b33a86d8810baeb244626cacb30b3127f742e39698eb5c0d"
   },
   "segregated_stagger": {
     "schedule": "7070faacb967d9129637bb511aceb7ce32d65f9842808bf9746cb03ae53fdb34",
-    "topology": "d4ef16d5c9e0fac4cd13e156381723fd7d468e8fe88572b475ee1f644fa48356"
+    "topology": "c9a02ca2f1d8790ef69ffdae4048d19640d36822a911f3b7ad06e892dc2ba87a"
   },
   "sync": {
     "schedule": "026b7aad483b44ccc04224fbcfb473384a000ae8500a84d2e85bc46fd8dc6761",
-    "topology": "4dbff500280e4974353e3f99922b5f09ae18f3bb3859f43954089b88f7517ef5"
+    "topology": "f2d186e038f320d677f73ffae28aadfdc3e8c7abb2987b9f7e8cc959c8214a58"
   },
   "tiered": {
     "schedule": "800ef2b903a3915115d63b9ec58dd26a164f5aa8e31779198fb0bac40f8b4601",
-    "topology": "9a42a583ab597ce3e1746ecb960094639339e7c06eaa898bd6891397e729ae49"
+    "topology": "1c21691d0c051cd5fe9ee91fbf0682a08ea42e66126a434fe04ae8090e4f45c2"
   }
 }

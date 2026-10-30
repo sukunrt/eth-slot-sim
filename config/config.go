@@ -62,6 +62,10 @@ type Topology struct {
 	SuperNodeFraction float64 `json:"super_node_fraction"`
 	LatencyMultiple   float64 `json:"latency_multiple"`
 	MinLatencyMs      int     `json:"min_node_to_node_latency_ms"`
+	HomeUploadMbps    int     `json:"home_upload_mbps"`
+	HomeDownloadMbps  int     `json:"home_download_mbps"`
+	SuperUploadMbps   int     `json:"super_upload_mbps"`
+	SuperDownloadMbps int     `json:"super_download_mbps"`
 	// One entry per node, in node order: its country and supernode bandwidth, in place of the
 	// seeded draws (for example copied from another simulator's run).
 	Placement []NodePlacement `json:"placement"`
@@ -190,8 +194,11 @@ type SuperTier struct {
 }
 
 func Default() Config {
+	bw := topology.DefaultBandwidth
 	return Config{
-		Topology:               Topology{NumNodes: 25, Degree: 8, Seed: 42, LatencyMultiple: 1.0},
+		Topology: Topology{NumNodes: 25, Degree: 8, Seed: 42, LatencyMultiple: 1.0,
+			HomeUploadMbps: bw.HomeUp, HomeDownloadMbps: bw.HomeDown,
+			SuperUploadMbps: bw.SuperUp, SuperDownloadMbps: bw.SuperDown},
 		Gossipsub:              Gossipsub{D: 8, DLow: 6, DHigh: 12},
 		EPBS:                   DefaultEPBS(),
 		NumSlots:               5,
@@ -434,6 +441,9 @@ func (c *Config) FCVoteStaggerBuckets() int {
 
 func (c *Config) Validate() error {
 	t := &c.Topology
+	if min(t.HomeUploadMbps, t.HomeDownloadMbps, t.SuperUploadMbps, t.SuperDownloadMbps) <= 0 {
+		return errors.New("topology bandwidths must be positive")
+	}
 	if t.Placement != nil {
 		if len(t.Placement) != t.NumNodes {
 			return fmt.Errorf("placement has %d nodes, not %d", len(t.Placement), t.NumNodes)

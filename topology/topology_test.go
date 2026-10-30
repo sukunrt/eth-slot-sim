@@ -23,7 +23,8 @@ func drawParams(n, v, c, sc int) schedule.DrawParams {
 
 // params mirrors the Python generators' keyword defaults (latency_multiple=1.0).
 func params(n, k int, seed int64) Params {
-	return Params{NumNodes: n, Degree: k, Seed: seed, LatencyMultiple: 1}
+	return Params{NumNodes: n, Degree: k, Seed: seed, LatencyMultiple: 1,
+		Bandwidth: DefaultBandwidth}
 }
 
 func adjacency(topo *Topology) map[int]map[int]bool {
@@ -120,7 +121,7 @@ func TestSupernodeIDsMatchBandwidth(t *testing.T) {
 	p.SuperNodeFraction = 0.5
 	var bw []int
 	for _, n := range Random(p).Nodes {
-		if n.UploadMbps >= 1024 {
+		if n.Supernode && n.UploadMbps == DefaultBandwidth.SuperUp {
 			bw = append(bw, n.Num)
 		}
 	}
@@ -135,13 +136,12 @@ func TestPlaceSetsCountryBandwidthAndLatency(t *testing.T) {
 	topo := Random(p)
 	placement := []Placement{{"ireland", true}, {"japan", false}, {"ireland", false},
 		{"japan", true}}
-	got := topo.Place(Params{LatencyMultiple: 2}, placement)
+	bw := Bandwidth{HomeUp: 50, HomeDown: 50, SuperUp: 500, SuperDown: 500}
+	got := topo.Place(Params{LatencyMultiple: 2, Bandwidth: bw}, placement)
 	for i, n := range got.Nodes {
-		up, down := 25, 50
-		if placement[i].Supernode {
-			up, down = 1024, 1024
-		}
-		if n.Country != placement[i].Country || n.UploadMbps != up || n.DownloadMbps != down {
+		up, down := bw.of(placement[i].Supernode)
+		if n.Country != placement[i].Country || n.UploadMbps != up || n.DownloadMbps != down ||
+			n.Supernode != placement[i].Supernode {
 			t.Fatalf("node %d = %+v, want %s %d/%d", i, n, placement[i].Country, up, down)
 		}
 	}

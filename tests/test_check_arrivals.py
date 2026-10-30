@@ -154,6 +154,15 @@ def test_load_proposers_and_supernodes(tmp_path):
     assert ca.load_proposers(tmp_path) == [2, 3]
     assert ca.load_supernodes(tmp_path) == {2, 3}
     assert ca.check_proposers(ca.load_proposers(tmp_path), ca.load_supernodes(tmp_path)) == []
+    flagged = tmp_path / "flagged"
+    flagged.mkdir()
+    (flagged / "topology.json").write_text(
+        '{"nodes":['
+        '{"num":0,"upload_bw_mbps":50,"download_bw_mbps":50,"country":"x","supernode":false},'
+        '{"num":1,"upload_bw_mbps":500,"download_bw_mbps":500,"country":"x","supernode":true}],'
+        '"edges":[]}'
+    )
+    assert ca.load_supernodes(flagged) == {1}
     empty = tmp_path / "empty"
     empty.mkdir()
     assert ca.load_proposers(empty) is None  # no schedule.json

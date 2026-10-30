@@ -30,6 +30,7 @@ type Node struct {
 	UploadMbps   int    `json:"upload_bw_mbps"`
 	DownloadMbps int    `json:"download_bw_mbps"`
 	Country      string `json:"country"`
+	Supernode    bool   `json:"supernode"`
 }
 
 type Edge struct {
@@ -173,11 +174,18 @@ func SupernodeIDs(numNodes int, fraction float64, seed int64) []int {
 	return supers
 }
 
-func bandwidth(supernode bool) (up, down int) {
+// Bandwidth is the link of each node class, in Mbit/s.
+type Bandwidth struct {
+	HomeUp, HomeDown, SuperUp, SuperDown int
+}
+
+var DefaultBandwidth = Bandwidth{HomeUp: 25, HomeDown: 50, SuperUp: 1024, SuperDown: 1024}
+
+func (b Bandwidth) of(supernode bool) (up, down int) {
 	if supernode {
-		return 1024, 1024
+		return b.SuperUp, b.SuperDown
 	}
-	return 25, 50
+	return b.HomeUp, b.HomeDown
 }
 
 // Params are the draw knobs. LatencyMultiple scales every country-pair latency before the
@@ -189,6 +197,7 @@ type Params struct {
 	SuperNodeFraction float64
 	MinLatencyMs      int
 	LatencyMultiple   float64
+	Bandwidth         Bandwidth
 }
 
 func (p Params) latency(src, dst string) int {
@@ -203,8 +212,10 @@ func (p Params) nodes(sel *countrySelector) []Node {
 	supers := SupernodeIDs(p.NumNodes, p.SuperNodeFraction, p.Seed)
 	nodes := make([]Node, p.NumNodes)
 	for i := range nodes {
-		up, down := bandwidth(slices.Contains(supers, i))
-		nodes[i] = Node{Num: i, UploadMbps: up, DownloadMbps: down, Country: sel.next()}
+		super := slices.Contains(supers, i)
+		up, down := p.Bandwidth.of(super)
+		nodes[i] = Node{Num: i, UploadMbps: up, DownloadMbps: down, Country: sel.next(),
+			Supernode: super}
 	}
 	return nodes
 }
@@ -278,8 +289,9 @@ func (t *Topology) Place(p Params, placement []Placement) *Topology {
 	out := &Topology{Nodes: make([]Node, len(t.Nodes)), Edges: make([]Edge, len(t.Edges))}
 	for i, n := range t.Nodes {
 		pl := placement[n.Num]
-		up, down := bandwidth(pl.Supernode)
-		out.Nodes[i] = Node{Num: n.Num, UploadMbps: up, DownloadMbps: down, Country: pl.Country}
+		up, down := p.Bandwidth.of(pl.Supernode)
+		out.Nodes[i] = Node{Num: n.Num, UploadMbps: up, DownloadMbps: down, Country: pl.Country,
+			Supernode: pl.Supernode}
 	}
 	for i, e := range t.Edges {
 		lat := p.latency(placement[e.Source].Country, placement[e.Target].Country)

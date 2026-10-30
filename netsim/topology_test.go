@@ -53,12 +53,13 @@ func TestAdjacencyFromEdges(t *testing.T) {
 }
 
 // NewFromTopology builds hosts with the topology's bandwidth, peer set, and
-// supernode classification (upload >= superMbps).
+// supernode classification.
 func TestNewFromTopology(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		topo := &topology.Topology{
 			Nodes: []topology.Node{
-				{Num: 0, UploadMbps: 1024, DownloadMbps: 1024, Country: "germany"},
+				{Num: 0, UploadMbps: 1024, DownloadMbps: 1024, Country: "germany",
+					Supernode: true},
 				{Num: 1, UploadMbps: 25, DownloadMbps: 50, Country: "france"},
 				{Num: 2, UploadMbps: 25, DownloadMbps: 50, Country: "japan"},
 			},
@@ -86,10 +87,10 @@ func TestNewFromTopology(t *testing.T) {
 			}
 		}
 		if !nw.IsSupernode(0) {
-			t.Fatal("node 0 (1024 up) should be a supernode")
+			t.Fatal("node 0 should be a supernode")
 		}
 		if nw.IsSupernode(1) || nw.IsSupernode(2) {
-			t.Fatal("nodes 1,2 (25 up) should not be supernodes")
+			t.Fatal("nodes 1,2 should not be supernodes")
 		}
 	})
 }

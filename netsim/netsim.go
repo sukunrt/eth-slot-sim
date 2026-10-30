@@ -100,7 +100,7 @@ func NewFromTopology(topo *topology.Topology) (*Netsim, error) {
 		}
 		placed[nd.Num] = true
 		links[nd.Num] = bwLinkSettings(nd.UploadMbps, nd.DownloadMbps)
-		if nd.UploadMbps >= superMbps {
+		if nd.Supernode {
 			supers[nd.Num] = true
 		}
 	}
