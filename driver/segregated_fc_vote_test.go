@@ -257,11 +257,12 @@ func TestSegregatedStaggeredFCVotes(t *testing.T) {
 					pos := a.FinalityPosition(id.Attester)
 					bucket := a.Slots[id.Slot].FinalityVoteBuckets[id.Subnet][pos]
 					offset := at.Sub(runStart.Add(time.Duration(id.Slot) * s.slotDur))
-					if want := time.Duration(bucket) * step; offset != want {
-						t.Fatalf("slot %d val %d published at +%v, want bucket %d at +%v",
-							id.Slot, id.Attester, offset, bucket, want)
+					want := time.Duration(bucket) * step
+					if offset < want || offset >= want+driver.FCVoteJitter {
+						t.Fatalf("slot %d val %d published at +%v, want bucket %d in [+%v, +%v)",
+							id.Slot, id.Attester, offset, bucket, want, want+driver.FCVoteJitter)
 					}
-					offsets[offset] = true
+					offsets[want] = true
 				}
 				if published != 16 || len(offsets) != 3 {
 					t.Fatalf("published %d FC votes over %d offsets, want 16 over 3",
@@ -313,11 +314,12 @@ func TestStaggeredFCVotesFromSchedule(t *testing.T) {
 					pos := a.FinalityPosition(id.Attester)
 					bucket := a.Slots[id.Slot].FinalityVoteBuckets[id.Subnet][pos]
 					offset := at.Sub(runStart.Add(time.Duration(id.Slot) * slotDur))
-					if want := time.Duration(bucket) * step; offset != want {
-						t.Fatalf("slot %d val %d published at +%v, want bucket %d at +%v",
-							id.Slot, id.Attester, offset, bucket, want)
+					want := time.Duration(bucket) * step
+					if offset < want || offset >= want+driver.FCVoteJitter {
+						t.Fatalf("slot %d val %d published at +%v, want bucket %d in [+%v, +%v)",
+							id.Slot, id.Attester, offset, bucket, want, want+driver.FCVoteJitter)
 					}
-					offsets[offset] = true
+					offsets[want] = true
 				}
 				fslots := a.Params.NumSlots / a.Params.AcSlotsPerFinalitySlot
 				if want := a.Params.V * fslots; published != want || len(offsets) != 3 {

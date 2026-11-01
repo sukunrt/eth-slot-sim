@@ -561,7 +561,12 @@ const (
 	dialStream          = 2 << 60 // attestation fan-out dial order, |slot<<32|subnet
 	finalityDialStream  = 3 << 60 // finality pre-join dial order, |round<<32|subnet
 	payloadJitterStream = 4 << 60 // ePBS payload publish jitter, |num<<32|slot
+	fcVoteJitterStream  = 5 << 60 // staggered FC vote jitter, |num<<32|slot
 )
+
+// FCVoteJitter matches Prysm's --decoupled-ffg-vote-jitter default: each staggered FC vote
+// publishes at its bucket plus U(0, 200 ms).
+const FCVoteJitter = 200 * time.Millisecond
 
 // blockPublishAt draws the block's publish instant, offset + rand(0, jitter) into the slot.
 func (r *NodeRunner) blockPublishAt(slot int) time.Duration {
@@ -682,7 +687,7 @@ func (r *NodeRunner) armFinality(slot int, slotStart time.Time) {
 	if fs == nil {
 		return
 	}
-	bursts := r.voteBursts(fs.duties)
+	bursts := r.voteBursts(n, fs.duties)
 	for _, at := range slices.Sorted(maps.Keys(bursts)) {
 		duties := bursts[at]
 		fs.voteTimers = append(fs.voteTimers, time.AfterFunc(time.Until(slotStart.Add(at)), func() {
@@ -715,15 +720,18 @@ func (r *NodeRunner) armFinality(slot int, slotStart time.Time) {
 }
 
 func (r *NodeRunner) voteBursts(
-	duties []schedule.AttestDuty) map[time.Duration][]schedule.AttestDuty {
+	n int, duties []schedule.AttestDuty) map[time.Duration][]schedule.AttestDuty {
 	if r.fcVoteStaggerStep == 0 && r.fcCommittees == 1 {
 		return map[time.Duration][]schedule.AttestDuty{r.fcVoteOffset: duties}
 	}
+	rng := rand.New(rand.NewPCG(r.seed, fcVoteJitterStream|uint64(r.num)<<32|uint64(n)))
 	bursts := map[time.Duration][]schedule.AttestDuty{}
 	for _, d := range duties {
 		at := time.Duration(d.Bucket) * r.fcVoteStaggerStep
 		if r.fcCommittees > 1 {
 			at = r.committeeAt(d.Bucket)
+		} else {
+			at += time.Duration(rng.Int64N(int64(FCVoteJitter)))
 		}
 		bursts[at] = append(bursts[at], d)
 	}
