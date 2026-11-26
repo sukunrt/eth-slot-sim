@@ -30,10 +30,10 @@ func TestLoadRunFixtureContract(t *testing.T) {
 		DataColumns: DataColumnsConfig{Blobs: 7, VerifyServiceMs: 5,
 			VerifyParallelismSuper: 12, VerifyParallelismRegular: 3},
 		Sync: SyncConfig{Enabled: false},
-		DecoupledConsensus: DecoupledConsensusConfig{Enabled: true, FCVoteOffsetMs: 1500,
+		DecoupledConsensus: DecoupledConsensusConfig{Enabled: true, FCAttestationOffsetMs: 1500,
 			FinalitySlotAggregationFraction: 40, RoundAggregationFraction: 70,
-			FCVoteStagger: true, FCVoteStaggerTailMs: 1500, FCVoteStaggerStepMs: 500,
-			FCCommitteesPerSubnetPerSlot: 1},
+			FCAttestationStagger: true, FCAttestationStaggerTailMs: 1500,
+			FCAttestationStaggerStepMs: 500, FCCommitteesPerSubnetPerSlot: 1},
 		EPBS: EPBSConfig{Enabled: true, ConsensusBlockSize: 3072, PayloadOffsetMs: 400,
 			PayloadJitterMs: 600, PTCDueMs: 8500},
 	}

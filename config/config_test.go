@@ -52,8 +52,8 @@ const (
 		"  fs_subnets: 2\n  fs_aggregators: 2\n"
 	segBody = dcBody + "  validator_segregation: true\n"
 	// 20 s > 50%·2·12 s = 12 s.
-	voteOffsetBody = dcBody +
-		"  finality_slot_aggregation_fraction: 50\n  fc_vote_offset_ms: 20000\n"
+	attestationOffsetBody = dcBody +
+		"  finality_slot_aggregation_fraction: 50\n  fc_attestation_offset_ms: 20000\n"
 	placement = "  placement:\n  - {country: ireland, supernode: true}\n"
 )
 
@@ -138,10 +138,11 @@ func TestLoads(t *testing.T) {
 		{
 			// The offset is ignored under FC committees, so it may exceed the deadline.
 			"fc_committees",
-			segregated("  fc_committees_per_subnet_per_slot: 4\n  fc_vote_offset_ms: 9000\n"),
+			segregated("  fc_committees_per_subnet_per_slot: 4\n" +
+				"  fc_attestation_offset_ms: 9000\n"),
 			func(c *Config) any {
 				return [2]int{c.DecoupledConsensus.FCCommitteesPerSubnetPerSlot,
-					c.FCVoteStaggerBuckets()}
+					c.FCAttestationStaggerBuckets()}
 			},
 			[2]int{4, 0},
 		},
@@ -162,7 +163,7 @@ func TestLoads(t *testing.T) {
 			[3]any{"partial", 50, 48},
 		},
 		{
-			// Decoupled replaces attestations: partial governs the finality votes.
+			// Decoupled replaces attestations: partial governs the finality attestations.
 			"partial_transport_with_decoupled",
 			strings.Replace(decoupled(dcBody), "attestation:\n",
 				"attestation:\n  transport: partial\n", 1),
@@ -179,8 +180,8 @@ func TestLoads(t *testing.T) {
 	}
 }
 
-func TestFCVoteStaggerBuckets(t *testing.T) {
-	const on = "  fc_vote_stagger: true\n"
+func TestFCAttestationStaggerBuckets(t *testing.T) {
+	const on = "  fc_attestation_stagger: true\n"
 	tests := []struct {
 		name string
 		yaml string
@@ -188,14 +189,14 @@ func TestFCVoteStaggerBuckets(t *testing.T) {
 	}{
 		{"9s_due_2s_tail", segregated(on + "  round_aggregation_fraction: 75\n"), 7},
 		{"8040ms_due_rounds_up", segregated(on), 7},
-		{"half_second_step", segregated(on + "  fc_vote_stagger_step_ms: 500\n"), 13},
+		{"half_second_step", segregated(on + "  fc_attestation_stagger_step_ms: 500\n"), 13},
 		// The offset is ignored under the stagger, so it may exceed the deadline.
-		{"offset_ignored", segregated(on + "  fc_vote_offset_ms: 9000\n"), 7},
+		{"offset_ignored", segregated(on + "  fc_attestation_offset_ms: 9000\n"), 7},
 		{"off", segregated(""), 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := mustLoad(t, tt.yaml).FCVoteStaggerBuckets(); got != tt.want {
+			if got := mustLoad(t, tt.yaml).FCAttestationStaggerBuckets(); got != tt.want {
 				t.Fatalf("got %d, want %d", got, tt.want)
 			}
 		})
@@ -236,8 +237,9 @@ func TestDefaults(t *testing.T) {
 			"decoupled", DefaultDecoupledConsensus(),
 			DecoupledConsensus{Enabled: true, AcVoteSize: 512, AcSlotsPerFinalitySlot: 10,
 				FsSubnets: 40, FsAggregators: 16, FinalitySlotAggregationFraction: 50,
-				FCVoteOffsetMs: 1000, RoundAggregationFraction: 67, FCVoteStaggerTailMs: 2000,
-				FCVoteStaggerStepMs: 1000, FCCommitteesPerSubnetPerSlot: 1},
+				FCAttestationOffsetMs: 1000, RoundAggregationFraction: 67,
+				FCAttestationStaggerTailMs: 2000, FCAttestationStaggerStepMs: 1000,
+				FCCommitteesPerSubnetPerSlot: 1},
 		},
 	}
 	for _, tt := range tests {
@@ -313,31 +315,34 @@ func TestInvalidConfig(t *testing.T) {
 			""},
 		{"decoupled_rejects_attestation_emit", decoupledYAML("true", cols8, dcBody), ""},
 		{"decoupled_rejects_sync", decoupled(dcBody) + "sync:\n" + syncBody, ""},
-		{"decoupled_vote_offset_must_precede_aggregation", decoupled(voteOffsetBody), ""},
+		{"decoupled_attestation_offset_must_precede_aggregation",
+			decoupled(attestationOffsetBody), ""},
 		{"segregation_requires_enabled", decoupled("  enabled: false\n" + segBody), ""},
 		{"round_fraction_bounds_0", segregated("  round_aggregation_fraction: 0\n"), ""},
 		{"round_fraction_bounds_100", segregated("  round_aggregation_fraction: 100\n"), ""},
 		// Per AC slot: 67%·12 s = 8040 ms.
-		{"vote_offset_must_precede_round_deadline", segregated("  fc_vote_offset_ms: 9000\n"),
-			""},
+		{"attestation_offset_must_precede_round_deadline",
+			segregated("  fc_attestation_offset_ms: 9000\n"), ""},
 		{"stagger_requires_segregation",
-			decoupled(strings.Replace(voteOffsetBody, "20000", "0", 1) +
-				"  fc_vote_stagger: true\n"),
+			decoupled(strings.Replace(attestationOffsetBody, "20000", "0", 1) +
+				"  fc_attestation_stagger: true\n"),
 			"requires validator_segregation"},
 		{"stagger_step_must_be_positive",
-			segregated("  fc_vote_stagger: true\n  fc_vote_stagger_step_ms: 0\n"), "step_ms"},
+			segregated("  fc_attestation_stagger: true\n  fc_attestation_stagger_step_ms: 0\n"),
+			"step_ms"},
 		// The tail must leave room for bucket 0 before 8040 ms.
 		{"stagger_tail_must_precede_round_deadline",
-			segregated("  fc_vote_stagger: true\n  fc_vote_stagger_tail_ms: 8040\n"), "tail_ms"},
+			segregated("  fc_attestation_stagger: true\n  fc_attestation_stagger_tail_ms: 8040\n"),
+			"tail_ms"},
 		{"fc_committees_at_least_one", segregated("  fc_committees_per_subnet_per_slot: 0\n"),
 			">= 1"},
 		{"fc_committees_require_segregation",
-			decoupled(strings.Replace(voteOffsetBody, "20000", "0", 1) +
+			decoupled(strings.Replace(attestationOffsetBody, "20000", "0", 1) +
 				"  fc_committees_per_subnet_per_slot: 2\n"),
 			"needs validator_segregation"},
 		{"fc_committees_exclude_stagger",
-			segregated("  fc_committees_per_subnet_per_slot: 2\n  fc_vote_stagger: true\n"),
-			"excludes fc_vote_stagger"},
+			segregated("  fc_committees_per_subnet_per_slot: 2\n  fc_attestation_stagger: true\n"),
+			"excludes fc_attestation_stagger"},
 		// B[1] = floor(8040/X) must be > 0.
 		{"fc_committees_fit_the_deadline",
 			segregated("  fc_committees_per_subnet_per_slot: 8041\n"), "aggregation deadline"},

@@ -141,7 +141,7 @@ func TestDiscv5GraphGracefulSmallN(t *testing.T) {
 	}
 }
 
-// Finality subnets carry the vote flood, so beyond connectivity every member must hold
+// Finality subnets carry the attestation flood, so beyond connectivity every member must hold
 // enough co-member links (finalityGroupDegree, capped by subnet size) to form a full
 // D=8 mesh — the tree alone leaves leaf members at one link.
 func TestDiscv5GraphFinalityMeshDegree(t *testing.T) {

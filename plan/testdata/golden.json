@@ -16,11 +16,11 @@
     "topology": "e1537763b3c10bf0d0d71613ce140b88f7e11b1fb794d77fc6e888afe117c99e"
   },
   "placed_explicit_committees": {
-    "schedule": "27cf24dabba6f811e25322e0c8c38aa284aeebfcde24cee7eaad7ae91a48a269",
+    "schedule": "5db44bd006ba1c598472805920b8e3e68001c6f46bcf2b70aac268506b24f121",
     "topology": "62404cb419367397b33a86d8810baeb244626cacb30b3127f742e39698eb5c0d"
   },
   "segregated_stagger": {
-    "schedule": "7070faacb967d9129637bb511aceb7ce32d65f9842808bf9746cb03ae53fdb34",
+    "schedule": "4f40576afcec4849a2edb44e88dfb0869a99b4ebebb2e9f70a3d9eaef8bf41f1",
     "topology": "c9a02ca2f1d8790ef69ffdae4048d19640d36822a911f3b7ad06e892dc2ba87a"
   },
   "sync": {

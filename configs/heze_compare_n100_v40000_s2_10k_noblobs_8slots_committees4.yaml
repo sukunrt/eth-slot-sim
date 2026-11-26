@@ -1,4 +1,4 @@
-# FC committees: 4 committees per subnet per slot. Committee i votes at i * 2.25s; its
+# FC committees: 4 committees per subnet per slot. Committee i attests at i * 2.25s; its
 # 64 aggregators publish at (i + 1) * 2.25s, the last at the 9s aggregation deadline.
 # 100 nodes, 40,000 validators, 2 subnets x 4 committees of ~625, aggregation 9s,
 # PTC due 9s, 10 KiB block, no blobs, 8 slots. Validator counts follow the Prysm Shadow

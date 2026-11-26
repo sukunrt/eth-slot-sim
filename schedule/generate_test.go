@@ -234,7 +234,7 @@ func TestGenerateMatchesCommittedFixtures(t *testing.T) {
 		{"decoupled_schedule.json", decoupled, decoupledSupers},
 		{"segregated_schedule.json", segregated, decoupledSupers},
 		{"staggered_schedule.json", with(segregated, func(p *DrawParams) {
-			p.FCVoteStaggerBuckets = 3
+			p.FCAttestationStaggerBuckets = 3
 		}), decoupledSupers},
 		{"committees_schedule.json", with(segregated, func(p *DrawParams) {
 			p.FCCommitteesPerSubnetPerSlot = 2
@@ -474,7 +474,7 @@ func TestGenerateErrors(t *testing.T) {
 		}), []int{0, 1}, ""},
 		{"tiered_requires_supers", tieredParams(), []int{}, "supernodes"},
 		{"stagger_requires_segregation", with(decoupledParams(), func(p *DrawParams) {
-			p.FCVoteStaggerBuckets = 3
+			p.FCAttestationStaggerBuckets = 3
 		}), decoupledSupers, "validator_segregation"},
 		{"fc_committees_at_least_one", with(decoupledParams(), func(p *DrawParams) {
 			p.FCCommitteesPerSubnetPerSlot = 0
@@ -483,7 +483,7 @@ func TestGenerateErrors(t *testing.T) {
 			p.FCCommitteesPerSubnetPerSlot = 2
 		}), decoupledSupers, "validator_segregation"},
 		{"fc_committees_exclude_stagger", with(segregatedParams(), func(p *DrawParams) {
-			p.FCVoteStaggerBuckets, p.FCCommitteesPerSubnetPerSlot = 3, 2
+			p.FCAttestationStaggerBuckets, p.FCCommitteesPerSubnetPerSlot = 3, 2
 		}), decoupledSupers, "stagger"},
 	}
 	for _, tc := range cases {
@@ -732,9 +732,9 @@ func TestGenerateSegregationOffOmitsKeys(t *testing.T) {
 	}
 }
 
-func TestGenerateFCVoteBucketsDealtPerCell(t *testing.T) {
+func TestGenerateFCAttestationBucketsDealtPerCell(t *testing.T) {
 	p := with(segregatedParams(), func(p *DrawParams) {
-		p.V, p.NumSlots, p.FCVoteStaggerBuckets = 64, 6, 3
+		p.V, p.NumSlots, p.FCAttestationStaggerBuckets = 64, 6, 3
 	})
 	a := mustGenerate(t, p, decoupledSupers)
 	if !reflect.DeepEqual(a, mustGenerate(t, p, decoupledSupers)) {
@@ -742,11 +742,11 @@ func TestGenerateFCVoteBucketsDealtPerCell(t *testing.T) {
 	}
 	for _, sp := range a.Slots {
 		cells := a.ValidatorsPerRoundSubnet[sp.Slot%2]
-		if len(sp.FinalityVoteBuckets) != len(cells) {
+		if len(sp.FinalityAttestationBuckets) != len(cells) {
 			t.Fatalf("slot %d: %d bucket cells, want %d",
-				sp.Slot, len(sp.FinalityVoteBuckets), len(cells))
+				sp.Slot, len(sp.FinalityAttestationBuckets), len(cells))
 		}
-		for subnet, buckets := range sp.FinalityVoteBuckets {
+		for subnet, buckets := range sp.FinalityAttestationBuckets {
 			if len(buckets) != cells[subnet] {
 				t.Fatalf("slot %d subnet %d: %d positions, want %d",
 					sp.Slot, subnet, len(buckets), cells[subnet])
@@ -763,15 +763,16 @@ func TestGenerateFCVoteBucketsDealtPerCell(t *testing.T) {
 			}
 		}
 	}
-	if reflect.DeepEqual(a.Slots[0].FinalityVoteBuckets, a.Slots[2].FinalityVoteBuckets) {
+	if s0, s2 := a.Slots[0], a.Slots[2]; reflect.DeepEqual(s0.FinalityAttestationBuckets,
+		s2.FinalityAttestationBuckets) {
 		t.Fatal("same round, same deal; want a fresh deal per slot")
 	}
 }
 
-func TestGenerateFCVoteBucketsAbsentWithoutStagger(t *testing.T) {
+func TestGenerateFCAttestationBucketsAbsentWithoutStagger(t *testing.T) {
 	for _, s := range jsonSlots(t, mustGenerate(t, segregatedParams(), decoupledSupers)) {
-		if _, ok := s["finality_vote_buckets"]; ok {
-			t.Fatalf("slot %v: finality_vote_buckets without the stagger", s["slot"])
+		if _, ok := s["finality_attestation_buckets"]; ok {
+			t.Fatalf("slot %v: finality_attestation_buckets without the stagger", s["slot"])
 		}
 	}
 }
@@ -785,7 +786,7 @@ func TestGenerateFCCommitteesDraw(t *testing.T) {
 	}), decoupledSupers)
 	one := mustGenerate(t, base, decoupledSupers)
 	staggered := mustGenerate(t, with(base, func(p *DrawParams) {
-		p.FCVoteStaggerBuckets = 3
+		p.FCAttestationStaggerBuckets = 3
 	}), decoupledSupers)
 	for i, sp := range a.Slots {
 		if len(sp.FinalityAggregators) != 6 {
@@ -804,7 +805,8 @@ func TestGenerateFCCommitteesDraw(t *testing.T) {
 		if !reflect.DeepEqual(sp.FinalityAggregators[:2], one.Slots[i].FinalityAggregators) {
 			t.Fatalf("slot %d: first committees differ from the one-committee draw", i)
 		}
-		if !reflect.DeepEqual(sp.FinalityVoteBuckets, staggered.Slots[i].FinalityVoteBuckets) {
+		if want := staggered.Slots[i].FinalityAttestationBuckets; !reflect.DeepEqual(
+			sp.FinalityAttestationBuckets, want) {
 			t.Fatalf("slot %d: committee deal differs from the stagger deal", i)
 		}
 	}

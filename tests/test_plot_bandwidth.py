@@ -12,7 +12,7 @@ from analysis import to_parquet
 
 COL = "/eth2/00000000/data_column_sidecar_{}/ssz_snappy"
 AV = "/eth2/00000000/availability_vote/ssz_snappy"
-FV = "/eth2/00000000/finality_vote_5/ssz_snappy"
+FV = "/eth2/00000000/finality_attestation_5/ssz_snappy"
 EPOCH = datetime(2000, 1, 1, tzinfo=UTC)
 
 

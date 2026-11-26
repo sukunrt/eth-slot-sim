@@ -54,10 +54,10 @@ func (d *dialRecorder) after(runStart time.Time) []int {
 
 // decoupledFCAggAssignment builds an N-node decoupled assignment focused on the finality aggregate:
 // the given finality-subnet member partition + per-subnet aggregator VALIDATORS (sampled from the
-// whole set — their host node may well not be a member of the subnet they aggregate; drawn on
-// every finality boundary slot), V validators (uniform v%N; each votes on subnet v % fs_subnets,
-// which under the evens/odds partitions used here keeps every vote on its host's own subnet).
-// Node 0 proposes the (irrelevant) block.
+// whole set — their host node may well not be a member of the subnet they aggregate; drawn on every
+// finality boundary slot), V validators (uniform v%N; each attests on subnet v % fs_subnets, which
+// under the evens/odds partitions used here keeps every attestation on its host's own subnet). Node
+// 0 proposes the (irrelevant) block.
 func decoupledFCAggAssignment(n, v, k int, subnets, aggregators [][]int, numSlots int) *schedule.Assignment {
 	subnetOf := make([]int, v)
 	vps := make([]int, len(subnets))
@@ -139,13 +139,14 @@ func assertFinalityAggregateCoverage(t *testing.T, a *schedule.Assignment, rec *
 }
 
 // fs_aggregators per subnet each publish one distinct, population-scaled aggregate on the global
-// topic; each reaches N−1, and its size matches FinalityAggregateSize(validators_per_subnet[subnet])
-// — i.e. the aggregator sized it by its subnet's voting population. One aggregator per subnet is a
-// NON-member of the subnet it aggregates (vals 3 and 2 — hosts 3 and 2 sit on the opposite
-// partition), exercising the pre-join Subscribe path end-to-end. Measured on a settled finality
-// slot (1), so the aggregator's pre-join (at AC slot k−1+...) and cross-slot timer have run.
-// Publishes land at exactly finalitySlotStart(1) + fcAggFraction%·k·slotDur = runStart + 36s —
-// the deadline arithmetic, and the boundary-armed timer surviving the intervening endSlots.
+// topic; each reaches N−1, and its size matches
+// FinalityAggregateSize(validators_per_subnet[subnet]) — i.e. the aggregator sized it by its
+// subnet's attesting population. One aggregator per subnet is a NON-member of the subnet it
+// aggregates (vals 3 and 2 — hosts 3 and 2 sit on the opposite partition), exercising the pre-join
+// Subscribe path end-to-end. Measured on a settled finality slot (1), so the aggregator's pre-join
+// (at AC slot k−1+...) and cross-slot timer have run. Publishes land at exactly
+// finalitySlotStart(1) + fcAggFraction%·k·slotDur = runStart + 36s — the deadline arithmetic, and
+// the boundary-armed timer surviving the intervening endSlots.
 func TestDecoupledFinalityAggregateCoverageAndSize(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
@@ -154,7 +155,7 @@ func TestDecoupledFinalityAggregateCoverageAndSize(t *testing.T) {
 		a := decoupledFCAggAssignment(8, 8, 2,
 			[][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, [][]int{{0, 3}, {1, 2}}, 5)
 		rec, tr := metrics.NewRecorder(), &timeTracer{}
-		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
 			FinalitySlotAggregationFraction: 50}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, fanoutTracer{rec, tr}, 4, dc)
 
@@ -193,7 +194,7 @@ func TestDecoupledFinalityAggregateCoverageAndSize(t *testing.T) {
 			t.Fatalf("finality aggregate arrivals (fslot 1) = %d, want %d", got, want)
 		}
 
-		// Each aggregate is sized to its subnet's voting population: its wire bytes equal what
+		// Each aggregate is sized to its subnet's attesting population: its wire bytes equal what
 		// MakeFinalityAggregate produces for validators_per_subnet[subnet] (a wrong vps would differ).
 		mu.Lock()
 		defer mu.Unlock()
@@ -229,9 +230,9 @@ func TestDecoupledFinalityAggregateCoverageAndSize(t *testing.T) {
 }
 
 // A NON-member aggregator pre-joins the subnet it aggregates at the previous AC slot: it dials
-// extra members AND Subscribes the subnet's mesh (it generally has no connection to it at all),
-// so it holds the subnet's votes when its aggregate is due; a non-aggregator dials nothing during
-// the run. Subnets of 6 with peersP=4 guarantee at least one non-base subnet member to dial.
+// extra members AND Subscribes the subnet's mesh (it generally has no connection to it at all), so
+// it holds the subnet's attestations when its aggregate is due; a non-aggregator dials nothing
+// during the run. Subnets of 6 with peersP=4 guarantee at least one non-base subnet member to dial.
 func TestDecoupledFinalityAggregatePreJoin(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
@@ -242,7 +243,7 @@ func TestDecoupledFinalityAggregatePreJoin(t *testing.T) {
 		subnets := [][]int{{0, 2, 4, 6, 8, 10}, {1, 3, 5, 7, 9, 11}}
 		a := decoupledFCAggAssignment(12, 12, 2, subnets, [][]int{{1}, {2}}, 5)
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
 			FinalitySlotAggregationFraction: 50}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
 		recorders := make([]*dialRecorder, len(s.nodes))
@@ -254,7 +255,7 @@ func TestDecoupledFinalityAggregatePreJoin(t *testing.T) {
 		runStart := s.run(t, 5)
 
 		// Aggregator host 1 pre-joined extra subnet-0 members during the run; node 4 (a member
-		// of subnet 0, neither an aggregator nor a fan-out voter) dialed nothing during the run.
+		// of subnet 0, neither an aggregator nor a fan-out attester) dialed nothing during the run.
 		aggDials := recorders[1].after(runStart)
 		if len(aggDials) == 0 {
 			t.Fatal("aggregator 1 dialed no extra peers during the run — pre-join missing")
@@ -268,24 +269,26 @@ func TestDecoupledFinalityAggregatePreJoin(t *testing.T) {
 			t.Fatalf("non-aggregator 4 dialed %v during the run, want none", d)
 		}
 
-		// The pre-join Subscribe collected the subnet's votes: host 1 (NOT a member of subnet 0)
-		// received every subnet-0 vote of finality slot 1 — that's the aggregator's whole job.
+		// The pre-join Subscribe collected the subnet's attestations: host 1 (NOT a member of
+		// subnet 0) received every subnet-0 attestation of finality slot 1 — that's the
+		// aggregator's whole job.
 		got := map[int]bool{}
 		for _, ar := range rec.Arrivals() {
-			if ar.ID.Kind == node.KindFinalityVote && ar.ID.Slot == 1 && ar.ID.Subnet == 0 && ar.Node == 1 {
+			if ar.ID.Kind == node.KindFinalityAttestation && ar.ID.Slot == 1 && ar.ID.Subnet == 0 && ar.Node == 1 {
 				got[ar.ID.Attester] = true
 			}
 		}
 		for val, subnet := range a.FinalitySubnetOf {
 			if subnet == 0 && !got[val] {
-				t.Fatalf("aggregator host 1 missing subnet-0 vote of val %d (got %v)", val, keys(got))
+				t.Fatalf("aggregator host 1 missing subnet-0 attestation of val %d (got %v)",
+					val, keys(got))
 			}
 		}
 	})
 }
 
 // A plan that draws finality aggregators with no valid aggregation fraction would publish at
-// slot start and tear the pre-join down before the vote burst — the runner refuses to build.
+// slot start and tear the pre-join down before the attestation burst — the runner refuses to build.
 func TestFinalityAggregatorsWithoutFractionPanic(t *testing.T) {
 	defer func() {
 		if recover() == nil {
@@ -295,6 +298,6 @@ func TestFinalityAggregatorsWithoutFractionPanic(t *testing.T) {
 	a := decoupledFCAggAssignment(8, 8, 2,
 		[][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, [][]int{{0, 3}, {1, 2}}, 2)
 	dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2,
-		FCVoteOffset: time.Second} // FinalitySlotAggregationFraction unset
+		FCAttestationOffset: time.Second} // FinalitySlotAggregationFraction unset
 	buildDecoupledScenario(t, a, 4*time.Second, nil, metrics.NewRecorder(), 4, dc)
 }

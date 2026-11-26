@@ -138,7 +138,7 @@
           }
         ]
       ],
-      "finality_vote_buckets": [
+      "finality_attestation_buckets": [
         [
           10,
           9
@@ -278,7 +278,7 @@
           }
         ]
       ],
-      "finality_vote_buckets": [
+      "finality_attestation_buckets": [
         [
           6
         ],
@@ -420,7 +420,7 @@
           }
         ]
       ],
-      "finality_vote_buckets": [
+      "finality_attestation_buckets": [
         [
           10,
           9
@@ -560,7 +560,7 @@
           }
         ]
       ],
-      "finality_vote_buckets": [
+      "finality_attestation_buckets": [
         [
           3
         ],
@@ -800,12 +800,12 @@
       "fs_subnets": 3,
       "fs_aggregators": 2,
       "finality_slot_aggregation_fraction": 40,
-      "fc_vote_offset_ms": 1500,
+      "fc_attestation_offset_ms": 1500,
       "validator_segregation": true,
       "round_aggregation_fraction": 70,
-      "fc_vote_stagger": true,
-      "fc_vote_stagger_tail_ms": 1500,
-      "fc_vote_stagger_step_ms": 500,
+      "fc_attestation_stagger": true,
+      "fc_attestation_stagger_tail_ms": 1500,
+      "fc_attestation_stagger_step_ms": 500,
       "fc_committees_per_subnet_per_slot": 1
     },
     "epbs": {

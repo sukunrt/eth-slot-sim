@@ -1,9 +1,8 @@
-# dc-devnet-1 run 1 before partial attestations (2026-10-08 15:59-16:19 UTC).
-# 500 nodes placed by devnet region (devnet node N+1 is node N); nodes 1-200 are supernodes
-# with 200 validators, nodes 201-500 home nodes with 1. Home 50/50 Mbit, super 500/500.
-# 40,300 validators, 2 subnets, every node on both, 128 aggregators, aggregation 9s,
-# FFG votes in 7 one-second buckets (--decoupled-ffg-vote-spread), no blobs, 1 KiB payload,
-# 8 slots, GossipSub bandwidth log on.
+# dc-devnet-1 run 1 before partial attestations (2026-10-08 15:59-16:19 UTC). 500 nodes placed by
+# devnet region (devnet node N+1 is node N); nodes 1-200 are supernodes with 200 validators, nodes
+# 201-500 home nodes with 1. Home 50/50 Mbit, super 500/500. 40,300 validators, 2 subnets, every
+# node on both, 128 aggregators, aggregation 9s, Finality attestations in 7 one-second buckets
+# (--decoupled-ffg-vote-spread), no blobs, 1 KiB payload, 8 slots, GossipSub bandwidth log on.
 topology:
   num_nodes: 500
   degree: 70
@@ -1055,11 +1054,11 @@ decoupled_consensus:
   fs_subnets: 2
   fs_aggregators: 128
   validator_segregation: true
-  fc_vote_offset_ms: 0
+  fc_attestation_offset_ms: 0
   round_aggregation_fraction: 75
-  fc_vote_stagger: true
-  fc_vote_stagger_tail_ms: 2000
-  fc_vote_stagger_step_ms: 1000
+  fc_attestation_stagger: true
+  fc_attestation_stagger_tail_ms: 2000
+  fc_attestation_stagger_step_ms: 1000
 epbs:
   enabled: true
   consensus_block_size: 2048

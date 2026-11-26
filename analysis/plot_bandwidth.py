@@ -47,7 +47,7 @@ OTHER_TOPICS = "(other topics)"
 TOPIC_ORDER = (
     "data_column_sidecar_*", "execution_payload", "beacon_block", "consensus_block",
     "beacon_attestation_*", "availability_vote", "beacon_aggregate_and_proof",
-    "finality_vote_*", "finality_aggregate_and_proof", "sync_committee_*",
+    "finality_attestation_*", "finality_aggregate_and_proof", "sync_committee_*",
     "sync_committee_contribution_and_proof", "payload_attestation_message",
 )
 KIND_GROUPS = {

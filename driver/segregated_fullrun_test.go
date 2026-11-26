@@ -14,10 +14,10 @@ import (
 	"github.com/ethp2p/slot-sim/schedule"
 )
 
-// sizedSegregatedAssignment is sizedDecoupledAssignment's segregation twin (same box: N=16,
-// V=32, ac_vote_size=8, k=2, fs_subnets=2, fs_aggregators=2, num_columns=8, 5 slots), plus the
-// per-validator round draw (so AC slot s carries only round-(s%k) votes) and the aggregator draw
-// moved to EVERY slot. The test asserts the seed avoids the degenerate shapes (empty cells, no
+// sizedSegregatedAssignment is sizedDecoupledAssignment's segregation twin (same box: N=16, V=32,
+// ac_vote_size=8, k=2, fs_subnets=2, fs_aggregators=2, num_columns=8, 5 slots), plus the
+// per-validator round draw (so AC slot s carries only round-(s%k) attestations) and the aggregator
+// draw moved to EVERY slot. The test asserts the seed avoids the degenerate shapes (empty cells, no
 // foreign aggregator).
 func sizedSegregatedAssignment(seed uint64) *schedule.Assignment {
 	const n, v, acVoteSize, k, fsSubnets, fsAgg, numColumns, numSlots = 16, 32, 8, 2, 2, 2, 8, 5
@@ -34,7 +34,7 @@ func sizedSegregatedAssignment(seed uint64) *schedule.Assignment {
 	for i := range n {
 		subnets[i%fsSubnets] = append(subnets[i%fsSubnets], i)
 	}
-	// The two independent validator draws: voting subnet and round; vprs counts their cells.
+	// The two independent validator draws: attesting subnet and round; vprs counts their cells.
 	subnetOf := make([]int, v)
 	roundOf := make([]int, v)
 	vps := make([]int, fsSubnets)
@@ -42,10 +42,10 @@ func sizedSegregatedAssignment(seed uint64) *schedule.Assignment {
 	for r := range vprs {
 		vprs[r] = make([]int, fsSubnets)
 	}
-	voteRng := rand.New(rand.NewPCG(seed, 300))
+	attestationRng := rand.New(rand.NewPCG(seed, 300))
 	roundRng := rand.New(rand.NewPCG(seed, 400))
 	for val := range subnetOf {
-		subnetOf[val] = voteRng.IntN(fsSubnets)
+		subnetOf[val] = attestationRng.IntN(fsSubnets)
 		roundOf[val] = roundRng.IntN(k)
 		vps[subnetOf[val]]++
 		vprs[roundOf[val]][subnetOf[val]]++
@@ -86,11 +86,11 @@ func sizedSegregatedAssignment(seed uint64) *schedule.Assignment {
 	}
 }
 
-// A sized segregated run exercises the steady per-slot hum: the column-gated AC vote plus, EVERY
-// AC slot, a round's worth of finality votes and cell-scaled aggregates. Measured on fslot 1's
-// two rounds (AC slots 2 and 3, settled): full coverage per round, every validator votes exactly
-// once across the fslot, the round's votes reach its aggregators by the per-slot deadline, and
-// the aggregate flood closes within the slot's last third — the variant's headline question.
+// A sized segregated run exercises the steady per-slot hum: the column-gated AC vote plus, EVERY AC
+// slot, a round's worth of finality attestations and cell-scaled aggregates. Measured on fslot 1's
+// two rounds (AC slots 2 and 3, settled): full coverage per round, every validator attests exactly
+// once across the fslot, the round's attestations reach its aggregators by the per-slot deadline,
+// and the aggregate flood closes within the slot's last third — the variant's headline question.
 func TestSegregatedFullRunOutputs(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
@@ -120,7 +120,7 @@ func TestSegregatedFullRunOutputs(t *testing.T) {
 		}
 
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
 			ValidatorSegregation: true, RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
 
@@ -134,28 +134,30 @@ func TestSegregatedFullRunOutputs(t *testing.T) {
 
 		// FC: both rounds of finality slot 1 (AC slots 2 and 3, settled), full coverage each.
 		for _, slot := range []int{2, 3} {
-			assertRoundVoteCoverage(t, a, rec, slot)
+			assertRoundAttestationCoverage(t, a, rec, slot)
 			assertRoundAggregateCoverage(t, a, rec, slot)
 		}
 
-		// Across the fslot every validator's vote shows up in exactly its round's AC slot.
-		votedIn := map[int][]int{}
+		// Across the fslot every validator's attestation shows up in exactly its round's AC slot.
+		attestedIn := map[int][]int{}
 		for _, ar := range rec.Arrivals() {
-			if ar.ID.Kind != node.KindFinalityVote || (ar.ID.Slot != 2 && ar.ID.Slot != 3) {
+			if ar.ID.Kind != node.KindFinalityAttestation || (ar.ID.Slot != 2 && ar.ID.Slot != 3) {
 				continue
 			}
-			if !slices.Contains(votedIn[ar.ID.Attester], ar.ID.Slot) {
-				votedIn[ar.ID.Attester] = append(votedIn[ar.ID.Attester], ar.ID.Slot)
+			if !slices.Contains(attestedIn[ar.ID.Attester], ar.ID.Slot) {
+				attestedIn[ar.ID.Attester] = append(attestedIn[ar.ID.Attester], ar.ID.Slot)
 			}
 		}
 		for val, round := range a.FinalityRoundOf {
-			if want := []int{2 + round}; !slices.Equal(votedIn[val], want) {
-				t.Fatalf("val %d voted in slots %v over fslot 1, want exactly %v", val, votedIn[val], want)
+			if want := []int{2 + round}; !slices.Equal(attestedIn[val], want) {
+				t.Fatalf("val %d attested in slots %v over fslot 1, want exactly %v",
+					val, attestedIn[val], want)
 			}
 		}
 
-		// Coverage at the per-slot deadline: each round's votes reach ITS aggregator hosts within
-		// (round_aggregation_fraction − fc_vote_offset) = 8.04s − 1s of the vote.
+		// Coverage at the per-slot deadline: each round's attestations reach ITS aggregator hosts
+		// within (round_aggregation_fraction − fc_attestation_offset) = 8.04s − 1s of the
+		// attestation.
 		due := 67*12*time.Second/100 - time.Second
 		for _, slot := range []int{2, 3} {
 			for subnet, refs := range a.Slots[slot].FinalityAggregators {
@@ -190,7 +192,8 @@ func TestSegregatedFullRunOutputs(t *testing.T) {
 			slot int
 		}{
 			{"AC block", node.KindBlock, 2}, {"AC vote", node.KindACVote, 2},
-			{"round vote", node.KindFinalityVote, 2}, {"round aggregate", node.KindFinalityAggregate, 2},
+			{"round attestation", node.KindFinalityAttestation, 2},
+			{"round aggregate", node.KindFinalityAggregate, 2},
 		} {
 			var delays []time.Duration
 			for _, ar := range rec.Arrivals() {
@@ -217,8 +220,9 @@ func TestSegregatedRunDeterministic(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			a := sizedSegregatedAssignment(42)
 			rec := metrics.NewRecorder()
-			dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
-				ValidatorSegregation: true, RoundAggregationFraction: 67}
+			dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2,
+				FCAttestationOffset: time.Second, ValidatorSegregation: true,
+				RoundAggregationFraction: 67}
 			s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
 			s.run(t, 5)
 			for _, ar := range rec.Arrivals() {

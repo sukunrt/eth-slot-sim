@@ -1,4 +1,4 @@
-# Staggered FC votes: buckets at seconds 0..6 of the round (9s aggregation − 2s tail).
+# Staggered FC attestations: buckets at seconds 0..6 of the round (9s aggregation − 2s tail).
 # 100 nodes, 40,000 validators, 2 subnets x 1 committee of 2,500, aggregation 9s,
 # PTC due 9s, 10 KiB block, no blobs, 8 slots. Validator counts follow the Prysm Shadow
 # run n100-v40000-s2-c2-10k-noblobs-8slots; topology seed 43 gives 20 supernodes.
@@ -149,9 +149,9 @@ decoupled_consensus:
   fs_subnets: 2
   fs_aggregators: 64
   validator_segregation: true
-  fc_vote_stagger: true
-  fc_vote_stagger_tail_ms: 2000
-  fc_vote_stagger_step_ms: 1000
+  fc_attestation_stagger: true
+  fc_attestation_stagger_tail_ms: 2000
+  fc_attestation_stagger_step_ms: 1000
   round_aggregation_fraction: 75
 epbs:
   enabled: true

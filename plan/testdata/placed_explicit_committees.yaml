@@ -1,5 +1,5 @@
 # FC committees, against the Prysm Shadow run with --ffg-committees-per-subnet-per-slot=3:
-# committee i votes at i * 3s, its aggregators publish at (i + 1) * 3s, the last at the 9s
+# committee i attests at i * 3s, its aggregators publish at (i + 1) * 3s, the last at the 9s
 # aggregation deadline. Node placement (country, supernode) and
 # validator counts follow run-shadow-sim.py --nodes 50 --validators 10000
 # --supernode-fraction 0.2 --seed 1 (Prysm node N+1 is node N).
@@ -152,7 +152,7 @@ decoupled_consensus:
   fs_subnets: 2
   fs_aggregators: 64
   validator_segregation: true
-  fc_vote_offset_ms: 0
+  fc_attestation_offset_ms: 0
   round_aggregation_fraction: 75
   fc_committees_per_subnet_per_slot: 3
 epbs:

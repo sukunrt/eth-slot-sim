@@ -1,7 +1,7 @@
 topology: {num_nodes: 40, degree: 10, seed: 6, super_node_fraction: 0.25}
 attestation: {enabled: false, validators: 2000, transport: partial, partial: {publish_interval_ms: 30}}
 data_columns: {num_columns: 32}
-decoupled_consensus: {ac_vote_size: 100, ac_slots_per_finality_slot: 4, fs_subnets: 6, fs_aggregators: 3, validator_segregation: true, fc_vote_stagger: true}
+decoupled_consensus: {ac_vote_size: 100, ac_slots_per_finality_slot: 4, fs_subnets: 6, fs_aggregators: 3, validator_segregation: true, fc_attestation_stagger: true}
 epbs: {enabled: false}
 num_slots: 6
 seed: 17

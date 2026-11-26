@@ -14,7 +14,7 @@ attestation metric is the fraction that voted for the block. Stdlib only.
 
 Decoupled consensus (opt-in) adds three kinds: AC votes (kind=7, global topic, one per
 VRF-selected validator reaching every node but its publisher, carrying a voted-block bool);
-finality votes (kind=8, per finality-subnet, one per hosted validator reaching the other
+finality attestations (kind=8, per finality-subnet, one per hosted validator reaching the other
 subnet members); and finality aggregates (kind=9, global topic, one distinct aggregate per
 aggregator reaching every node but itself) — the AC/finality twins of aggregates/sync.
 
@@ -58,7 +58,7 @@ COLUMN_KIND = 4
 SYNC_MESSAGE_KIND = 5
 SYNC_CONTRIBUTION_KIND = 6
 AC_VOTE_KIND = 7
-FINALITY_VOTE_KIND = 8
+FINALITY_ATTESTATION_KIND = 8
 FINALITY_AGGREGATE_KIND = 9
 CONSENSUS_BLOCK_KIND = 10
 EXECUTION_PAYLOAD_KIND = 11
@@ -701,16 +701,16 @@ def analyze_ptc_votes_csv(path: Path, schedule_data: dict) -> AttestResult:
 def _finality_receivers(
     schedule_data: dict,
 ) -> tuple[Callable[[int, int], set[int]], Callable[[int, int], set[int]]]:
-    """(required, allowed) receiver sets of a vote keyed by (round key, subnet) — the round key
-    is the finality slot in base mode, the AC slot under segregation (finality_round_of present).
-    required = the subnet's stable members ∪ that round's aggregator HOST nodes: the hosts are
-    subscribed from the pre-join through the aggregation deadline, and collecting the round's
-    votes is their whole job — REQUIRED receivers, not leaks. Under segregation `allowed` also
-    includes the NEXT slot's aggregator hosts: they pre-join at the start of slot s (for s+1),
-    BEFORE slot s's votes publish, so they hear the round's tail by construction — legitimate
-    receivers, but not required (their mesh may still be forming). With FC committees the hosts
-    of every committee c on the subnet (c % S) count: each holds the subnet until the deadline.
-    (The publisher is excluded by the callers, which know each vote's host.)"""
+    """(required, allowed) receiver sets of an attestation keyed by (round key, subnet) — the round
+    key is the finality slot in base mode, the AC slot under segregation (finality_round_of
+    present). required = the subnet's stable members ∪ that round's aggregator HOST nodes: the hosts
+    are subscribed from the pre-join through the aggregation deadline, and collecting the round's
+    attestations is their whole job — REQUIRED receivers, not leaks. Under segregation `allowed`
+    also includes the NEXT slot's aggregator hosts: they pre-join at the start of slot s (for s+1),
+    BEFORE slot s's attestations publish, so they hear the round's tail by construction — legitimate
+    receivers, but not required (their mesh may still be forming). With FC committees the hosts of
+    every committee c on the subnet (c % S) count: each holds the subnet until the deadline. (The
+    publisher is excluded by the callers, which know each attestation's host.)"""
     members = {i: set(m) for i, m in enumerate(schedule_data["finality_subscribers"])}
     subnets = len(schedule_data["finality_subscribers"])
     k = schedule_data["params"]["ac_slots_per_finality_slot"]
@@ -735,28 +735,29 @@ def _finality_receivers(
     return required, allowed
 
 
-def analyze_finality_votes(
+def analyze_finality_attestations(
     pubs: dict[PubKey, tuple[int, bool]],
     arrs: list[Arrival],
     schedule_data: dict,
 ) -> SyncMessageResult:
-    """Cross-check finality-vote arrivals (Shadow slog) against the expected receiver sets: each
-    validator's vote reaches the required receivers (_finality_receivers) \\ {host} — no missing,
-    leaked (beyond the allowed set), or dup. The validator is the attester field and the host is
-    the origin (which it's excluded from), like an attestation; the slot field carries the
+    """Cross-check finality-attestation arrivals (Shadow slog) against the expected receiver sets:
+    each validator's attestation reaches the required receivers (_finality_receivers) \\ {host} — no
+    missing, leaked (beyond the allowed set), or dup. The validator is the attester field and the
+    host is the origin (which it's excluded from), like an attestation; the slot field carries the
     finality slot (base) or the AC slot (segregation — the expected sets derive from the actual
     publishes, so the round filter is implicit). Dissemination-only (no voted bool)."""
     required, allowed = _finality_receivers(schedule_data)
-    fv_pubs = {(s, sub, a, o): t for (k, s, sub, a, o), (t, _v) in pubs.items() if k == FINALITY_VOTE_KIND}
-    fv_arrs = [(n, s, sub, a, o, t) for (n, k, s, sub, a, o, t) in arrs if k == FINALITY_VOTE_KIND]
+    kind = FINALITY_ATTESTATION_KIND
+    fatt_pubs = {(s, sub, a, o): t for (k, s, sub, a, o), (t, _v) in pubs.items() if k == kind}
+    fatt_arrs = [(n, s, sub, a, o, t) for (n, k, s, sub, a, o, t) in arrs if k == kind]
 
     # Arrivals at allowed-but-not-required receivers are real receipts but outside the strict
     # got==want contract — dropped from the accounting (not leaks, not counted); beyond the
     # allowed set is a leak.
     leaked = sorted(
-        (n, s, sub, a) for n, s, sub, a, _o, _t in fv_arrs if n not in allowed(s, sub)
+        (n, s, sub, a) for n, s, sub, a, _o, _t in fatt_arrs if n not in allowed(s, sub)
     )
-    strict = [(n, s, sub, a, o, t) for n, s, sub, a, o, t in fv_arrs if n in required(s, sub)]
+    strict = [(n, s, sub, a, o, t) for n, s, sub, a, o, t in fatt_arrs if n in required(s, sub)]
 
     counts = Counter((n, s, sub, a, o) for n, s, sub, a, o, _ in strict)
     received = set(counts)
@@ -764,7 +765,7 @@ def analyze_finality_votes(
 
     missing: list[tuple[int, int, int, int]] = []
     expected = 0
-    for slot, subnet, val, host in fv_pubs:
+    for slot, subnet, val, host in fatt_pubs:
         for node in required(slot, subnet):
             if node == host:
                 continue
@@ -774,21 +775,22 @@ def analyze_finality_votes(
     missing.sort()
 
     delays_ms = sorted(
-        (t - fv_pubs[(s, sub, a, o)]) / 1e6 for n, s, sub, a, o, t in strict if (s, sub, a, o) in fv_pubs
+        (t - fatt_pubs[(s, sub, a, o)]) / 1e6
+        for n, s, sub, a, o, t in strict if (s, sub, a, o) in fatt_pubs
     )
     return SyncMessageResult(
-        len(strict), expected, missing, leaked, duplicates, delays_ms, 0.0, len(fv_pubs)
+        len(strict), expected, missing, leaked, duplicates, delays_ms, 0.0, len(fatt_pubs)
     )
 
 
-def _finality_votes(schedule_data: dict) -> list[tuple[int, int, int]]:
-    """The (subnet, val, host) of every potential vote, on ITS validator's drawn subnet
+def _finality_attestations(schedule_data: dict) -> list[tuple[int, int, int]]:
+    """The (subnet, val, host) of every potential attestation, on ITS validator's drawn subnet
     (finality_subnet_of — subnets partition the validator set, so a host publishes wherever its
     keys landed, fanning out beyond its own membership). One per validator per finality slot in
     base mode; under segregation the caller filters to the round's validators per AC slot. A
     validator's host comes from validator_counts when present (the Dist seam: node i hosts the
     contiguous ids [Σ counts[:i], Σ counts[:i+1])), else uniform V→N (val % N == host) — the
-    same duties FinalityVoteDuties produces."""
+    same duties FinalityAttestationDuties produces."""
     n = schedule_data["params"]["n"]
     subnet_of = schedule_data["finality_subnet_of"]
     counts = schedule_data.get("validator_counts")
@@ -801,19 +803,20 @@ def _finality_votes(schedule_data: dict) -> list[tuple[int, int, int]]:
     return [(subnet, val, host_of[val]) for val, subnet in enumerate(subnet_of)]
 
 
-def analyze_finality_votes_csv(path: Path, schedule_data: dict) -> SyncMessageResult:
-    """Finality-vote coverage for the simnet backend. Keyed by (slot=round key, subnet,
-    attester=val) with no origin column; a vote's host (publisher, excluded from its coverage)
-    comes from _finality_votes (validator_counts when present, else val % N). Expected receivers
-    come from _finality_receivers (stable members ∪ the round's aggregator hosts). Base: every
-    validator publishes once per finality slot. Segregated: the expected voters of AC slot s are
-    the round-(s % k) validators, one slot per fslot each; allowed-but-not-required arrivals
-    (the next round's pre-joined aggregator hosts) are dropped from the strict accounting."""
-    votes = _finality_votes(schedule_data)
+def analyze_finality_attestations_csv(path: Path, schedule_data: dict) -> SyncMessageResult:
+    """Finality-attestation coverage for the simnet backend. Keyed by (slot=round key, subnet,
+    attester=val) with no origin column; an attestation's host (publisher, excluded from its
+    coverage) comes from _finality_attestations (validator_counts when present, else val % N).
+    Expected receivers come from _finality_receivers (stable members ∪ the round's aggregator
+    hosts). Base: every validator publishes once per finality slot. Segregated: the expected
+    attesters of AC slot s are the round-(s % k) validators, one slot per fslot each;
+    allowed-but-not-required arrivals (the next round's pre-joined aggregator hosts) are dropped
+    from the strict accounting."""
+    attestations = _finality_attestations(schedule_data)
     required, allowed = _finality_receivers(schedule_data)
     k = schedule_data["params"]["ac_slots_per_finality_slot"]
     rounds = schedule_data.get("finality_round_of")
-    if rounds is None:  # base: one vote burst per finality slot, keyed by it
+    if rounds is None:  # base: one attestation burst per finality slot, keyed by it
         keys = sorted({sp["slot"] // k for sp in schedule_data["slots"]})
     else:  # segregated: every AC slot is a round, keyed by the AC slot itself
         keys = [sp["slot"] for sp in schedule_data["slots"]]
@@ -824,7 +827,7 @@ def analyze_finality_votes_csv(path: Path, schedule_data: dict) -> SyncMessageRe
     leaked: list[tuple[int, int, int, int]] = []
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
-            if int(r.get("kind", BLOCK_KIND)) != FINALITY_VOTE_KIND:
+            if int(r.get("kind", BLOCK_KIND)) != FINALITY_ATTESTATION_KIND:
                 continue
             slot, subnet, val = int(r["slot"]), int(r["subnet"]), int(r["attester"])
             node = int(r["node"])
@@ -841,7 +844,7 @@ def analyze_finality_votes_csv(path: Path, schedule_data: dict) -> SyncMessageRe
     expected = 0
     published = 0
     for key in keys:
-        for subnet, val, host in votes:
+        for subnet, val, host in attestations:
             if rounds is not None and rounds[val] != key % k:
                 continue  # not this round's validator
             published += 1
@@ -872,7 +875,7 @@ def _finality_committee_of(schedule_data: dict) -> Callable[[int, int, int], int
     for val, subnet in enumerate(schedule_data["finality_subnet_of"]):
         rank.append(sizes[(subnet, rounds[val])])
         sizes[(subnet, rounds[val])] += 1
-    buckets = {sp["slot"]: sp["finality_vote_buckets"] for sp in schedule_data["slots"]}
+    buckets = {sp["slot"]: sp["finality_attestation_buckets"] for sp in schedule_data["slots"]}
     return lambda key, subnet, val: buckets[key][subnet][rank[val]] * subnets + subnet
 
 
@@ -900,23 +903,23 @@ def _finality_aggregate_published(schedule_data: dict) -> tuple[set[tuple[int, i
 def finality_coverage_at_deadline(
     pubs: dict[PubKey, tuple[int, bool]], arrs: list[Arrival], schedule_data: dict
 ) -> dict[tuple[int, int], float]:
-    """Per (round key, committee): the fraction of the committee's published votes that reached
-    its aggregator HOSTS by the aggregation deadline — "how much of the round's vote does
-    each aggregate capture?", the Python twin of the Go Recorder's FinalityCoverageAtDeadline
+    """Per (round key, committee): the fraction of the committee's published attestations that
+    reached its aggregator HOSTS by the aggregation deadline — "how many of the round's attestations
+    does each aggregate capture?", the Python twin of the Go Recorder's FinalityCoverageAtDeadline
     (a headline metric, NOT an invariant: a late tail lowers it without being a failure). The
-    deadline is observed, not configured: each host's own FinalityAggregate publish instant
-    (all of a committee's aggregates publish at one fixed instant by construction). A vote is
-    not expected back at its own publisher; (key, committee) cells whose hosts published no
-    aggregate are skipped (no deadline to measure against). Keys are finality slots in base
-    mode, AC slots under segregation — whatever rides the slot field. A vote's committee is
-    i·S + subnet, i = finality_vote_buckets at its cell rank (the ascending-validator rank of
+    deadline is observed, not configured: each host's own FinalityAggregate publish instant (all of
+    a committee's aggregates publish at one fixed instant by construction). An attestation is not
+    expected back at its own publisher; (key, committee) cells whose hosts published no aggregate
+    are skipped (no deadline to measure against). Keys are finality slots in base mode, AC slots
+    under segregation — whatever rides the slot field. An attestation's committee is i·S + subnet, i
+    = finality_attestation_buckets at its cell rank (the ascending-validator rank of
     schedule/position.go); it is the subnet with one committee per subnet. Shadow-slog only: the
     simnet CSV carries per-message delays, not the absolute instants this comparison needs."""
     agg_pub_t = {(s, sub, a): t for (k, s, sub, a, _o), (t, _v) in pubs.items()
                  if k == FINALITY_AGGREGATE_KIND}
     first_arr: dict[tuple[int, int, int, int, int], int] = {}
     for n, k, s, sub, a, o, t in arrs:
-        if k != FINALITY_VOTE_KIND:
+        if k != FINALITY_ATTESTATION_KIND:
             continue
         key = (n, s, sub, a, o)
         if key not in first_arr or t < first_arr[key]:
@@ -929,7 +932,7 @@ def finality_coverage_at_deadline(
     total: Counter = Counter()
     covered: Counter = Counter()
     for (k, s, sub, val, origin), (_t, _v) in pubs.items():
-        if k != FINALITY_VOTE_KIND:
+        if k != FINALITY_ATTESTATION_KIND:
             continue
         c = committee_of(s, sub, val)
         for host in hosts.get((s, c), ()):
@@ -953,7 +956,7 @@ def _print_coverage_at_deadline(
     for (slot, cell), frac in sorted(cov.items()):
         by_slot.setdefault(str(slot), {})[str(cell)] = round(frac, 4)
     kinds["finality_attestations"]["coverage_at_deadline"] = by_slot
-    print(f"  vote coverage at the aggregation deadline (per slot/{label}):")
+    print(f"  attestation coverage at the aggregation deadline (per slot/{label}):")
     for slot, cells in by_slot.items():
         line = "  ".join(f"{label} {c}: {f:.3f}" for c, f in cells.items())
         print(f"    slot {slot}: {line}")
@@ -1340,11 +1343,11 @@ def build_report(run_dir: Path) -> dict:
                     voted=("fraction_voted_block", avres.fraction_voted_block),
                 )
 
-            fvres = analyze_finality_votes(pubs, arrs, schedule_data)
-            ok = ok and fvres.ok
+            fattres = analyze_finality_attestations(pubs, arrs, schedule_data)
+            ok = ok and fattres.ok
             kinds["finality_attestations"] = _kind_report(
                 "finality attestation", "finality attestations",
-                fvres, pubs, arrs, FINALITY_VOTE_KIND,
+                fattres, pubs, arrs, FINALITY_ATTESTATION_KIND,
             )
 
             # Boundary slots in base mode, every slot under segregation — either way the

@@ -145,16 +145,16 @@ type DecoupledConsensus struct {
 	FinalitySlotAggregationFraction int `json:"finality_slot_aggregation_fraction"`
 	// Offset into the finality slot (segregated: the AC slot); ignored under the stagger and
 	// FC committees.
-	FCVoteOffsetMs           int  `json:"fc_vote_offset_ms"`
+	FCAttestationOffsetMs    int  `json:"fc_attestation_offset_ms"`
 	ValidatorSegregation     bool `json:"validator_segregation"`
 	RoundAggregationFraction int  `json:"round_aggregation_fraction"`
-	// Segregated only: each validator votes at round start + b·step, its bucket b drawn per
+	// Segregated only: each validator attests at round start + b·step, its bucket b drawn per
 	// round, the buckets filling [0, aggregation deadline − tail).
-	FCVoteStagger       bool `json:"fc_vote_stagger"`
-	FCVoteStaggerTailMs int  `json:"fc_vote_stagger_tail_ms"`
-	FCVoteStaggerStepMs int  `json:"fc_vote_stagger_step_ms"`
+	FCAttestationStagger       bool `json:"fc_attestation_stagger"`
+	FCAttestationStaggerTailMs int  `json:"fc_attestation_stagger_tail_ms"`
+	FCAttestationStaggerStepMs int  `json:"fc_attestation_stagger_step_ms"`
 	// Segregated only: X > 1 deals each (subnet, round) cell into X committees; committee i
-	// votes at floor(i·D/X) ms and aggregates at floor((i+1)·D/X) ms, D the aggregation
+	// attests at floor(i·D/X) ms and aggregates at floor((i+1)·D/X) ms, D the aggregation
 	// deadline.
 	FCCommitteesPerSubnetPerSlot int `json:"fc_committees_per_subnet_per_slot"`
 }
@@ -248,9 +248,9 @@ func DefaultSync() Sync {
 func DefaultDecoupledConsensus() DecoupledConsensus {
 	return DecoupledConsensus{
 		Enabled: true, AcVoteSize: 512, AcSlotsPerFinalitySlot: 10, FsSubnets: 40,
-		FsAggregators: 16, FinalitySlotAggregationFraction: 50, FCVoteOffsetMs: 1000,
-		RoundAggregationFraction: 67, FCVoteStaggerTailMs: 2000, FCVoteStaggerStepMs: 1000,
-		FCCommitteesPerSubnetPerSlot: 1,
+		FsAggregators: 16, FinalitySlotAggregationFraction: 50, FCAttestationOffsetMs: 1000,
+		RoundAggregationFraction: 67, FCAttestationStaggerTailMs: 2000,
+		FCAttestationStaggerStepMs: 1000, FCCommitteesPerSubnetPerSlot: 1,
 	}
 }
 
@@ -366,16 +366,17 @@ func (c *Config) Notes() []string {
 			"validator_distribution=%s: V is emergent — attestation.validators ignored", vd.Type))
 	}
 	dc := c.DecoupledConsensus
-	if c.DecoupledOn() && c.set["decoupled_consensus.fc_vote_offset_ms"] && dc.FCVoteOffsetMs != 0 {
+	if c.DecoupledOn() && c.set["decoupled_consensus.fc_attestation_offset_ms"] &&
+		dc.FCAttestationOffsetMs != 0 {
 		mode := ""
-		if dc.FCVoteStagger {
-			mode = "fc_vote_stagger"
+		if dc.FCAttestationStagger {
+			mode = "fc_attestation_stagger"
 		}
 		if dc.FCCommitteesPerSubnetPerSlot > 1 {
 			mode = "fc_committees_per_subnet_per_slot"
 		}
 		if mode != "" {
-			notes = append(notes, fmt.Sprintf("%s: fc_vote_offset_ms (%d) ignored", mode, dc.FCVoteOffsetMs))
+			notes = append(notes, fmt.Sprintf("%s: fc_attestation_offset_ms (%d) ignored", mode, dc.FCAttestationOffsetMs))
 		}
 	}
 	return notes
@@ -428,15 +429,15 @@ func (c *Config) FinalityAggregationDueMs() int {
 	return dc.FinalitySlotAggregationFraction * dc.AcSlotsPerFinalitySlot * slotMs / 100
 }
 
-// FCVoteStaggerBuckets is ceil((deadline − tail) / step): bucket b votes at b·step and the
+// FCAttestationStaggerBuckets is ceil((deadline − tail) / step): bucket b attests at b·step and the
 // last bucket stays before deadline − tail. 0 when the stagger is off.
-func (c *Config) FCVoteStaggerBuckets() int {
-	if !c.DecoupledOn() || !c.DecoupledConsensus.FCVoteStagger {
+func (c *Config) FCAttestationStaggerBuckets() int {
+	if !c.DecoupledOn() || !c.DecoupledConsensus.FCAttestationStagger {
 		return 0
 	}
 	dc := c.DecoupledConsensus
-	window := c.FinalityAggregationDueMs() - dc.FCVoteStaggerTailMs
-	return (window + dc.FCVoteStaggerStepMs - 1) / dc.FCVoteStaggerStepMs
+	window := c.FinalityAggregationDueMs() - dc.FCAttestationStaggerTailMs
+	return (window + dc.FCAttestationStaggerStepMs - 1) / dc.FCAttestationStaggerStepMs
 }
 
 func (c *Config) Validate() error {
@@ -572,26 +573,26 @@ func (c *Config) checkDecoupled() error {
 		if !dc.ValidatorSegregation {
 			return fmt.Errorf("%s > 1 needs validator_segregation", knob)
 		}
-		if dc.FCVoteStagger {
-			return fmt.Errorf("%s > 1 excludes fc_vote_stagger", knob)
+		if dc.FCAttestationStagger {
+			return fmt.Errorf("%s > 1 excludes fc_attestation_stagger", knob)
 		}
 		if x > aggMs {
 			return fmt.Errorf("%s (%d) > the aggregation deadline (%d ms)", knob, x, aggMs)
 		}
-	case dc.FCVoteStagger:
+	case dc.FCAttestationStagger:
 		if !dc.ValidatorSegregation {
-			return errors.New("fc_vote_stagger requires validator_segregation")
+			return errors.New("fc_attestation_stagger requires validator_segregation")
 		}
-		if dc.FCVoteStaggerStepMs <= 0 {
-			return errors.New("fc_vote_stagger_step_ms must be > 0")
+		if dc.FCAttestationStaggerStepMs <= 0 {
+			return errors.New("fc_attestation_stagger_step_ms must be > 0")
 		}
-		if dc.FCVoteStaggerTailMs < 0 || dc.FCVoteStaggerTailMs >= aggMs {
-			return fmt.Errorf("fc_vote_stagger_tail_ms (%d) must be in [0, the aggregation "+
-				"deadline (%d ms))", dc.FCVoteStaggerTailMs, aggMs)
+		if dc.FCAttestationStaggerTailMs < 0 || dc.FCAttestationStaggerTailMs >= aggMs {
+			return fmt.Errorf("fc_attestation_stagger_tail_ms (%d) must be in [0, the aggregation "+
+				"deadline (%d ms))", dc.FCAttestationStaggerTailMs, aggMs)
 		}
-	case dc.FCVoteOffsetMs >= aggMs:
-		return fmt.Errorf("fc_vote_offset_ms (%d) must be < the aggregation deadline (%d ms)",
-			dc.FCVoteOffsetMs, aggMs)
+	case dc.FCAttestationOffsetMs >= aggMs:
+		return fmt.Errorf("fc_attestation_offset_ms (%d) must be < the aggregation deadline "+
+			"(%d ms)", dc.FCAttestationOffsetMs, aggMs)
 	}
 	return nil
 }

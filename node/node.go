@@ -33,18 +33,18 @@ const defaultBatchWindow = 50 * time.Millisecond
 type Kind int
 
 const (
-	KindBlock             Kind = 1
-	KindAttestation       Kind = 2
-	KindAggregate         Kind = 3
-	KindColumn            Kind = 4
-	KindSyncMessage       Kind = 5
-	KindSyncContribution  Kind = 6
-	KindACVote            Kind = 7
-	KindFinalityVote      Kind = 8
-	KindFinalityAggregate Kind = 9
-	KindConsensusBlock    Kind = 10
-	KindExecutionPayload  Kind = 11
-	KindPTCVote           Kind = 12
+	KindBlock               Kind = 1
+	KindAttestation         Kind = 2
+	KindAggregate           Kind = 3
+	KindColumn              Kind = 4
+	KindSyncMessage         Kind = 5
+	KindSyncContribution    Kind = 6
+	KindACVote              Kind = 7
+	KindFinalityAttestation Kind = 8
+	KindFinalityAggregate   Kind = 9
+	KindConsensusBlock      Kind = 10
+	KindExecutionPayload    Kind = 11
+	KindPTCVote             Kind = 12
 )
 
 // Received is the node's outward hand-off for one decoded message: the node
@@ -86,7 +86,7 @@ type Node struct {
 	DataColumnsVerifyService     func() time.Duration
 	DataColumnsVerifyParallelism int
 
-	// Partial switches the attestation-class floods (standard attestations + finality votes)
+	// Partial switches the attestation-class floods (standard attestations + finality attestations)
 	// to the gossipsub partial-messages transport. Nil ⇒ classic.
 	// Set before Start; the Resolver before JoinTopics.
 	Partial *PartialOpts
@@ -152,13 +152,13 @@ func (n *Node) Start(ctx context.Context) error {
 		pubsub.WithNoAuthor(),
 		// 20k: per-peer, drop-on-overflow. At the burst instant a multi-key supernode
 		// pushes its own fan-out burst PLUS the whole re-forwarded flood through each
-		// peer queue; at 10k the n2000 run lost 55 votes at their publisher (every copy
-		// of a vote hit a full queue — contiguous validator-id runs at big hosts). The
+		// peer queue; at 10k the n2000 run lost 55 attestations at their publisher (every copy
+		// of an attestation hit a full queue — contiguous validator-id runs at big hosts). The
 		// wire models bandwidth; queues should buffer, not silently drop.
 		pubsub.WithPeerOutboundQueueSize(20000),
 		// 20k: the inbound validate queue is ONE global queue per node, and aggregator
 		// hosts subscribe several finality subnets at once — at 4096, k simultaneous
-		// ~10k-vote bursts dropped 11% of finality attestations in the n500 run, hitting
+		// ~10k-attestation bursts dropped 11% of finality attestations in the n500 run, hitting
 		// the multi-subnet aggregator hosts hardest. 20k holds ~2 full subnet bursts.
 		pubsub.WithValidateQueueSize(20000),
 		// 50k: the throttle caps CONCURRENT validations and silently drops past it; our

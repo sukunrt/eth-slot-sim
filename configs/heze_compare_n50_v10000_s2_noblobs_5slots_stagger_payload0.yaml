@@ -1,4 +1,4 @@
-# Staggered FC votes, against the Prysm Shadow run with --ffg-vote-spread: buckets at seconds
+# Staggered FC attestations, against the Prysm Shadow run with --ffg-vote-spread: buckets at seconds
 # 0..6 of the slot (9s aggregation - 2s tail). Node placement (country, supernode) and
 # validator counts follow run-shadow-sim.py --nodes 50 --validators 10000
 # --supernode-fraction 0.2 --seed 1 (Prysm node N+1 is node N).
@@ -152,11 +152,11 @@ decoupled_consensus:
   fs_subnets: 2
   fs_aggregators: 64
   validator_segregation: true
-  fc_vote_offset_ms: 0
+  fc_attestation_offset_ms: 0
   round_aggregation_fraction: 75
-  fc_vote_stagger: true
-  fc_vote_stagger_tail_ms: 2000
-  fc_vote_stagger_step_ms: 1000
+  fc_attestation_stagger: true
+  fc_attestation_stagger_tail_ms: 2000
+  fc_attestation_stagger_step_ms: 1000
 epbs:
   enabled: true
   consensus_block_size: 2048

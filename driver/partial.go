@@ -9,10 +9,10 @@ import (
 	"github.com/ethp2p/slot-sim/validator"
 )
 
-// PartialParams switches the attestation-class floods (standard attestations + finality votes
-// when decoupled) to the partial-message transport; nil ⇒
-// classic. It is a transport, not a phase: it requires the attestation phase or decoupled
-// consensus to be on. Zero fields take the spec defaults.
+// PartialParams switches the attestation-class floods (standard attestations + finality
+// attestations when decoupled) to the partial-message transport; nil ⇒ classic. It is a transport,
+// not a phase: it requires the attestation phase or decoupled consensus to be on. Zero fields take
+// the spec defaults.
 type PartialParams struct {
 	PublishInterval        time.Duration // tick period; 0 ⇒ 20ms
 	MaxPeersPerAttestation int           // per-position forward cap; 0 ⇒ 2·D
@@ -51,7 +51,7 @@ func (r partialResolver) CommitteeSize(kind node.Kind, subnet, group int) int {
 	switch kind {
 	case node.KindAttestation:
 		return len(r.committee(subnet, group))
-	case node.KindFinalityVote:
+	case node.KindFinalityAttestation:
 		return r.a.FinalityCellSize(subnet, group)
 	}
 	return 0
@@ -65,7 +65,7 @@ func (r partialResolver) Identity(kind node.Kind, subnet, group, position int) (
 				return ref.Val, ref.Node
 			}
 		}
-	case node.KindFinalityVote:
+	case node.KindFinalityAttestation:
 		if v := r.a.FinalityValAt(subnet, group, position); v >= 0 {
 			return v, r.a.HostOf(v)
 		}

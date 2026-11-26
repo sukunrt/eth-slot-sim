@@ -55,7 +55,7 @@ func assertKindCDFs(t *testing.T, rec *metrics.Recorder, slot int, kinds map[str
 
 // The decoupled full run under ePBS: the sized assignment plus a 2-member PTC draw. All floods
 // run together — consensus block, payload + columns, the AC vote (gating on the consensus
-// block alone), finality votes/aggregates on the finality clock, and the PTC vote (payload
+// block alone), finality attestations/aggregates on the finality clock, and the PTC vote (payload
 // + full custody land well before the 9s deadline, so every member votes present).
 // Race-skipped (the flood overflows TSan's epoch).
 func TestEPBSDecoupledFullRunOutputs(t *testing.T) {
@@ -65,7 +65,7 @@ func TestEPBSDecoupledFullRunOutputs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := withPTCDraw(sizedDecoupledAssignment(42), 2, 42)
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
 			FinalitySlotAggregationFraction: 50}
 		s := buildScenarioWith(t, a, 4*time.Second, nil, rec, 6, false, false, dc, nil, epbsParams())
 
@@ -78,7 +78,7 @@ func TestEPBSDecoupledFullRunOutputs(t *testing.T) {
 			t.Fatalf("FractionVotedACVote(1) = %v, want 1.0 (consensus-block-only gate)", got)
 		}
 
-		assertFinalityVoteCoverage(t, a, rec, 1)
+		assertFinalityAttestationCoverage(t, a, rec, 1)
 		assertFinalityAggregateCoverage(t, a, rec, 1)
 
 		assertPTCVoteCoverage(t, a, rec, 1)
@@ -89,8 +89,9 @@ func TestEPBSDecoupledFullRunOutputs(t *testing.T) {
 		assertKindCDFs(t, rec, 1, map[string]node.Kind{
 			"consensus block": node.KindConsensusBlock, "payload": node.KindExecutionPayload,
 			"column": node.KindColumn, "AC vote": node.KindACVote,
-			"FC vote": node.KindFinalityVote, "FC aggregate": node.KindFinalityAggregate,
-			"PTC vote": node.KindPTCVote,
+			"FC attestation": node.KindFinalityAttestation,
+			"FC aggregate":   node.KindFinalityAggregate,
+			"PTC vote":       node.KindPTCVote,
 		})
 	})
 }

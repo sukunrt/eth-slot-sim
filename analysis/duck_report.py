@@ -403,13 +403,13 @@ def _ptc_votes(con, schedule_data: dict) -> tuple[dict, bool]:
     )
 
 
-def _finality_votes(con, schedule_data: dict) -> tuple[dict, bool]:
-    """analyze_finality_votes in SQL. The required/allowed receiver rules stay in
+def _finality_attestations(con, schedule_data: dict) -> tuple[dict, bool]:
+    """analyze_finality_attestations in SQL. The required/allowed receiver rules stay in
     check_arrivals._finality_receivers — only their evaluation over events moves here.
     Arrivals at allowed-but-not-required receivers are outside the strict accounting
     (not counted, not leaks); the headline CDF is over strict arrivals but the per-slot
     view (delay_details) is over ALL arrivals, exactly as in the reference."""
-    kind = ca.FINALITY_VOTE_KIND
+    kind = ca.FINALITY_ATTESTATION_KIND
     required, allowed = ca._finality_receivers(schedule_data)
     pairs = con.execute(
         f"SELECT DISTINCT slot, subnet FROM arrivals WHERE kind = {kind} "
@@ -417,15 +417,15 @@ def _finality_votes(con, schedule_data: dict) -> tuple[dict, bool]:
     ).fetchall()
     req_rows = [(s, sub, nd) for s, sub in pairs for nd in required(s, sub)]
     alw_rows = [(s, sub, nd) for s, sub in pairs for nd in allowed(s, sub)]
-    _insert(con, "fv_req", "slot BIGINT, subnet BIGINT, node BIGINT", req_rows)
-    _insert(con, "fv_alw", "slot BIGINT, subnet BIGINT, node BIGINT", alw_rows)
+    _insert(con, "fatt_req", "slot BIGINT, subnet BIGINT, node BIGINT", req_rows)
+    _insert(con, "fatt_alw", "slot BIGINT, subnet BIGINT, node BIGINT", alw_rows)
     con.execute(
-        f"CREATE OR REPLACE TEMP VIEW fv_strict AS SELECT a.* FROM arrivals a "
-        f"SEMI JOIN fv_req r ON r.slot = a.slot AND r.subnet = a.subnet AND r.node = a.node "
+        f"CREATE OR REPLACE TEMP VIEW fatt_strict AS SELECT a.* FROM arrivals a "
+        f"SEMI JOIN fatt_req r ON r.slot = a.slot AND r.subnet = a.subnet AND r.node = a.node "
         f"WHERE a.kind = {kind}"
     )
     leak_sql = (
-        f"FROM arrivals a WHERE a.kind = {kind} AND NOT EXISTS (SELECT 1 FROM fv_alw w "
+        f"FROM arrivals a WHERE a.kind = {kind} AND NOT EXISTS (SELECT 1 FROM fatt_alw w "
         f"WHERE w.slot = a.slot AND w.subnet = a.subnet AND w.node = a.node)"
     )
     leaked = _val(con, f"SELECT count(*) {leak_sql}")
@@ -434,22 +434,22 @@ def _finality_votes(con, schedule_data: dict) -> tuple[dict, bool]:
     ).fetchall()
     pubs = f"(SELECT DISTINCT slot, subnet, attester, origin FROM publishes WHERE kind = {kind})"
     published = _pub_count(con, kind)
-    arrivals = _val(con, "SELECT count(*) FROM fv_strict")
+    arrivals = _val(con, "SELECT count(*) FROM fatt_strict")
     expected = _val(
         con,
         f"SELECT count(*) FROM {pubs} p "
-        f"JOIN fv_req r ON r.slot = p.slot AND r.subnet = p.subnet "
+        f"JOIN fatt_req r ON r.slot = p.slot AND r.subnet = p.subnet "
         f"WHERE r.node != p.origin",
     )
     con.execute(
         f"""CREATE OR REPLACE TEMP TABLE miss_k{kind} AS
         SELECT r.node AS node, p.slot AS slot, p.subnet AS subnet, p.attester AS val
-        FROM {pubs} p JOIN fv_req r ON r.slot = p.slot AND r.subnet = p.subnet
+        FROM {pubs} p JOIN fatt_req r ON r.slot = p.slot AND r.subnet = p.subnet
         WHERE r.node != p.origin AND NOT EXISTS (
-            SELECT 1 FROM fv_strict a WHERE a.node = r.node AND a.slot = p.slot
+            SELECT 1 FROM fatt_strict a WHERE a.node = r.node AND a.slot = p.slot
             AND a.subnet = p.subnet AND a.attester = p.attester AND a.origin = p.origin)"""
     )
-    dups = _dup_count(con, "node, slot, subnet, attester, origin", kind, arrivals="fv_strict")
+    dups = _dup_count(con, "node, slot, subnet, attester, origin", kind, arrivals="fatt_strict")
     n_missing = _val(con, f"SELECT count(*) FROM miss_k{kind}")
     ok = not n_missing and not leaked and not dups and arrivals == expected
     rep = _kind_report(
@@ -457,43 +457,44 @@ def _finality_votes(con, schedule_data: dict) -> tuple[dict, bool]:
         published=published, arrivals=arrivals, expected=expected,
         missing_table=f"miss_k{kind}", leaked=leaked, leaked_examples=leaked_examples,
         duplicates=dups, ok=ok,
-        delays_sql=_delays_sql(kind, arrivals="fv_strict"),
+        delays_sql=_delays_sql(kind, arrivals="fatt_strict"),
         per_slot_sql=_delays_sql(kind),
     )
     return rep, ok
 
 
 def _coverage_at_deadline(con, schedule_data: dict) -> dict[tuple[int, int], float]:
-    """finality_coverage_at_deadline in SQL: per (round key, committee), the fraction of
-    the committee's published votes whose FIRST copy reached each aggregator host by that
-    host's own aggregate-publish instant. Hosts come from the schedule draw; pairs whose host
-    never published an aggregate have no deadline and are skipped (inner join). The aggregate's
-    subnet field carries the committee; a vote's committee is its subnet unless FC committees
-    are on, then check_arrivals._finality_committee_of maps it."""
-    kind = ca.FINALITY_VOTE_KIND
+    """finality_coverage_at_deadline in SQL: per (round key, committee), the fraction of the
+    committee's published attestations whose FIRST copy reached each aggregator host by that host's
+    own aggregate-publish instant. Hosts come from the schedule draw; pairs whose host never
+    published an aggregate have no deadline and are skipped (inner join). The aggregate's subnet
+    field carries the committee; an attestation's committee is its subnet unless FC committees are
+    on, then check_arrivals._finality_committee_of maps it."""
+    kind = ca.FINALITY_ATTESTATION_KIND
     published, _n = ca._finality_aggregate_published(schedule_data)
     _insert(con, "fa_hosts", "slot BIGINT, subnet BIGINT, host BIGINT", sorted(published))
-    votes = (f"SELECT DISTINCT slot, subnet, attester AS val, origin, subnet AS committee "
-             f"FROM publishes WHERE kind = {kind}")
+    attestations = (f"SELECT DISTINCT slot, subnet, attester AS val, origin, subnet AS committee "
+                    f"FROM publishes WHERE kind = {kind}")
     if ca._fc_committees(schedule_data) > 1:
         committee_of = ca._finality_committee_of(schedule_data)
         keys = con.execute(
             f"SELECT DISTINCT slot, subnet, attester FROM publishes WHERE kind = {kind}"
         ).fetchall()
-        _insert(con, "fv_committee", "slot BIGINT, subnet BIGINT, val BIGINT, committee BIGINT",
+        _insert(con, "fatt_committee", "slot BIGINT, subnet BIGINT, val BIGINT, committee BIGINT",
                 [(s, sub, v, committee_of(s, sub, v)) for s, sub, v in keys])
-        votes = (f"SELECT DISTINCT p.slot, p.subnet, p.attester AS val, p.origin, m.committee "
-                 f"FROM publishes p JOIN fv_committee m ON m.slot = p.slot "
-                 f"AND m.subnet = p.subnet AND m.val = p.attester WHERE p.kind = {kind}")
+        attestations = (
+            f"SELECT DISTINCT p.slot, p.subnet, p.attester AS val, p.origin, m.committee "
+            f"FROM publishes p JOIN fatt_committee m ON m.slot = p.slot "
+            f"AND m.subnet = p.subnet AND m.val = p.attester WHERE p.kind = {kind}")
     rows = con.execute(
-        f"""WITH votes AS ({votes}),
+        f"""WITH attestations AS ({attestations}),
         agg_t AS (SELECT slot, subnet, attester AS host, min(t_ns) AS due
                   FROM publishes WHERE kind = {ca.FINALITY_AGGREGATE_KIND} GROUP BY ALL),
         first_arr AS (SELECT node, slot, subnet, attester, origin, min(t_ns) AS t
                       FROM arrivals WHERE kind = {kind} GROUP BY ALL)
         SELECT v.slot, v.committee, count(*),
                sum(CASE WHEN f.t IS NOT NULL AND f.t <= g.due THEN 1 ELSE 0 END)
-        FROM votes v
+        FROM attestations v
         JOIN fa_hosts h ON h.slot = v.slot AND h.subnet = v.committee AND h.host != v.origin
         JOIN agg_t g ON g.slot = v.slot AND g.subnet = v.committee AND g.host = h.host
         LEFT JOIN first_arr f ON f.node = h.host AND f.slot = v.slot AND f.subnet = v.subnet
@@ -628,7 +629,7 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
                 ok = ok and k_ok
                 kinds["ac_votes"] = rep
 
-            rep, k_ok = _finality_votes(con, schedule_data)
+            rep, k_ok = _finality_attestations(con, schedule_data)
             ok = ok and k_ok
             kinds["finality_attestations"] = rep
 

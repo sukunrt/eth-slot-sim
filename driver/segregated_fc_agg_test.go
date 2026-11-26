@@ -18,7 +18,7 @@ import (
 )
 
 // segregatedAggAssignment builds a segregated assignment focused on the round aggregate: V
-// validators with subnetOf = val % fs (host = val % N — every vote stays on its host's own
+// validators with subnetOf = val % fs (host = val % N — every attestation stays on its host's own
 // subnet under the evens/odds partitions used here, so the only dials are aggregator pre-joins)
 // and roundOf = (val / fs) % k (every (round, subnet) cell populated). slotAggs[slot][subnet]
 // lists the aggregator VALIDATOR ids per slot (empty slots carry empty per-subnet lists).
@@ -90,7 +90,7 @@ func TestSegregatedRoundAggregateCoverageAndCellSize(t *testing.T) {
 		a := segregatedAggAssignment(8, 8, 2,
 			[][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, [][][]int{aggs, aggs, aggs, aggs, aggs}, 5)
 		rec, tr := metrics.NewRecorder(), &timeTracer{}
-		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
 			ValidatorSegregation: true, RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, fanoutTracer{rec, tr}, 4, dc)
 
@@ -164,8 +164,8 @@ func TestSegregatedRoundAggregateCoverageAndCellSize(t *testing.T) {
 	})
 }
 
-// A NON-member aggregator for AC slot s pre-joins the subnet during slot s−1 (dial + Subscribe)
-// and holds ALL of the round's votes by its deadline; a member node that neither aggregates nor
+// A NON-member aggregator for AC slot s pre-joins the subnet during slot s−1 (dial + Subscribe) and
+// holds ALL of the round's attestations by its deadline; a member node that neither aggregates nor
 // fans out dials nothing during the run. Only slot 2 carries aggregators here, isolating the
 // per-slot pre-join window.
 func TestSegregatedRoundAggregatePreJoin(t *testing.T) {
@@ -179,7 +179,7 @@ func TestSegregatedRoundAggregatePreJoin(t *testing.T) {
 		a := segregatedAggAssignment(12, 12, 2, subnets,
 			[][][]int{nil, nil, {{1}, {2}}, nil, nil}, 5)
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
 			ValidatorSegregation: true, RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
 		recorders := make([]*dialRecorder, len(s.nodes))
@@ -191,7 +191,7 @@ func TestSegregatedRoundAggregatePreJoin(t *testing.T) {
 		runStart := s.run(t, 5)
 
 		// Aggregator host 1 pre-joined extra subnet-0 members during slot 1 (the slot before its
-		// round); node 4 (a member, never an aggregator, votes only on its own subnet) dialed
+		// round); node 4 (a member, never an aggregator, attests only on its own subnet) dialed
 		// nothing during the run.
 		aggDials := recorders[1].after(runStart)
 		if len(aggDials) == 0 {
@@ -206,17 +206,19 @@ func TestSegregatedRoundAggregatePreJoin(t *testing.T) {
 			t.Fatalf("non-aggregator 4 dialed %v during the run, want none", d)
 		}
 
-		// The pre-join Subscribe collected the round's votes: host 1 (NOT a member of subnet 0)
-		// received every subnet-0 vote of slot 2 — round 0's cell, the aggregator's whole job.
+		// The pre-join Subscribe collected the round's attestations: host 1 (NOT a member of subnet
+		// 0) received every subnet-0 attestation of slot 2 — round 0's cell, the aggregator's whole
+		// job.
 		got := map[int]bool{}
 		for _, ar := range rec.Arrivals() {
-			if ar.ID.Kind == node.KindFinalityVote && ar.ID.Slot == 2 && ar.ID.Subnet == 0 && ar.Node == 1 {
+			if ar.ID.Kind == node.KindFinalityAttestation && ar.ID.Slot == 2 && ar.ID.Subnet == 0 && ar.Node == 1 {
 				got[ar.ID.Attester] = true
 			}
 		}
 		for val, subnet := range a.FinalitySubnetOf {
 			if subnet == 0 && a.FinalityRoundOf[val] == 0 && !got[val] {
-				t.Fatalf("aggregator host 1 missing slot-2 subnet-0 vote of val %d (got %v)", val, keys(got))
+				t.Fatalf("aggregator host 1 missing slot-2 subnet-0 attestation of val %d "+
+					"(got %v)", val, keys(got))
 			}
 		}
 	})
@@ -236,24 +238,26 @@ func TestSegregatedConsecutiveRoundsSameSubnetKeepsSubscription(t *testing.T) {
 		a := segregatedAggAssignment(12, 12, 2, subnets,
 			[][][]int{nil, nil, {{1}, {2}}, {{1}, {4}}, nil}, 5)
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
 			ValidatorSegregation: true, RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
 
 		s.run(t, 5)
 
-		// Host 1 holds EVERY subnet-0 vote of both rounds: slot 2 (round 0) and slot 3 (round 1).
-		// Slot 3's votes arrive AFTER slot 2's teardown fired — only the sparing keeps them coming.
+		// Host 1 holds EVERY subnet-0 attestation of both rounds: slot 2 (round 0) and slot 3
+		// (round 1). Slot 3's attestations arrive AFTER slot 2's teardown fired — only the sparing
+		// keeps them coming.
 		for _, slot := range []int{2, 3} {
 			got := map[int]bool{}
 			for _, ar := range rec.Arrivals() {
-				if ar.ID.Kind == node.KindFinalityVote && ar.ID.Slot == slot && ar.ID.Subnet == 0 && ar.Node == 1 {
+				if ar.ID.Kind == node.KindFinalityAttestation && ar.ID.Slot == slot && ar.ID.Subnet == 0 && ar.Node == 1 {
 					got[ar.ID.Attester] = true
 				}
 			}
 			for val, subnet := range a.FinalitySubnetOf {
 				if subnet == 0 && a.FinalityRoundOf[val] == slot%2 && !got[val] {
-					t.Fatalf("host 1 missing slot-%d subnet-0 vote of val %d (got %v)", slot, val, keys(got))
+					t.Fatalf("host 1 missing slot-%d subnet-0 attestation of val %d (got %v)",
+						slot, val, keys(got))
 				}
 			}
 		}

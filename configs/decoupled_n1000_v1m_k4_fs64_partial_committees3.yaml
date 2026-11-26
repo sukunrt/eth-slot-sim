@@ -1,11 +1,10 @@
-# Decoupled consensus at scale, our sim only: 1000 nodes (200 supernodes, 800 home), 1M
-# validators split as in the Prysm harness (home 1-3 each, supernodes share the rest evenly:
-# 4991-4992 each; home total 1622).
-# Finality: 4 rounds per finality slot (~250k FFG votes a slot), 64 finality subnets (~3,900
-# votes per subnet per slot), partial-message transport, 3 committees per subnet per slot: committee
-# i votes at i * 3 s, its 16 aggregators publish at (i + 1) * 3 s, the last at the 9 s deadline.
-# ePBS: 128 KiB payload with the block, 3 blobs, PTC votes on payload arrival.
-# 10 ms verification delay. 5 slots.
+# Decoupled consensus at scale, our sim only: 1000 nodes (200 supernodes, 800 home), 1M validators
+# split as in the Prysm harness (home 1-3 each, supernodes share the rest evenly: 4991-4992 each;
+# home total 1622). Finality: 4 rounds per finality slot (~250k finality attestations a slot), 64
+# finality subnets (~3,900 attestations per subnet per slot), partial-message transport, 3
+# committees per subnet per slot: committee i attests at i * 3 s, its 16 aggregators publish at (i +
+# 1) * 3 s, the last at the 9 s deadline. ePBS: 128 KiB payload with the block, 3 blobs, PTC votes
+# on payload arrival. 10 ms verification delay. 5 slots.
 topology:
   num_nodes: 1000
   degree: 80
@@ -1052,7 +1051,7 @@ decoupled_consensus:
   fs_subnets: 64
   fs_aggregators: 16
   validator_segregation: true
-  fc_vote_offset_ms: 0
+  fc_attestation_offset_ms: 0
   round_aggregation_fraction: 75
   fc_committees_per_subnet_per_slot: 3
 epbs:

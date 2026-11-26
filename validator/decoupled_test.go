@@ -41,7 +41,7 @@ func TestMakeFinalityAggregateFieldsAndSize(t *testing.T) {
 	if n := len(msg.Payload); n < want-12 || n > want+12 {
 		t.Fatalf("marshaled aggregate = %d bytes, want ~%d (328 + ceil(vps/8))", n, want)
 	}
-	// Size grows with the subnet's voting population (the scaled bitfield).
+	// Size grows with the subnet's attesting population (the scaled bitfield).
 	small := len(MakeFinalityAggregate(2, 3, 5, 16).Payload)
 	big := len(MakeFinalityAggregate(2, 3, 5, 100000).Payload)
 	if big <= small {

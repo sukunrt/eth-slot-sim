@@ -32,7 +32,7 @@ func newPartialSink() *partialSink { return &partialSink{recv: map[[2]int][]int{
 
 func (s *partialSink) on(nodeNum int) func(node.Received) {
 	return func(r node.Received) {
-		if r.Kind != node.KindAttestation && r.Kind != node.KindFinalityVote {
+		if r.Kind != node.KindAttestation && r.Kind != node.KindFinalityAttestation {
 			return
 		}
 		s.mu.Lock()
@@ -154,7 +154,7 @@ func TestPartialUnsubscribedReceivesNothing(t *testing.T) {
 		for _, nd := range nodes {
 			mustDo(t, nd.JoinTopics(ctx))
 		}
-		topic := validator.FinalityVoteTopic(0)
+		topic := validator.FinalityAttestationTopic(0)
 		for _, nd := range nodes {
 			mustDo(t, nd.Subscribe(topic))
 		}
@@ -196,7 +196,7 @@ func TestPartialSubscribeTransitions(t *testing.T) {
 		for _, nd := range nodes {
 			mustDo(t, nd.JoinTopics(ctx))
 		}
-		topic := validator.FinalityVoteTopic(0)
+		topic := validator.FinalityAttestationTopic(0)
 		mustDo(t, nodes[0].Subscribe(topic))
 		mustDo(t, nodes[1].Subscribe(topic))
 		mustDo(t, nodes[2].Join(topic))

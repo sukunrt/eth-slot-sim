@@ -16,23 +16,24 @@ import (
 )
 
 // DecoupledParams turns on the decoupled-consensus phase (nil ⇒ off). When set, the runner emits
-// AC votes (column-gated, on one global topic) in place of attestations, and finality votes plus
-// a population-scaled aggregate per finality round; attestation and sync emit are off. The
-// AC-vote deadline and Δ_prep reuse the attestation ones. Under ValidatorSegregation a round is
-// one AC slot: round s % AcSlotsPerFinalitySlot votes in slot s, FCVoteOffset offsets into the AC
-// slot, and aggregates publish at RoundAggregationFraction% of it (the finality-slot fraction is
-// ignored). Both the round size and the variant come from the plan. FCVoteStaggerStep > 0
-// replaces the single burst: each vote publishes at round start + its duty's Bucket × step.
-// FCCommittees X > 1 (segregated only) splits each (subnet, round) cell into X committees: with
-// D the aggregation deadline and B[i] = floor(i·D/X) ms, committee position i (the duty's
-// Bucket) votes at B[i] and its aggregators publish at B[i+1].
+// AC votes (column-gated, on one global topic) in place of attestations, and finality
+// attestations plus a population-scaled aggregate per finality round; attestation and sync emit
+// are off. The AC-vote deadline and Δ_prep reuse the attestation ones. Under
+// ValidatorSegregation a round is one AC slot: round s % AcSlotsPerFinalitySlot attests in slot
+// s, FCAttestationOffset offsets into the AC slot, and aggregates publish at
+// RoundAggregationFraction% of it (the finality-slot fraction is ignored). Both the round size
+// and the variant come from the plan. FCAttestationStaggerStep > 0 replaces the single burst:
+// each attestation publishes at round start + its duty's Bucket × step. FCCommittees X > 1
+// (segregated only) splits each (subnet, round) cell into X committees: with D the aggregation
+// deadline and B[i] = floor(i·D/X) ms, committee position i (the duty's Bucket) attests at B[i]
+// and its aggregators publish at B[i+1].
 type DecoupledParams struct {
 	AcSlotsPerFinalitySlot          int           // a finality slot spans this many AC slots
-	FCVoteOffset                    time.Duration // offset into the round for the vote burst
+	FCAttestationOffset             time.Duration // offset into the round for the burst
 	FinalitySlotAggregationFraction int           // % of the finality slot (base mode)
 	ValidatorSegregation            bool          // per-AC-slot finality rounds
 	RoundAggregationFraction        int           // % of the AC slot (segregated mode)
-	FCVoteStaggerStep               time.Duration // 0 ⇒ off
+	FCAttestationStaggerStep        time.Duration // 0 ⇒ off
 	FCCommittees                    int           // committees per subnet per round; ≤ 1 ⇒ one
 }
 
@@ -69,7 +70,7 @@ type NodeRunner struct {
 	jitter         time.Duration // block publish lands in [offset, offset+jitter)
 	attest         bool          // emit attestations (with a view set but false ⇒ columns-only)
 	sync           bool          // emit sync-committee messages + contributions (members only)
-	decoupled      bool          // emit AC votes + finality votes/aggregates (replaces attest/sync)
+	decoupled      bool          // emit AC votes + FC attestations/aggregates (not attest/sync)
 	epbs           *EPBSParams   // ePBS two-phase block send (nil ⇒ the legacy single Block)
 	tracer         metrics.Tracer
 	slotDuration   time.Duration
@@ -80,29 +81,30 @@ type NodeRunner struct {
 	stablePeers    map[int]bool  // the node's long-lived peers (so we know which dials are extra)
 
 	// Decoupled finality-chain knobs (set when decoupled).
-	acSlotsPerFinalitySlot int           // ac_slots_per_finality_slot (k: AC slots per finality slot)
-	fcVoteOffset           time.Duration // offset into the round for the FC vote burst
-	fcVoteStaggerStep      time.Duration // > 0 ⇒ FC votes publish at their bucket × step instead
-	fcCommittees           int           // X committees per subnet per round (1 ⇒ one)
-	validatorSegregation   bool          // per-AC-slot finality rounds (validator segregation)
-	roundSlots             int           // AC slots per finality round: k, or 1 when segregated
-	finalityAggDue         time.Duration // offset into the round of the aggregation deadline
+	acSlotsPerFinalitySlot   int           // ac_slots_per_finality_slot (k: AC slots per fslot)
+	fcAttestationOffset      time.Duration // offset into the round for the FC attestation burst
+	fcAttestationStaggerStep time.Duration // > 0 ⇒ FC attestations publish at bucket × step
+	fcCommittees             int           // X committees per subnet per round (1 ⇒ one)
+	validatorSegregation     bool          // per-AC-slot finality rounds (validator segregation)
+	roundSlots               int           // AC slots per finality round: k, or 1 when segregated
+	finalityAggDue           time.Duration // offset into the round of the aggregation deadline
 
 	// Partial transport (off ⇒ classic). The emit paths swap
 	// Publish for manager calls; everything else (timing, coupling, warmup, OnPublish) stays.
 	partial             bool
 	attestationDataSize int // marshaled attestation_data bytes per bucket
-	signatureSize       int // signature filler bytes per vote
+	signatureSize       int // signature filler bytes per attestation
 
 	runCtx context.Context // set at Run; used by emit/publish
 	// Round 0's finality warm-up runs off the slot path (round0Warmup): round0Once makes the first
 	// caller — Prepare's bring-up goroutine, or slot 0's own setup if it wins the race — SPAWN the
 	// pre-join, and round0Ready (closed when its dials are up) is the wait every caller then parks
-	// on, so the vote timer is never armed before round 0's joins exist. round0Ready is a channel
-	// rather than sync.Once's own wait deliberately: the pre-join ends in a Dial (a time-blocking
-	// handshake), and synctest advances its fake clock while a goroutine waits on a channel but NOT
-	// while it waits on sync.Once's internal mutex — so blocking a second caller in Once.Do across
-	// the dial would wedge the in-process tests behind that dial. Created only when decoupled.
+	// on, so the attestation timer is never armed before round 0's joins exist. round0Ready is a
+	// channel rather than sync.Once's own wait deliberately: the pre-join ends in a Dial (a
+	// time-blocking handshake), and synctest advances its fake clock while a goroutine waits on a
+	// channel but NOT while it waits on sync.Once's internal mutex — so blocking a second caller in
+	// Once.Do across the dial would wedge the in-process tests behind that dial. Created only when
+	// decoupled.
 	round0Once  sync.Once
 	round0Ready chan struct{}
 	mu          sync.Mutex
@@ -114,16 +116,16 @@ type NodeRunner struct {
 
 // finalityState is the per-(node, round) state of the finality chain. In base mode a round IS a
 // finality slot: unlike slotState (per AC slot), it spans k AC slots — set up at the pre-join
-// slot n·k−1 (the boundary itself for n=0), drained by its one-shot vote and aggregation
+// slot n·k−1 (the boundary itself for n=0), drained by its one-shot attestation and aggregation
 // timers, and reaped at the finality slot's last AC slot — keyed in r.finals by the finality
 // slot index, so the per-AC-slot endSlot pruning of r.slots leaves it untouched. Under
 // segregation every AC slot is a round: set up at the previous slot, drained inside its own,
 // reaped at its endSlot, keyed by the AC slot.
 type finalityState struct {
-	duties     []schedule.AttestDuty // hosted validators × their drawn subnets (one vote each)
-	ownSubnets []int                 // this node's stable finality subnets (the partial member/fanout split)
-	voteDialed []int                 // fan-out dials into non-member duty subnets (at the pre-join)
-	voteTimers []*time.Timer         // one per publish instant: the offset, or each stagger bucket
+	duties            []schedule.AttestDuty // hosted validators × their drawn subnets (one each)
+	ownSubnets        []int                 // stable finality subnets (partial member/fanout split)
+	attestationDialed []int                 // fan-out dials into non-member duty subnets (pre-join)
+	attestationTimers []*time.Timer         // one per publish instant: offset or stagger bucket
 
 	// Aggregation state (set at the pre-join). aggregateCommittees = the committees this node
 	// aggregates (validator-sampled from the ENTIRE set, so their subnets are generally
@@ -296,8 +298,8 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 	if dc := cfg.Decoupled; dc != nil {
 		r.decoupled = true
 		k := dc.AcSlotsPerFinalitySlot
-		r.acSlotsPerFinalitySlot, r.fcVoteOffset = k, dc.FCVoteOffset
-		r.fcVoteStaggerStep = dc.FCVoteStaggerStep
+		r.acSlotsPerFinalitySlot, r.fcAttestationOffset = k, dc.FCAttestationOffset
+		r.fcAttestationStaggerStep = dc.FCAttestationStaggerStep
 		r.fcCommittees = max(1, dc.FCCommittees)
 		r.validatorSegregation = dc.ValidatorSegregation
 		if r.fcCommittees > 1 && !dc.ValidatorSegregation {
@@ -325,7 +327,7 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 	}
 	// Same rule for the finality chain: the plan decides who aggregates, the fraction only
 	// says when. Aggregators drawn with no valid fraction would publish at slot start and tear
-	// the pre-join down before the vote burst — refuse instead.
+	// the pre-join down before the attestation burst — refuse instead.
 	if dc := cfg.Decoupled; dc != nil && view.HasFinalityAggregators {
 		frac := dc.FinalitySlotAggregationFraction
 		if dc.ValidatorSegregation {
@@ -394,8 +396,8 @@ func (r *NodeRunner) Prepare() {
 	if r.decoupled {
 		// Every node downloads all AC votes and FC aggregates (global topics, like aggregates), and
 		// persistently meshes its finality subnets (the stable receiver core; its validators'
-		// votes ride their own drawn subnets, fanning out where the node isn't a member). Columns
-		// (subscribed above) gate the AC vote. Attestation/sync topics are not joined.
+		// attestations ride their own drawn subnets, fanning out where the node isn't a member).
+		// Columns (subscribed above) gate the AC vote. Attestation/sync topics are not joined.
 		if err := r.nd.Subscribe(validator.AvailabilityVoteTopic); err != nil {
 			slog.Error("subscribe availability vote topic failed", "node", r.num, "err", err)
 		}
@@ -403,7 +405,7 @@ func (r *NodeRunner) Prepare() {
 			slog.Error("subscribe finality aggregate topic failed", "node", r.num, "err", err)
 		}
 		for _, subnet := range r.view.FinalitySubnets {
-			if err := r.nd.Subscribe(validator.FinalityVoteTopic(subnet)); err != nil {
+			if err := r.nd.Subscribe(validator.FinalityAttestationTopic(subnet)); err != nil {
 				slog.Error("subscribe finality subnet failed", "node", r.num, "subnet", subnet, "err", err)
 			}
 		}
@@ -557,16 +559,16 @@ func (r *NodeRunner) proposes(slot int) bool {
 // identifiers injectively. Every draw is a pure function of (run seed, purpose, identity) —
 // independent of goroutine interleaving and identical across both backends.
 const (
-	jitterStream        = 1 << 60 // block publish jitter, |num<<32|slot
-	dialStream          = 2 << 60 // attestation fan-out dial order, |slot<<32|subnet
-	finalityDialStream  = 3 << 60 // finality pre-join dial order, |round<<32|subnet
-	payloadJitterStream = 4 << 60 // ePBS payload publish jitter, |num<<32|slot
-	fcVoteJitterStream  = 5 << 60 // staggered FC vote jitter, |num<<32|slot
+	jitterStream              = 1 << 60 // block publish jitter, |num<<32|slot
+	dialStream                = 2 << 60 // attestation fan-out dial order, |slot<<32|subnet
+	finalityDialStream        = 3 << 60 // finality pre-join dial order, |round<<32|subnet
+	payloadJitterStream       = 4 << 60 // ePBS payload publish jitter, |num<<32|slot
+	fcAttestationJitterStream = 5 << 60 // staggered FC attestation jitter, |num<<32|slot
 )
 
-// FCVoteJitter matches Prysm's --decoupled-ffg-vote-jitter default: each staggered FC vote
-// publishes at its bucket plus U(0, 200 ms).
-const FCVoteJitter = 200 * time.Millisecond
+// FCAttestationJitter matches Prysm's --decoupled-ffg-vote-jitter default: each staggered FC
+// attestation publishes at its bucket plus U(0, 200 ms).
+const FCAttestationJitter = 200 * time.Millisecond
 
 // blockPublishAt draws the block's publish instant, offset + rand(0, jitter) into the slot.
 func (r *NodeRunner) blockPublishAt(slot int) time.Duration {
@@ -665,11 +667,10 @@ func (r *NodeRunner) endSlot(slot int, ss *slotState) {
 	}
 }
 
-// armFinality drives the finality chain at each AC slot. A round spans roundSlots AC slots (k
-// in base mode, 1 under segregation) and is keyed by slot/roundSlots. The AC slot before a
-// round warms it up off the slot path; the round's first slot arms this node's vote burst and
-// the aggregation deadline. State lives in r.finals, so the timers survive the intervening
-// endSlots.
+// armFinality drives the finality chain at each AC slot. A round spans roundSlots AC slots (k in
+// base mode, 1 under segregation) and is keyed by slot/roundSlots. The AC slot before a round warms
+// it up off the slot path; the round's first slot arms this node's attestation burst and the
+// aggregation deadline. State lives in r.finals, so the timers survive the intervening endSlots.
 func (r *NodeRunner) armFinality(slot int, slotStart time.Time) {
 	if slot == 0 {
 		r.round0Warmup()
@@ -687,12 +688,13 @@ func (r *NodeRunner) armFinality(slot int, slotStart time.Time) {
 	if fs == nil {
 		return
 	}
-	bursts := r.voteBursts(n, fs.duties)
+	bursts := r.attestationBursts(n, fs.duties)
 	for _, at := range slices.Sorted(maps.Keys(bursts)) {
 		duties := bursts[at]
-		fs.voteTimers = append(fs.voteTimers, time.AfterFunc(time.Until(slotStart.Add(at)), func() {
-			r.emitFinalityVotes(n, fs, duties)
-		}))
+		t := time.AfterFunc(time.Until(slotStart.Add(at)), func() {
+			r.emitFinalityAttestations(n, fs, duties)
+		})
+		fs.attestationTimers = append(fs.attestationTimers, t)
 	}
 	// An aggregator publishes at the aggregation deadline, or each committee's at B[i+1]. At
 	// the deadline every node that pre-joined drops its extra network state, and (partial
@@ -714,24 +716,24 @@ func (r *NodeRunner) armFinality(slot int, slotStart time.Time) {
 	}
 	if r.partial && r.view.HasFinalityAggregators {
 		fs.sealTimer = time.AfterFunc(time.Until(aggregationDueAt), func() {
-			r.nd.SealPartial(node.KindFinalityVote, n)
+			r.nd.SealPartial(node.KindFinalityAttestation, n)
 		})
 	}
 }
 
-func (r *NodeRunner) voteBursts(
+func (r *NodeRunner) attestationBursts(
 	n int, duties []schedule.AttestDuty) map[time.Duration][]schedule.AttestDuty {
-	if r.fcVoteStaggerStep == 0 && r.fcCommittees == 1 {
-		return map[time.Duration][]schedule.AttestDuty{r.fcVoteOffset: duties}
+	if r.fcAttestationStaggerStep == 0 && r.fcCommittees == 1 {
+		return map[time.Duration][]schedule.AttestDuty{r.fcAttestationOffset: duties}
 	}
-	rng := rand.New(rand.NewPCG(r.seed, fcVoteJitterStream|uint64(r.num)<<32|uint64(n)))
+	rng := rand.New(rand.NewPCG(r.seed, fcAttestationJitterStream|uint64(r.num)<<32|uint64(n)))
 	bursts := map[time.Duration][]schedule.AttestDuty{}
 	for _, d := range duties {
-		at := time.Duration(d.Bucket) * r.fcVoteStaggerStep
+		at := time.Duration(d.Bucket) * r.fcAttestationStaggerStep
 		if r.fcCommittees > 1 {
 			at = r.committeeAt(d.Bucket)
 		} else {
-			at += time.Duration(rng.Int64N(int64(FCVoteJitter)))
+			at += time.Duration(rng.Int64N(int64(FCAttestationJitter)))
 		}
 		bursts[at] = append(bursts[at], d)
 	}
@@ -769,29 +771,28 @@ func (r *NodeRunner) round0Warmup() {
 }
 
 // prejoinFinality warms up round n at the previous AC slot, so connections exist when the slot
-// arrives and the vote burst pushes straight through. n is the finality slot in base mode (run at
-// AC slot n·k−1) and the AC slot itself under segregation (run every slot for slot+1) —
-// FinalityVoteDuties/FinalityAggregations interpret the key per mode. Round 0 has no previous slot,
-// so round0Warmup runs it off the slot path (kicked at bring-up from Prepare, or by slot 0's
-// setup if that wins the race). The warm-up:
+// arrives and the attestation burst pushes straight through. n is the finality slot in base mode
+// (run at AC slot n·k−1) and the AC slot itself under segregation (run every slot for slot+1) —
+// FinalityAttestationDuties/FinalityAggregations interpret the key per mode. Round 0 has no
+// previous slot, so round0Warmup runs it off the slot path (kicked at bring-up from Prepare, or by
+// slot 0's setup if that wins the race). The warm-up:
 //
-//   - vote fan-out: for each duty subnet the node is NOT a member of (its validators' draws), it
-//     Joins the topic and dials 2 of the subnet's stable members — the attestation publish path,
-//     on the finality clock;
-//   - aggregation: for each subnet it aggregates (a validator sampled from the ENTIRE set lives
-//     here, so the node generally has no connection to the subnet at all), it dials 2 members and
-//     then Subscribes — a real mesh join, because collecting the subnet's votes is the duty. A
-//     stable member of the subnet skips the subscribe (Prepare already did it).
+// - attestation fan-out: for each duty subnet the node is NOT a member of (its validators' draws),
+// it Joins the topic and dials 2 of the subnet's stable members — the attestation publish path, on
+// the finality clock; - aggregation: for each subnet it aggregates (a validator sampled from the
+// ENTIRE set lives here, so the node generally has no connection to the subnet at all), it dials 2
+// members and then Subscribes — a real mesh join, because collecting the subnet's attestations is
+// the duty. A stable member of the subnet skips the subscribe (Prepare already did it).
 //
 // Everything set up here is dropped at the aggregation deadline (or reap). A no-op when the node
 // is not a finality member (phase off / partial assignment), or when n is past the run's last
 // round (the base-mode boundary pre-join at the final AC slot warms a round that never comes).
 func (r *NodeRunner) prejoinFinality(n int) {
-	if !r.view.FinalityMember || n >= len(r.view.FinalityVoteDuties) {
+	if !r.view.FinalityMember || n >= len(r.view.FinalityAttestationDuties) {
 		return
 	}
 	own := r.view.FinalitySubnets
-	duties := r.view.FinalityVoteDuties[n]
+	duties := r.view.FinalityAttestationDuties[n]
 	aggCommittees := r.view.FinalityAggregations[n]
 	var aggSubnets []int
 	for _, c := range aggCommittees {
@@ -810,15 +811,16 @@ func (r *NodeRunner) prejoinFinality(n int) {
 			dutySubnets = append(dutySubnets, d.Subnet)
 		}
 	}
-	var voteDialed, aggregateDialed []int
+	var attestationDialed, aggregateDialed []int
 	for _, subnet := range dutySubnets {
-		voteDialed = append(voteDialed, dialTwo(subnet)...)
+		attestationDialed = append(attestationDialed, dialTwo(subnet)...)
 	}
 	var aggregateSubscribed []string
 	for _, subnet := range aggSubnets {
 		aggregateDialed = append(aggregateDialed, dialTwo(subnet)...)
 		if !slices.Contains(own, subnet) { // a stable member already subscribes (Prepare); keep it
-			aggregateSubscribed = append(aggregateSubscribed, validator.FinalityVoteTopic(subnet))
+			aggregateSubscribed = append(aggregateSubscribed,
+				validator.FinalityAttestationTopic(subnet))
 		}
 	}
 
@@ -826,7 +828,7 @@ func (r *NodeRunner) prejoinFinality(n int) {
 	// aggregation deadline) can land on this very instant (k=2 at 50% puts it on the pre-join
 	// slot), and dropFinality spares whatever a live state lists — in either firing order the
 	// idempotent Join/Subscribe below then leaves this slot warmed up.
-	fs := &finalityState{duties: duties, ownSubnets: own, voteDialed: voteDialed,
+	fs := &finalityState{duties: duties, ownSubnets: own, attestationDialed: attestationDialed,
 		aggregateCommittees: aggCommittees, aggregateSubscribed: aggregateSubscribed,
 		aggregateDialed: aggregateDialed}
 	r.mu.Lock()
@@ -834,11 +836,12 @@ func (r *NodeRunner) prejoinFinality(n int) {
 	r.mu.Unlock()
 
 	for _, subnet := range dutySubnets {
-		if err := r.nd.Join(validator.FinalityVoteTopic(subnet)); err != nil {
+		if err := r.nd.Join(validator.FinalityAttestationTopic(subnet)); err != nil {
 			slog.Error("join finality duty subnet failed", "node", r.num, "subnet", subnet, "err", err)
 		}
 	}
-	r.nd.Dial(slices.Concat(voteDialed, aggregateDialed)) // synchronous: up before the boundary
+	// synchronous: up before the boundary
+	r.nd.Dial(slices.Concat(attestationDialed, aggregateDialed))
 	for _, topic := range aggregateSubscribed {
 		if err := r.nd.Subscribe(topic); err != nil {
 			slog.Error("subscribe aggregation subnet failed", "node", r.num, "topic", topic, "err", err)
@@ -865,7 +868,7 @@ func (r *NodeRunner) pickFresh(members []int, stream uint64, key, subnet int,
 	return fresh
 }
 
-// aggregatePopulation is the voting population behind one aggregate of committee c, carried
+// aggregatePopulation is the attesting population behind one aggregate of committee c, carried
 // in schedule.json — it sizes the population-scaled aggregate. Base mode: the subnet's whole
 // per-validator draw count (n, the finality slot, is unused). Segregated: the (round, subnet)
 // cell of the two independent draws, round = n % k (n is the AC slot). FC committees: the
@@ -894,48 +897,50 @@ func (r *NodeRunner) aggregatePopulation(n, c int) int {
 	return counts[subnet]
 }
 
-// emitFinalityVotes publishes one finality vote per given duty, each on ITS validator's drawn
-// subnet — the whole round's duties in one burst, or one stagger bucket's. The vote is
-// fixed-time and dissemination-only this cut (un-gated, no fork-choice outcome), so OnPublish
-// records no vote. The node's own subnet is subscribed in Prepare; foreign duty subnets were
-// Joined + dialed at the pre-join slot, so the non-member publish lands via gossipsub fan-out.
-func (r *NodeRunner) emitFinalityVotes(n int, fs *finalityState, duties []schedule.AttestDuty) {
+// emitFinalityAttestations publishes one finality attestation per given duty, each on ITS
+// validator's drawn subnet — the whole round's duties in one burst, or one stagger bucket's. The
+// attestation is fixed-time and dissemination-only this cut (un-gated, no fork-choice outcome), so
+// OnPublish records no vote. The node's own subnet is subscribed in Prepare; foreign duty subnets
+// were Joined + dialed at the pre-join slot, so the non-member publish lands via gossipsub fan-out.
+func (r *NodeRunner) emitFinalityAttestations(n int, fs *finalityState,
+	duties []schedule.AttestDuty) {
 	at := time.Now()
 	if r.partial {
-		r.emitFinalityVotesPartial(n, fs, duties, at)
+		r.emitFinalityAttestationsPartial(n, fs, duties, at)
 		return
 	}
 	for _, d := range duties {
-		msg := validator.MakeFinalityVote(n, d.Subnet, d.Val, r.num)
-		r.tracer.OnPublish(metrics.FinalityVoteID(n, d.Subnet, d.Val, r.num), false, at)
-		err := r.nd.Publish(r.runCtx, validator.FinalityVoteTopic(d.Subnet), msg.Payload)
+		msg := validator.MakeFinalityAttestation(n, d.Subnet, d.Val, r.num)
+		r.tracer.OnPublish(metrics.FinalityAttestationID(n, d.Subnet, d.Val, r.num), false, at)
+		err := r.nd.Publish(r.runCtx, validator.FinalityAttestationTopic(d.Subnet), msg.Payload)
 		if err != nil {
-			slog.Error("publish finality vote failed",
+			slog.Error("publish finality attestation failed",
 				"node", r.num, "finality_slot", n, "val", d.Val, "err", err)
 		}
 	}
 }
 
-// emitFinalityVotesPartial is the FC burst's partial twin: the own-subnet duties publishLocal
-// (the stable membership Prepare subscribed); foreign duty subnets — pre-joined + dialed by
-// prejoinFinality — get one eager fanout batch per burst. Finality votes are vote-free this cut, so
-// each (subnet, group) has exactly one bucket (voted_origin 0). The group key is n, exactly
-// what FinalityVoteID rides — fslot in base mode, the AC slot under segregation.
-func (r *NodeRunner) emitFinalityVotesPartial(n int, fs *finalityState,
+// emitFinalityAttestationsPartial is the FC burst's partial twin: the own-subnet duties
+// publishLocal (the stable membership Prepare subscribed); foreign duty subnets — pre-joined +
+// dialed by prejoinFinality — get one eager fanout batch per burst. Finality attestations carry no
+// voted block this cut, so each (subnet, group) has exactly one bucket (voted_origin 0). The group
+// key is n, exactly what FinalityAttestationID rides — fslot in base mode, the AC slot under
+// segregation.
+func (r *NodeRunner) emitFinalityAttestationsPartial(n int, fs *finalityState,
 	duties []schedule.AttestDuty, at time.Time) {
 	for _, d := range duties {
-		r.tracer.OnPublish(metrics.FinalityVoteID(n, d.Subnet, d.Val, r.num), false, at)
+		r.tracer.OnPublish(metrics.FinalityAttestationID(n, d.Subnet, d.Val, r.num), false, at)
 	}
-	r.publishPartialVotes(n, 0, duties, validator.FinalityVoteTopic,
+	r.publishPartialVotes(n, 0, duties, validator.FinalityAttestationTopic,
 		func(subnet int) bool { return slices.Contains(fs.ownSubnets, subnet) })
 }
 
 // emitFinalityAggregates publishes one population-scaled aggregate per given committee on the
 // global topic. The aggregate's size derives from the schedule's population counts
-// (aggregatePopulation), not from collected votes — this cut is dissemination-only (the votes'
-// fork-choice content is a planned extension), so it is fixed-time. n is the round key: the
-// finality slot in base mode, the AC slot under segregation. Teardown of the pre-join state is
-// the separate dropTimer, not here.
+// (aggregatePopulation), not from collected attestations — this cut is dissemination-only (the
+// attestations' fork-choice content is a planned extension), so it is fixed-time. n is the round
+// key: the finality slot in base mode, the AC slot under segregation. Teardown of the pre-join
+// state is the separate dropTimer, not here.
 func (r *NodeRunner) emitFinalityAggregates(n int, committees []int) {
 	at := time.Now()
 	for _, c := range committees {
@@ -951,7 +956,8 @@ func (r *NodeRunner) emitFinalityAggregates(n int, committees []int) {
 // hasPrejoinState reports whether prejoinFinality set up any network state for this round (fan-out
 // dials, aggregation dials, or foreign aggregation subscribes) that dropFinality must release.
 func (fs *finalityState) hasPrejoinState() bool {
-	return len(fs.voteDialed) > 0 || len(fs.aggregateDialed) > 0 || len(fs.aggregateSubscribed) > 0
+	return len(fs.attestationDialed) > 0 || len(fs.aggregateDialed) > 0 ||
+		len(fs.aggregateSubscribed) > 0
 }
 
 // dropFinality tears down a finality slot's pre-join state: unsubscribes the aggregation-only
@@ -972,7 +978,7 @@ func (r *NodeRunner) dropFinality(fs *finalityState) {
 			for _, topic := range live.aggregateSubscribed {
 				keepTopic[topic] = true
 			}
-			for _, p := range slices.Concat(live.voteDialed, live.aggregateDialed) {
+			for _, p := range slices.Concat(live.attestationDialed, live.aggregateDialed) {
 				keepPeer[p] = true
 			}
 		}
@@ -983,7 +989,7 @@ func (r *NodeRunner) dropFinality(fs *finalityState) {
 			}
 		}
 		var drop []int
-		for _, p := range slices.Concat(fs.voteDialed, fs.aggregateDialed) {
+		for _, p := range slices.Concat(fs.attestationDialed, fs.aggregateDialed) {
 			if !keepPeer[p] {
 				drop = append(drop, p)
 			}
@@ -995,7 +1001,7 @@ func (r *NodeRunner) dropFinality(fs *finalityState) {
 // reapFinality prunes finality state at the round's last AC slot: in base mode the finality
 // slot's ((n+1)*k − 1, i.e. slot where (slot+1)%k == 0), under segregation every slot (a round
 // lives in its own slot; finals[slot+1], pre-joined this slot, survives — only finals[slot] is
-// deleted). By then the vote timers and the aggregation deadline (< the round's end in both
+// deleted). By then the attestation timers and the aggregation deadline (< the round's end in both
 // modes) have fired, so the stops and the teardown are defensive (the teardown is load-bearing
 // only when no deadline timer was armed). This is the only place r.finals is pruned — in base
 // mode it deliberately outlives the per-AC-slot endSlot pruning of r.slots.
@@ -1008,13 +1014,13 @@ func (r *NodeRunner) reapFinality(slot int) {
 	fs := r.finals[key]
 	delete(r.finals, key)
 	r.mu.Unlock()
-	if r.partial { // the reaped round's partial buckets go with it (vote burst long settled)
-		r.nd.PrunePartial(node.KindFinalityVote, key)
+	if r.partial { // the reaped round's partial buckets go with it (burst long settled)
+		r.nd.PrunePartial(node.KindFinalityAttestation, key)
 	}
 	if fs == nil {
 		return
 	}
-	for _, t := range fs.voteTimers {
+	for _, t := range fs.attestationTimers {
 		t.Stop()
 	}
 	for _, t := range fs.aggregateTimers {

@@ -87,9 +87,9 @@ def compare(run_dir: Path) -> dict[str, Any]:
     if run["decoupled_consensus"]["enabled"]:
         comparison["ac_votes"] = both(
             ca.analyze_ac_votes, ca.analyze_ac_votes_csv, _att_summary, schedule_data)
-        comparison["finality_votes"] = both(
-            ca.analyze_finality_votes, ca.analyze_finality_votes_csv, _sync_msg_summary,
-            schedule_data)
+        comparison["finality_attestations"] = both(
+            ca.analyze_finality_attestations, ca.analyze_finality_attestations_csv,
+            _sync_msg_summary, schedule_data)
         if any(sp.get("finality_aggregators") for sp in slots):
             comparison["finality_aggregates"] = both(
                 ca.analyze_finality_aggregates, ca.analyze_finality_aggregates_csv,

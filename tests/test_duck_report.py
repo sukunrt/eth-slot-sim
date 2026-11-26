@@ -223,9 +223,9 @@ def test_equivalence_decoupled_kinds(tmp_path, capsys):
         _arr(2, 7, 0, -1, 1, 1, 1230),
         _pub(7, 1, -1, 2, 2, 13_000, voted=True),
         *[_arr(i, 7, 1, -1, 2, 2, 13_200 + i) for i in (0, 1, 3)],
-        # finality attestations (slot = AC slot under segregation): val 0's vote reaches
+        # finality attestations (slot = AC slot under segregation): val 0's attestation reaches
         # its required receiver (node 1) and LEAKS at node 2 (outside allowed(0,0));
-        # val 3's slot-1 vote is a publisher drop (missing at required node 2)
+        # val 3's slot-1 attestation is a publisher drop (missing at required node 2)
         _pub(8, 0, 0, 0, 0, 2000),
         _arr(1, 8, 0, 0, 0, 0, 2200),
         _arr(2, 8, 0, 0, 0, 0, 2300),
@@ -250,11 +250,11 @@ def test_equivalence_decoupled_kinds(tmp_path, capsys):
                           "finality_aggregates"}
     ac = kinds["ac_votes"]
     assert ac["missing"] == 1 and ac["duplicates"] == 1 and ac["fraction_voted_block"] == 2 / 3
-    fv = kinds["finality_attestations"]
-    assert fv["missing"] == 1 and fv["leaked"] == 1 and fv["publisher_drops"] == 1
+    fatt = kinds["finality_attestations"]
+    assert fatt["missing"] == 1 and fatt["leaked"] == 1 and fatt["publisher_drops"] == 1
     # per-slot view counts ALL arrivals (incl. the leak); the headline CDF is strict-only
-    assert fv["per_slot"]["0"]["count"] == 3 and fv["cdf_ms"]["count"] == 3
-    assert fv["coverage_at_deadline"] == {"0": {"0": 1.0, "1": 1.0}, "1": {"0": 1.0}}
+    assert fatt["per_slot"]["0"]["count"] == 3 and fatt["cdf_ms"]["count"] == 3
+    assert fatt["coverage_at_deadline"] == {"0": {"0": 1.0, "1": 1.0}, "1": {"0": 1.0}}
     assert kinds["finality_aggregates"]["missing"] == 3
     assert raw["validators"]["v"] == 4
     assert raw["proposer_guard"]["ok"]
@@ -320,7 +320,7 @@ def test_equivalence_fc_committees(tmp_path, capsys):
         "validator_counts": [1, 1, 1, 1],
         "slots": [
             {"slot": 0, "proposer": 0, "committees": [], "subnet_of": [],
-             "finality_vote_buckets": [[0, 1, 0, 1]],
+             "finality_attestation_buckets": [[0, 1, 0, 1]],
              "finality_aggregators": [[{"node": 1, "val": 1, "subnet": 0, "position": 0}],
                                       [{"node": 2, "val": 2, "subnet": 0, "position": 0}]]},
         ],

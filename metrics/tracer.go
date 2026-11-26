@@ -91,12 +91,12 @@ func ACVoteID(slot, val, origin int) MsgID {
 	return MsgID{node.KindACVote, node.Identity{Slot: slot, Subnet: -1, Attester: val, Origin: origin}}
 }
 
-// FinalityVoteID is the MsgID for the finality-chain vote by validator val on subnet in
-// finality slot fslot (riding Slot), published by origin. Under validator segregation the
-// fslot argument carries the AC slot — per-slot keys are distinct by construction, so the
-// MsgID shape (and the CSV/slog schema) is unchanged.
-func FinalityVoteID(fslot, subnet, val, origin int) MsgID {
-	return MsgID{node.KindFinalityVote,
+// FinalityAttestationID is the MsgID for the finality-chain attestation by validator val on subnet
+// in finality slot fslot (riding Slot), published by origin. Under validator segregation the fslot
+// argument carries the AC slot — per-slot keys are distinct by construction, so the MsgID shape
+// (and the CSV/slog schema) is unchanged.
+func FinalityAttestationID(fslot, subnet, val, origin int) MsgID {
+	return MsgID{node.KindFinalityAttestation,
 		node.Identity{Slot: fslot, Subnet: subnet, Attester: val, Origin: origin}}
 }
 
@@ -287,30 +287,30 @@ func (r *Recorder) CustodyCompleteRate(slot int, custody map[int][]int, due time
 	return float64(complete) / float64(total)
 }
 
-// FinalityCoverageAtDeadline is the finality-chain companion to CustodyCompleteRate: over a finality
-// subnet's published votes paired with its aggregators (a vote is not expected back at its own
-// publisher), the share that reached the aggregator by the aggregation deadline `due`. It answers
-// "how much of the subnet's vote does each aggregate capture?" — the aggregators come from the
-// schedule (the Recorder lacks membership), so they're passed in. 0 if the subnet had no votes.
-// Under validator segregation, call it per AC slot (fslot carries the AC slot; the slot's own
-// aggregator hosts and the round's deadline) — the denominator is the actual published count,
-// so the round's cell size is implicit.
+// FinalityCoverageAtDeadline is the finality-chain companion to CustodyCompleteRate: over a
+// finality subnet's published attestations paired with its aggregators (an attestation is not
+// expected back at its own publisher), the share that reached the aggregator by the aggregation
+// deadline `due`. It answers "how many of the subnet's attestations does each aggregate capture?" —
+// the aggregators come from the schedule (the Recorder lacks membership), so they're passed in. 0
+// if the subnet had no attestations. Under validator segregation, call it per AC slot (fslot
+// carries the AC slot; the slot's own aggregator hosts and the round's deadline) — the denominator
+// is the actual published count, so the round's cell size is implicit.
 func (r *Recorder) FinalityCoverageAtDeadline(fslot, subnet int, aggregators []int, due time.Duration) float64 {
 	return r.FinalityCommitteeCoverageAtDeadline(fslot, subnet, nil, aggregators, due)
 }
 
-// FinalityCommitteeCoverageAtDeadline is FinalityCoverageAtDeadline over one committee: only
-// the votes of validators in member count. A nil member counts every vote of the subnet.
+// FinalityCommitteeCoverageAtDeadline is FinalityCoverageAtDeadline over one committee: only the
+// attestations of validators in member count. A nil member counts every attestation of the subnet.
 func (r *Recorder) FinalityCommitteeCoverageAtDeadline(fslot, subnet int, member func(val int) bool,
 	aggregators []int, due time.Duration) float64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	type voteKey struct{ val, origin, agg int }
-	var votes []MsgID
+	var attestations []MsgID
 	for id := range r.pub {
-		if id.Kind == node.KindFinalityVote && id.Slot == fslot && id.Subnet == subnet &&
+		if id.Kind == node.KindFinalityAttestation && id.Slot == fslot && id.Subnet == subnet &&
 			(member == nil || member(id.Attester)) {
-			votes = append(votes, id)
+			attestations = append(attestations, id)
 		}
 	}
 	arrived := map[voteKey]bool{}
@@ -319,7 +319,8 @@ func (r *Recorder) FinalityCommitteeCoverageAtDeadline(fslot, subnet int, member
 		aggSet[a] = true
 	}
 	for _, a := range r.arrivals {
-		if a.ID.Kind != node.KindFinalityVote || a.ID.Slot != fslot || a.ID.Subnet != subnet {
+		if a.ID.Kind != node.KindFinalityAttestation || a.ID.Slot != fslot ||
+			a.ID.Subnet != subnet {
 			continue
 		}
 		if aggSet[a.Node] && a.Delay <= due {
@@ -327,10 +328,10 @@ func (r *Recorder) FinalityCommitteeCoverageAtDeadline(fslot, subnet int, member
 		}
 	}
 	var total, covered int
-	for _, v := range votes {
+	for _, v := range attestations {
 		for _, agg := range aggregators {
 			if agg == v.Origin {
-				continue // an aggregator doesn't receive its own vote (loopback)
+				continue // an aggregator doesn't receive its own attestation (loopback)
 			}
 			total++
 			if arrived[voteKey{v.Attester, v.Origin, agg}] {

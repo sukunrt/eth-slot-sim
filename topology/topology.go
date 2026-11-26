@@ -151,9 +151,9 @@ func (s *countrySelector) next() string {
 // draw.
 const superStream = 7
 
-// FinalityGroupDegree is the same-subnet neighbour floor for finality-subnet members: the vote
-// flood needs every member able to form a full D=8 mesh, which the connectivity tree alone
-// (leaves at degree 1) cannot give. Mirrored by netsim's finalityGroupDegree.
+// FinalityGroupDegree is the same-subnet neighbour floor for finality-subnet members: the
+// attestation flood needs every member able to form a full D=8 mesh, which the connectivity tree
+// alone (leaves at degree 1) cannot give. Mirrored by netsim's finalityGroupDegree.
 const FinalityGroupDegree = 12
 
 // SupernodeIDs is the sorted set of nodes with supernode bandwidth: node 0, plus an

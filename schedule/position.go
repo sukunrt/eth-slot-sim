@@ -2,7 +2,7 @@ package schedule
 
 import "sync"
 
-// The finality position space: a finality vote's wire
+// The finality position space: a finality attestation's wire
 // identity on the partial transport is its committee position — the rank of its validator among
 // the ascending validators of its cell. The cell is the subnet's whole per-validator draw in
 // base mode, the (subnet, round) intersection under segregation. Derived purely from
@@ -54,7 +54,7 @@ func (a *Assignment) round(group int) int {
 	return 0
 }
 
-// FinalityPosition returns val's finality-vote committee position — its rank within its
+// FinalityPosition returns val's finality-attestation committee position — its rank within its
 // (subnet[, round]) cell. -1 when val is out of range.
 func (a *Assignment) FinalityPosition(val int) int {
 	_, pos := a.finalityRanks()
@@ -79,8 +79,8 @@ func (a *Assignment) FinalityValAt(subnet, group, position int) int {
 	return cell[position]
 }
 
-// FinalityCellSize returns the voting population of one (subnet, group key) cell — the partial
-// transport's committee size (bitmap width) for finality votes. 0 when out of range.
+// FinalityCellSize returns the attesting population of one (subnet, group key) cell — the partial
+// transport's committee size (bitmap width) for finality attestations. 0 when out of range.
 func (a *Assignment) FinalityCellSize(subnet, group int) int {
 	cells, _ := a.finalityRanks()
 	if subnet < 0 || subnet >= len(cells) {
@@ -90,7 +90,7 @@ func (a *Assignment) FinalityCellSize(subnet, group int) int {
 }
 
 // HostOf returns the node hosting validator val — the inverse of the hosting rule
-// FinalityVoteDuties enumerates: the contiguous ValidatorCounts range when the Dist seam is
+// FinalityAttestationDuties enumerates: the contiguous ValidatorCounts range when the Dist seam is
 // present (node i hosts [Σ counts[:i], Σ counts[:i+1])), else uniform val % N. -1 when val is
 // out of range.
 func (a *Assignment) HostOf(val int) int {

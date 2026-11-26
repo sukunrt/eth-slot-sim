@@ -29,7 +29,8 @@ func buildNode0(t *testing.T, a *schedule.Assignment) (*node.Node, error) {
 // staggerRun is a valid stagger section: 75% of 12s − 2s tail ⇒ buckets 0..6 at 1s steps.
 func staggerRun() schedule.DecoupledConsensusConfig {
 	return schedule.DecoupledConsensusConfig{Enabled: true, RoundAggregationFraction: 75,
-		FCVoteStagger: true, FCVoteStaggerTailMs: 2000, FCVoteStaggerStepMs: 1000}
+		FCAttestationStagger: true, FCAttestationStaggerTailMs: 2000,
+		FCAttestationStaggerStepMs: 1000}
 }
 
 // committeesPlan makes decoupledPlan an FC-committees plan: X = 2 over its one subnet.
@@ -37,7 +38,7 @@ func committeesPlan(a *schedule.Assignment) {
 	a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
 		RoundAggregationFraction: 75, FCCommitteesPerSubnetPerSlot: 2}
 	a.Params.FCCommitteesPerSubnetPerSlot = 2
-	a.Slots[0].FinalityVoteBuckets = [][]int{{0, 1}}
+	a.Slots[0].FinalityAttestationBuckets = [][]int{{0, 1}}
 	a.Slots[0].FinalityAggregators = [][]schedule.AttesterRef{
 		{{Node: 0, Val: 0, Subnet: 0}}, {{Node: 1, Val: 1, Subnet: 0}}}
 }
@@ -55,7 +56,7 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 			Slots:               []schedule.SlotPlan{{Slot: 0}},
 			Run:                 testRun(),
 		}
-		a.Slots[0].FinalityVoteBuckets = [][]int{{0, 6}}
+		a.Slots[0].FinalityAttestationBuckets = [][]int{{0, 6}}
 		return a
 	}
 	cases := []struct {
@@ -68,7 +69,7 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 		}},
 		{"decoupled without a plan", "no finality chain", func(a *schedule.Assignment) {
 			a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
-				FCVoteOffsetMs: 100, FinalitySlotAggregationFraction: 50}
+				FCAttestationOffsetMs: 100, FinalitySlotAggregationFraction: 50}
 			a.FinalitySubscribers, a.FinalitySubnetOf = nil, nil
 		}},
 		{"partial without a flood", "needs attestation.enabled or decoupled",
@@ -81,11 +82,11 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 		{"unknown transport", "want classic or partial", func(a *schedule.Assignment) {
 			a.Run.Attestation.Transport = "quic"
 		}},
-		{"stagger without the draw", "finality_vote_buckets", func(a *schedule.Assignment) {
+		{"stagger without the draw", "finality_attestation_buckets", func(a *schedule.Assignment) {
 			a.Run.DecoupledConsensus = staggerRun()
-			a.Slots[0].FinalityVoteBuckets = nil
+			a.Slots[0].FinalityAttestationBuckets = nil
 		}},
-		{"draw without the stagger", "finality_vote_buckets", func(a *schedule.Assignment) {
+		{"draw without the stagger", "finality_attestation_buckets", func(a *schedule.Assignment) {
 			a.Run.DecoupledConsensus.Enabled = true
 			a.Run.DecoupledConsensus.RoundAggregationFraction = 75
 		}},
@@ -95,32 +96,34 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 		}},
 		{"stagger without a step", "step_ms", func(a *schedule.Assignment) {
 			a.Run.DecoupledConsensus = staggerRun()
-			a.Run.DecoupledConsensus.FCVoteStaggerStepMs = 0
+			a.Run.DecoupledConsensus.FCAttestationStaggerStepMs = 0
 		}},
 		// 75% of 12s − 2s tail = 7s: bucket 7 publishes at 7s, on the bound.
 		{"bucket past the tail", "not before 7s", func(a *schedule.Assignment) {
 			a.Run.DecoupledConsensus = staggerRun()
-			a.Slots[0].FinalityVoteBuckets = [][]int{{0, 7}}
+			a.Slots[0].FinalityAttestationBuckets = [][]int{{0, 7}}
 		}},
 		{"committees not in the plan", "the plan has 1", func(a *schedule.Assignment) {
 			committeesPlan(a)
 			a.Params.FCCommitteesPerSubnetPerSlot = 0
 		}},
-		{"committees without the draw", "finality_vote_buckets", func(a *schedule.Assignment) {
-			committeesPlan(a)
-			a.Slots[0].FinalityVoteBuckets = nil
-		}},
+		{"committees without the draw", "finality_attestation_buckets",
+			func(a *schedule.Assignment) {
+				committeesPlan(a)
+				a.Slots[0].FinalityAttestationBuckets = nil
+			}},
 		{"committees on a base plan", "segregated", func(a *schedule.Assignment) {
 			committeesPlan(a)
 			a.FinalityRoundOf = nil
 		}},
-		{"committees with the stagger", "excludes fc_vote_stagger", func(a *schedule.Assignment) {
-			committeesPlan(a)
-			a.Run.DecoupledConsensus.FCVoteStagger = true
-		}},
+		{"committees with the stagger", "excludes fc_attestation_stagger",
+			func(a *schedule.Assignment) {
+				committeesPlan(a)
+				a.Run.DecoupledConsensus.FCAttestationStagger = true
+			}},
 		{"committee position past X", "committee position 2", func(a *schedule.Assignment) {
 			committeesPlan(a)
-			a.Slots[0].FinalityVoteBuckets = [][]int{{0, 2}}
+			a.Slots[0].FinalityAttestationBuckets = [][]int{{0, 2}}
 		}},
 		{"aggregators per subnet", "want 2 committees", func(a *schedule.Assignment) {
 			committeesPlan(a)

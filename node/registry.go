@@ -29,13 +29,13 @@ type Identity struct {
 type verifyClass string
 
 const (
-	vcFixed     verifyClass = "fixed"     // fixed per-hop VerifyDelay sleep (the block)
-	vcColumn    verifyClass = "column"    // width-P column verifier (the bursty t=0 wave)
-	vcConsensus verifyClass = "consensus" // attestations + aggregates + sync msgs/contributions
-	vcAC        verifyClass = "ac"        // availability votes
-	vcFCVote    verifyClass = "fcvote"    // finality votes
-	vcFCAgg     verifyClass = "fcagg"     // finality aggregates
-	vcPTC       verifyClass = "ptc"       // PTC votes
+	vcFixed         verifyClass = "fixed"     // fixed per-hop VerifyDelay sleep (the block)
+	vcColumn        verifyClass = "column"    // width-P column verifier (the bursty t=0 wave)
+	vcConsensus     verifyClass = "consensus" // attestations + aggregates + sync msgs/contributions
+	vcAC            verifyClass = "ac"        // availability votes
+	vcFCAttestation verifyClass = "fcatt"     // finality attestations
+	vcFCAgg         verifyClass = "fcagg"     // finality aggregates
+	vcPTC           verifyClass = "ptc"       // PTC votes
 )
 
 // descriptor is one message kind's registry entry: how its topic is matched, which verify
@@ -111,9 +111,9 @@ var registry = []descriptor{
 			return Identity{int(v.Slot), -1, int(v.Val), int(v.Origin)}
 		})},
 	// The finality slot rides Slot for both finality kinds.
-	{kind: KindFinalityVote, prefix: validator.FinalityVoteTopicPrefix, class: vcFCVote,
-		partial: true,
-		decode: decodeAs(func(v *pb.FinalityVote) Identity {
+	{kind: KindFinalityAttestation, prefix: validator.FinalityAttestationTopicPrefix,
+		class: vcFCAttestation, partial: true,
+		decode: decodeAs(func(v *pb.FinalityAttestation) Identity {
 			return Identity{int(v.FinalitySlot), int(v.Subnet), int(v.Val), int(v.Origin)}
 		})},
 	{kind: KindFinalityAggregate, topic: validator.FinalityAggregateTopic, class: vcFCAgg,

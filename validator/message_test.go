@@ -45,9 +45,9 @@ func TestMessageSizesAndFiller(t *testing.T) {
 			}},
 		{"ac vote", MakeACVote(1, 1, 1, 1), ACVoteSize - 10, ACVoteSize + 10,
 			func(b []byte) ([]byte, error) { var m pb.ACVote; err := proto.Unmarshal(b, &m); return m.Payload, err }},
-		{"finality vote", MakeFinalityVote(1, 0, 1, 1), FinalityVoteSize - 10, FinalityVoteSize + 10,
+		{"finality attestation", MakeFinalityAttestation(1, 0, 1, 1), FinalityAttestationSize - 10, FinalityAttestationSize + 10,
 			func(b []byte) ([]byte, error) {
-				var m pb.FinalityVote
+				var m pb.FinalityAttestation
 				err := proto.Unmarshal(b, &m)
 				return m.Payload, err
 			}},

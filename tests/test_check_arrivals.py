@@ -572,24 +572,24 @@ def test_analyze_ptc_votes_csv(tmp_path):
     assert res.ok and res.fraction_voted_block == 0.5
 
 
-# --- finality votes (kind=8, per finality-subnet, distinct per (subnet, val)) ----------
+# --- finality attestations (kind=8, per finality-subnet, distinct per (subnet, val)) ----------
 #
-# Each node emits ONE finality vote per validator it hosts, on THAT VALIDATOR'S drawn subnet
-# (finality_subnet_of; the validator rides the attester field, its host rides origin). It must
-# reach exactly finality_subscribers(subnet) ∪ that finality slot's aggregator HOSTS for the
-# subnet (subscribed from the pre-join through the aggregation deadline — collecting the votes is
+# Each node emits ONE finality attestation per validator it hosts, on THAT VALIDATOR'S drawn subnet
+# (finality_subnet_of; the validator rides the attester field, its host rides origin). It must reach
+# exactly finality_subscribers(subnet) ∪ that finality slot's aggregator HOSTS for the subnet
+# (subscribed from the pre-join through the aggregation deadline — collecting the attestations is
 # their job, so they are REQUIRED) \ {host} — missing/leaked/duplicate all fail. The finality slot
-# rides the slot field. Dissemination-only: no vote bool / no fraction column.
+# rides the slot field. Dissemination-only: no voted bool / no fraction column.
 
 
-def _fvpub(fslot, subnet, val, origin, t_ms):
+def _fattpub(fslot, subnet, val, origin, t_ms):
     return (
         f'{{"msg":"publish","kind":8,"slot":{fslot},"subnet":{subnet},"attester":{val},'
         f'"origin":{origin},"voted_block":false,"t_ns":{t_ms * MS}}}'
     )
 
 
-def _fvarr(node, fslot, subnet, val, origin, t_ms):
+def _fattarr(node, fslot, subnet, val, origin, t_ms):
     return (
         f'{{"msg":"arrival","node":{node},"kind":8,"slot":{fslot},"subnet":{subnet},'
         f'"attester":{val},"origin":{origin},"t_ns":{t_ms * MS}}}'
@@ -617,20 +617,21 @@ def _decoupled_fc(n, v, finality_subscribers, finality_subnet_of, k=1, num_slots
     }
 
 
-def test_finality_vote_full_coverage_ok():
+def test_finality_attestation_full_coverage_ok():
     # subnet 0 members {1,2,3}; val 5 hosted by node 1 publishes, reaches {2,3}.
     data = _decoupled_fc(4, 8, [[1, 2, 3], [0]], [1, 1, 1, 1, 1, 0, 1, 1])
-    lines = [_fvpub(0, 0, 5, 1, 0), _fvarr(2, 0, 0, 5, 1, 200), _fvarr(3, 0, 0, 5, 1, 250)]
+    lines = [_fattpub(0, 0, 5, 1, 0), _fattarr(2, 0, 0, 5, 1, 200), _fattarr(3, 0, 0, 5, 1, 250)]
     pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_finality_votes(pubs, arrs, data)
+    res = ca.analyze_finality_attestations(pubs, arrs, data)
     assert res.expected == 2 and res.arrivals == 2 and res.published == 1
     assert res.missing == [] and res.leaked == [] and res.duplicates == []
     assert res.ok
 
 
-def test_analyze_finality_votes_csv_coverage_ok(tmp_path):
-    # 4 nodes, V=4 (val==node), subnet 0 {0,2}, subnet 1 {1,3}; each val drew its host's own
-    # subnet. Each vote reaches its subnet mate. fslot 0 (k=1). Expected = 2 subnets × 2 votes × 1.
+def test_analyze_finality_attestations_csv_coverage_ok(tmp_path):
+    # 4 nodes, V=4 (val==node), subnet 0 {0,2}, subnet 1 {1,3}; each val drew its host's own subnet.
+    # Each attestation reaches its subnet mate. fslot 0 (k=1). Expected = 2 subnets × 2 attestations
+    # × 1.
     data = _decoupled_fc(4, 4, [[0, 2], [1, 3]], [0, 1, 0, 1])
     csv_path = tmp_path / "simnet_arrivals.csv"
     csv_path.write_text(
@@ -640,16 +641,16 @@ def test_analyze_finality_votes_csv_coverage_ok(tmp_path):
         "3,0,8,1,1,40,false\n"  # val 1 (host 1) reaches mate 3
         "1,0,8,1,3,40,false\n"  # val 3 (host 3) reaches mate 1
     )
-    res = ca.analyze_finality_votes_csv(csv_path, data)
+    res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert res.expected == 4 and res.arrivals == 4 and res.published == 4
     assert res.missing == [] and res.leaked == [] and res.duplicates == []
     assert res.ok
 
 
-def test_analyze_finality_votes_csv_with_validator_counts(tmp_path):
+def test_analyze_finality_attestations_csv_with_validator_counts(tmp_path):
     # The Dist seam: validator_counts [2,1,1] ⇒ node0 hosts vals {0,1}, node1 {2}, node2 {3}
-    # (contiguous ids, NOT val % N). Vals 0,1,2 drew subnet 0 {0,1}: node0's two votes reach
-    # node1, node1's vote reaches node0. Val 3 drew subnet 1 {2}, its own host ⇒ 0 arrivals.
+    # (contiguous ids, NOT val % N). Vals 0,1,2 drew subnet 0 {0,1}: node0's two attestations reach
+    # node1, node1's attestation reaches node0. Val 3 drew subnet 1 {2}, its own host ⇒ 0 arrivals.
     data = _decoupled_fc(3, 4, [[0, 1], [2]], [0, 0, 0, 1])
     data["validator_counts"] = [2, 1, 1]
     csv_path = tmp_path / "simnet_arrivals.csv"
@@ -659,40 +660,40 @@ def test_analyze_finality_votes_csv_with_validator_counts(tmp_path):
         "1,0,8,0,1,40,false\n"  # val 1 (ALSO host 0 under counts) reaches mate 1
         "0,0,8,0,2,40,false\n"  # val 2 (host 1) reaches mate 0
     )
-    res = ca.analyze_finality_votes_csv(csv_path, data)
+    res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert res.expected == 3 and res.arrivals == 3 and res.published == 4
     assert res.missing == [] and res.leaked == [] and res.duplicates == []
     assert res.ok
     # Under the uniform fallback the same arrivals would be wrong (val 1 would host on node 1,
     # making its arrival at node 1 a self-receive and val 2's host node 2 — a different plan).
     del data["validator_counts"]
-    res = ca.analyze_finality_votes_csv(csv_path, data)
+    res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert not res.ok
 
 
-def test_analyze_finality_votes_csv_fanout_and_aggregator_host(tmp_path):
-    # Vals 0,1,2 drew subnet 0 {0,2}; val 1's host (node 1) is NOT a member ⇒ its fan-out vote
-    # is expected at BOTH members. The subnet-0 aggregator val is 3, hosted by node 3 — also not
-    # a member — so node 3 is an expected AND required receiver of every subnet-0 vote. Val 3
-    # drew subnet 1 {1,3}: its vote reaches member 1 (host 3 excluded).
+def test_analyze_finality_attestations_csv_fanout_and_aggregator_host(tmp_path):
+    # Vals 0,1,2 drew subnet 0 {0,2}; val 1's host (node 1) is NOT a member ⇒ its fan-out
+    # attestation is expected at BOTH members. The subnet-0 aggregator val is 3, hosted by node 3 —
+    # also not a member — so node 3 is an expected AND required receiver of every subnet-0
+    # attestation. Val 3 drew subnet 1 {1,3}: its attestation reaches member 1 (host 3 excluded).
     data = _decoupled_fc(4, 4, [[0, 2], [1, 3]], [0, 0, 0, 1], fc_aggs=[[3], []])
     csv_path = tmp_path / "simnet_arrivals.csv"
     csv_path.write_text(
         "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
         "2,0,8,0,0,40,false\n"  # val 0 (host 0, member): mate 2
         "3,0,8,0,0,45,false\n"  # ... and aggregator host 3 (not a member; required, not a leak)
-        "0,0,8,0,1,40,false\n"  # val 1's fan-out vote: member 0
+        "0,0,8,0,1,40,false\n"  # val 1's fan-out attestation: member 0
         "2,0,8,0,1,40,false\n"  # ... member 2
         "3,0,8,0,1,45,false\n"  # ... aggregator host 3
         "0,0,8,0,2,40,false\n"  # val 2 (host 2, member): mate 0
         "3,0,8,0,2,45,false\n"  # ... and aggregator host 3
         "1,0,8,1,3,40,false\n"  # val 3 (host 3): member 1
     )
-    res = ca.analyze_finality_votes_csv(csv_path, data)
+    res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert res.expected == 8 and res.arrivals == 8 and res.published == 4
     assert res.missing == [] and res.leaked == [] and res.duplicates == []
     assert res.ok
-    # Without the aggregator-host arrivals, each subnet-0 vote is missing at node 3.
+    # Without the aggregator-host arrivals, each subnet-0 attestation is missing at node 3.
     csv_path.write_text(
         "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
         "2,0,8,0,0,40,false\n"
@@ -701,12 +702,12 @@ def test_analyze_finality_votes_csv_fanout_and_aggregator_host(tmp_path):
         "0,0,8,0,2,40,false\n"
         "1,0,8,1,3,40,false\n"
     )
-    res = ca.analyze_finality_votes_csv(csv_path, data)
+    res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert res.missing == [(3, 0, 0, 0), (3, 0, 0, 1), (3, 0, 0, 2)]
     assert not res.ok
 
 
-def test_analyze_finality_votes_csv_detects_missing_and_leak(tmp_path):
+def test_analyze_finality_attestations_csv_detects_missing_and_leak(tmp_path):
     # subnet 0 {1,2,3}, V=N=4; vals 1,2,3 drew subnet 0, val 0 subnet 1.
     data = _decoupled_fc(4, 4, [[1, 2, 3], [0]], [1, 0, 0, 0])
     csv_path = tmp_path / "a.csv"
@@ -715,7 +716,7 @@ def test_analyze_finality_votes_csv_detects_missing_and_leak(tmp_path):
         "2,0,8,0,1,40,false\n"  # val 1 (host 1) reaches only 2 (member 3 missing)
         "9,0,8,0,1,40,false\n"  # node 9 not a member -> leak
     )
-    res = ca.analyze_finality_votes_csv(csv_path, data)
+    res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert (3, 0, 0, 1) in res.missing  # val 1 -> member 3 missing
     assert res.leaked == [(9, 0, 0, 1)]
     assert not res.ok
@@ -723,10 +724,10 @@ def test_analyze_finality_votes_csv_detects_missing_and_leak(tmp_path):
 
 # --- validator segregation (per-AC-slot rounds; finality_round_of in schedule.json) ----
 #
-# Under segregation the slot field carries the AC slot: expected voters of slot s are the
-# validators whose round is s % k, aggregators ride EVERY slot (keyed by it), and the NEXT
-# slot's aggregator hosts — pre-joined before slot s's votes publish — are allowed (not leaks)
-# but not required receivers.
+# Under segregation the slot field carries the AC slot: expected attesters of slot s are the
+# validators whose round is s % k, aggregators ride EVERY slot (keyed by it), and the NEXT slot's
+# aggregator hosts — pre-joined before slot s's attestations publish — are allowed (not leaks) but
+# not required receivers.
 
 
 def _segregated_fc(n, v, finality_subscribers, finality_subnet_of, finality_round_of, k=2,
@@ -752,9 +753,9 @@ def _segregated_fc(n, v, finality_subscribers, finality_subnet_of, finality_roun
     }
 
 
-def test_segregated_vote_expected_round_filtered_csv(tmp_path):
-    # V=4 (val==host), subnet 0 {0,2}, subnet 1 {1,3}; rounds: vals 0,1 → 0; vals 2,3 → 1.
-    # Slot 0 expects ONLY round-0 votes (vals 0,1), slot 1 only round-1 (vals 2,3) — 4 votes
+def test_segregated_attestation_expected_round_filtered_csv(tmp_path):
+    # V=4 (val==host), subnet 0 {0,2}, subnet 1 {1,3}; rounds: vals 0,1 → 0; vals 2,3 → 1. Slot 0
+    # expects ONLY round-0 attestations (vals 0,1), slot 1 only round-1 (vals 2,3) — 4 attestations
     # total over the fslot, not 8 (the base analyzer would expect every val every key).
     data = _segregated_fc(4, 4, [[0, 2], [1, 3]], [0, 1, 0, 1], [0, 0, 1, 1])
     csv_path = tmp_path / "simnet_arrivals.csv"
@@ -765,22 +766,22 @@ def test_segregated_vote_expected_round_filtered_csv(tmp_path):
         "0,1,8,0,2,40,false\n"  # slot 1: val 2 (round 1) reaches mate 0
         "1,1,8,1,3,40,false\n"  # slot 1: val 3 (round 1) reaches mate 1
     )
-    res = ca.analyze_finality_votes_csv(csv_path, data)
+    res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert res.expected == 4 and res.arrivals == 4 and res.published == 4
     assert res.missing == [] and res.leaked == [] and res.duplicates == []
     assert res.ok
 
 
-def test_segregated_vote_missing_detected_per_slot(tmp_path):
+def test_segregated_attestation_missing_detected_per_slot(tmp_path):
     data = _segregated_fc(4, 4, [[0, 2], [1, 3]], [0, 1, 0, 1], [0, 0, 1, 1])
     csv_path = tmp_path / "simnet_arrivals.csv"
     csv_path.write_text(
         "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
         "2,0,8,0,0,40,false\n"
         "3,0,8,1,1,40,false\n"
-        "1,1,8,1,3,40,false\n"  # val 2's slot-1 vote never reached member 0
+        "1,1,8,1,3,40,false\n"  # val 2's slot-1 attestation never reached member 0
     )
-    res = ca.analyze_finality_votes_csv(csv_path, data)
+    res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert res.missing == [(0, 1, 0, 2)]
     assert not res.ok
 
@@ -791,38 +792,38 @@ def test_segregated_receivers_aggregator_keyed_by_ac_slot():
     # its arrival is ALLOWED (not a leak) but its absence is no miss; node 5 is a leak.
     data = _segregated_fc(6, 6, [[1, 2], [4, 5]], [0] * 6, [0, 1, 0, 1, 0, 1],
                           slot_aggs=[[[3], []], [[4], []]])
-    base = [_fvpub(0, 0, 0, 0, 0), _fvarr(1, 0, 0, 0, 0, 200), _fvarr(2, 0, 0, 0, 0, 200),
-            _fvarr(3, 0, 0, 0, 0, 220)]
+    base = [_fattpub(0, 0, 0, 0, 0), _fattarr(1, 0, 0, 0, 0, 200), _fattarr(2, 0, 0, 0, 0, 200),
+            _fattarr(3, 0, 0, 0, 0, 220)]
     pubs, arrs = ca.parse_events(base)
-    res = ca.analyze_finality_votes(pubs, arrs, data)
+    res = ca.analyze_finality_attestations(pubs, arrs, data)
     assert res.expected == 3 and res.missing == [] and res.leaked == []
     assert res.ok
     # + the next slot's aggregator host: allowed, still ok.
-    pubs, arrs = ca.parse_events(base + [_fvarr(4, 0, 0, 0, 0, 230)])
-    res = ca.analyze_finality_votes(pubs, arrs, data)
+    pubs, arrs = ca.parse_events(base + [_fattarr(4, 0, 0, 0, 0, 230)])
+    res = ca.analyze_finality_attestations(pubs, arrs, data)
     assert res.missing == [] and res.leaked == [] and res.ok
     # Without the slot's OWN aggregator host: a miss.
     pubs, arrs = ca.parse_events(base[:-1])
-    res = ca.analyze_finality_votes(pubs, arrs, data)
+    res = ca.analyze_finality_attestations(pubs, arrs, data)
     assert res.missing == [(3, 0, 0, 0)] and not res.ok
     # An unrelated node: a leak.
-    pubs, arrs = ca.parse_events(base + [_fvarr(5, 0, 0, 0, 0, 230)])
-    res = ca.analyze_finality_votes(pubs, arrs, data)
+    pubs, arrs = ca.parse_events(base + [_fattarr(5, 0, 0, 0, 0, 230)])
+    res = ca.analyze_finality_attestations(pubs, arrs, data)
     assert res.leaked == [(5, 0, 0, 0)] and not res.ok
 
 
 def test_finality_coverage_at_deadline_segregated():
-    # Subnet 0 members {1,2}; slot 0's subnet-0 aggregator host is 3, publishing its aggregate
-    # at 8000ms. Vote of val 0 reaches host 3 at 2000ms (covered); vote of val 2 reaches it at
-    # 9000ms (after the deadline — counted published, not covered) ⇒ coverage 0.5 for (0, 0).
+    # Subnet 0 members {1,2}; slot 0's subnet-0 aggregator host is 3, publishing its aggregate at
+    # 8000ms. Attestation of val 0 reaches host 3 at 2000ms (covered); attestation of val 2 reaches
+    # it at 9000ms (after the deadline — counted published, not covered) ⇒ coverage 0.5 for (0, 0).
     data = _segregated_fc(6, 6, [[1, 2], [4, 5]], [0] * 6, [0, 1, 0, 1, 0, 1],
                           slot_aggs=[[[3], []], [[3], []]])
     lines = [
-        _fvpub(0, 0, 0, 0, 1000), _fvarr(3, 0, 0, 0, 0, 2000),
-        _fvpub(0, 0, 2, 2, 1000), _fvarr(3, 0, 0, 2, 2, 9000),
+        _fattpub(0, 0, 0, 0, 1000), _fattarr(3, 0, 0, 0, 0, 2000),
+        _fattpub(0, 0, 2, 2, 1000), _fattarr(3, 0, 0, 2, 2, 9000),
         _fapub(0, 0, 3, 8000),
-        # Slot 1 (round 1): val 4's vote reaches host 3 in time ⇒ coverage 1.0 for (1, 0).
-        _fvpub(1, 0, 4, 4, 13000), _fvarr(3, 1, 0, 4, 4, 14000),
+        # Slot 1 (round 1): val 4's attestation reaches host 3 in time ⇒ coverage 1.0 for (1, 0).
+        _fattpub(1, 0, 4, 4, 13000), _fattarr(3, 1, 0, 4, 4, 14000),
         _fapub(1, 0, 3, 20000),
     ]
     pubs, arrs = ca.parse_events(lines)
@@ -833,13 +834,13 @@ def test_finality_coverage_at_deadline_segregated():
 
 
 def test_finality_coverage_at_deadline_excludes_self_and_base_mode():
-    # Base mode (keyed by fslot): the aggregator host IS a vote's publisher — that pair is
-    # excluded (a vote is not expected back at its own publisher), so coverage is over the
-    # other vote only.
+    # Base mode (keyed by fslot): the aggregator host IS an attestation's publisher — that pair is
+    # excluded (an attestation is not expected back at its own publisher), so coverage is over the
+    # other attestation only.
     data = _decoupled_fc(4, 4, [[1, 2]], [0, 0, 0, 0], k=2, num_slots=2, fc_aggs=[[3]])
     lines = [
-        _fvpub(0, 0, 3, 3, 1000),  # val 3's host IS aggregator host 3: excluded pair
-        _fvpub(0, 0, 1, 1, 1000), _fvarr(3, 0, 0, 1, 1, 2000),  # covered
+        _fattpub(0, 0, 3, 3, 1000),  # val 3's host IS aggregator host 3: excluded pair
+        _fattpub(0, 0, 1, 1, 1000), _fattarr(3, 0, 0, 1, 1, 2000),  # covered
         _fapub(0, 0, 3, 8000),
     ]
     pubs, arrs = ca.parse_events(lines)

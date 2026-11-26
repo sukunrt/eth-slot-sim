@@ -114,7 +114,7 @@ func draw(c *config.Config) (*schedule.Assignment, error) {
 		p.FsSubnets = dc.FsSubnets
 		p.FsAggregators = dc.FsAggregators
 		p.ValidatorSegregation = dc.ValidatorSegregation
-		p.FCVoteStaggerBuckets = c.FCVoteStaggerBuckets()
+		p.FCAttestationStaggerBuckets = c.FCAttestationStaggerBuckets()
 		p.FCCommitteesPerSubnetPerSlot = dc.FCCommitteesPerSubnetPerSlot
 	}
 	return schedule.Generate(p, c.Topology.Supers())

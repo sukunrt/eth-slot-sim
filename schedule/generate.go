@@ -50,11 +50,11 @@ type DrawParams struct {
 
 	PTCSize int // Payload Timeliness Committee per slot (0 ⇒ off)
 
-	// Segregation: round s % k's validators vote in AC slot s, aggregators drawn every slot.
+	// Segregation: round s % k's validators attest in AC slot s, aggregators drawn every slot.
 	ValidatorSegregation bool
 	// Each (subnet, round) cell is dealt into this many publish buckets (stagger) or
 	// committees (FC committees, when > 1). Both need segregation; they exclude each other.
-	FCVoteStaggerBuckets         int
+	FCAttestationStaggerBuckets  int
 	FCCommitteesPerSubnetPerSlot int
 
 	// Validator→node distribution. "uniform": v on node v % N. "tiered": regular nodes draw
@@ -165,8 +165,8 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 	if p.ValidatorSegregation && !p.Decoupled {
 		return nil, errors.New("validator_segregation requires decoupled")
 	}
-	if p.FCVoteStaggerBuckets > 0 && !p.ValidatorSegregation {
-		return nil, errors.New("fc_vote_stagger_buckets requires validator_segregation")
+	if p.FCAttestationStaggerBuckets > 0 && !p.ValidatorSegregation {
+		return nil, errors.New("fc_attestation_stagger_buckets requires validator_segregation")
 	}
 	if p.FCCommitteesPerSubnetPerSlot < 1 {
 		return nil, errors.New("fc_committees_per_subnet_per_slot must be >= 1")
@@ -175,7 +175,7 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 		if !p.ValidatorSegregation {
 			return nil, errors.New("fc_committees_per_subnet_per_slot > 1 requires validator_segregation")
 		}
-		if p.FCVoteStaggerBuckets > 0 {
+		if p.FCAttestationStaggerBuckets > 0 {
 			return nil, errors.New("fc_committees_per_subnet_per_slot > 1 excludes the stagger")
 		}
 	}
@@ -434,15 +434,15 @@ func slotPlan(p DrawParams, a *Assignment, slot, proposer int, nodeOf func(int) 
 			}
 		}
 	}
-	buckets := p.FCVoteStaggerBuckets
+	buckets := p.FCAttestationStaggerBuckets
 	if p.FCCommitteesPerSubnetPerSlot > 1 {
 		buckets = p.FCCommitteesPerSubnetPerSlot
 	}
 	if buckets > 0 && a.ValidatorsPerRoundSubnet != nil {
 		cells := a.ValidatorsPerRoundSubnet[slot%p.AcSlotsPerFinalitySlot]
-		sp.FinalityVoteBuckets = make([][]int, len(cells))
+		sp.FinalityAttestationBuckets = make([][]int, len(cells))
 		for subnet, size := range cells {
-			sp.FinalityVoteBuckets[subnet] = dealBuckets(rng(p.Seed, 15, slot, subnet), size, buckets)
+			sp.FinalityAttestationBuckets[subnet] = dealBuckets(rng(p.Seed, 15, slot, subnet), size, buckets)
 		}
 	}
 	if p.PTCSize > 0 {

@@ -61,12 +61,12 @@ decoupled_consensus:
   fs_subnets: 3
   fs_aggregators: 2
   finality_slot_aggregation_fraction: 40
-  fc_vote_offset_ms: 1500
+  fc_attestation_offset_ms: 1500
   validator_segregation: true
   round_aggregation_fraction: 70
-  fc_vote_stagger: true
-  fc_vote_stagger_tail_ms: 1500
-  fc_vote_stagger_step_ms: 500
+  fc_attestation_stagger: true
+  fc_attestation_stagger_tail_ms: 1500
+  fc_attestation_stagger_step_ms: 500
 epbs:
   consensus_block_size: 3072
   payload_offset_ms: 400
@@ -101,7 +101,7 @@ const decoupledYAML = "topology:\n  num_nodes: 16\n  degree: 6\n  super_node_fra
 const segregatedYAML = decoupledYAML + "  validator_segregation: true\n"
 
 const staggeredYAML = segregatedYAML +
-	"  round_aggregation_fraction: 75\n  fc_vote_stagger: true\n"
+	"  round_aggregation_fraction: 75\n  fc_attestation_stagger: true\n"
 
 func parse(t *testing.T, yaml string) *config.Config {
 	t.Helper()
@@ -331,7 +331,7 @@ func TestRunSectionCarriesDecoupledKnobs(t *testing.T) {
 	checkJSON(t, dc, []jsonCheck{
 		{[]string{"enabled"}, true},
 		{[]string{"ac_slots_per_finality_slot"}, 2},
-		{[]string{"fc_vote_offset_ms"}, 1000},
+		{[]string{"fc_attestation_offset_ms"}, 1000},
 		{[]string{"finality_slot_aggregation_fraction"}, 50},
 		{[]string{"validator_segregation"}, false},
 	})
@@ -390,10 +390,10 @@ func buckets(t *testing.T, p *Plan) map[int]bool {
 	t.Helper()
 	out := map[int]bool{}
 	for _, s := range p.Assignment.Slots {
-		if s.FinalityVoteBuckets == nil {
-			t.Fatalf("slot %d has no finality vote buckets", s.Slot)
+		if s.FinalityAttestationBuckets == nil {
+			t.Fatalf("slot %d has no finality attestation buckets", s.Slot)
 		}
-		for _, cell := range s.FinalityVoteBuckets {
+		for _, cell := range s.FinalityAttestationBuckets {
 			for _, b := range cell {
 				out[b] = true
 			}
@@ -402,7 +402,7 @@ func buckets(t *testing.T, p *Plan) map[int]bool {
 	return out
 }
 
-func TestDrawCarriesFCVoteBuckets(t *testing.T) {
+func TestDrawCarriesFCAttestationBuckets(t *testing.T) {
 	c := parse(t, staggeredYAML)
 	for b := range buckets(t, build(t, c)) {
 		if b < 0 || b >= 7 {
@@ -416,15 +416,15 @@ func TestDrawCarriesFCVoteBuckets(t *testing.T) {
 }
 
 func TestStaggerNotesExplicitOffset(t *testing.T) {
-	c := parse(t, staggeredYAML+"  fc_vote_offset_ms: 500\n")
-	if !hasNote(c, "fc_vote_offset_ms (500) ignored") {
+	c := parse(t, staggeredYAML+"  fc_attestation_offset_ms: 500\n")
+	if !hasNote(c, "fc_attestation_offset_ms (500) ignored") {
 		t.Errorf("notes %q lack the ignored offset", c.Notes())
 	}
 }
 
 func TestDrawCarriesFCCommittees(t *testing.T) {
 	c := parse(t, segregatedYAML+
-		"  fc_committees_per_subnet_per_slot: 3\n  fc_vote_offset_ms: 500\n")
+		"  fc_committees_per_subnet_per_slot: 3\n  fc_attestation_offset_ms: 500\n")
 	p := build(t, c)
 	if got := p.Assignment.Params.FCCommitteesPerSubnetPerSlot; got != 3 {
 		t.Errorf("fc_committees_per_subnet_per_slot = %d, want 3", got)
@@ -439,7 +439,7 @@ func TestDrawCarriesFCCommittees(t *testing.T) {
 			t.Errorf("committee position %d outside [0, 3)", b)
 		}
 	}
-	if !hasNote(c, "fc_committees_per_subnet_per_slot: fc_vote_offset_ms (500) ignored") {
+	if !hasNote(c, "fc_committees_per_subnet_per_slot: fc_attestation_offset_ms (500) ignored") {
 		t.Errorf("notes %q lack the ignored offset", c.Notes())
 	}
 }

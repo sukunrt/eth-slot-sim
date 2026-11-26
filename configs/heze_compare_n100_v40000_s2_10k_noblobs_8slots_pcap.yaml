@@ -149,7 +149,7 @@ decoupled_consensus:
   fs_subnets: 2
   fs_aggregators: 64
   validator_segregation: true
-  fc_vote_offset_ms: 0
+  fc_attestation_offset_ms: 0
   round_aggregation_fraction: 75
 epbs:
   enabled: true

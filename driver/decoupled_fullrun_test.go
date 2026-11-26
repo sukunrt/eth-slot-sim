@@ -19,7 +19,7 @@ import (
 // k=2, fs_subnets=2, fs_aggregators=2, num_columns=8. The full-custody backbone {0,1,2,3} proposes
 // and originates columns; every node custodies every column (so the AC gate is satisfiable). FC
 // member subnets are an even node partition (the stable receiver core); each VALIDATOR draws its
-// voting subnet independently (finality_subnet_of), so nodes fan out where they aren't members;
+// attesting subnet independently (finality_subnet_of), so nodes fan out where they aren't members;
 // per-finality-slot aggregators are validators drawn from the ENTIRE set.
 func sizedDecoupledAssignment(seed uint64) *schedule.Assignment {
 	const n, v, acVoteSize, k, fsSubnets, fsAgg, numColumns, numSlots = 16, 32, 8, 2, 2, 2, 8, 5
@@ -40,9 +40,9 @@ func sizedDecoupledAssignment(seed uint64) *schedule.Assignment {
 	// The validator partition: an independent uniform draw per validator; vps counts the draw.
 	subnetOf := make([]int, v)
 	vps := make([]int, fsSubnets)
-	voteRng := rand.New(rand.NewPCG(seed, 300))
+	attestationRng := rand.New(rand.NewPCG(seed, 300))
 	for val := range subnetOf {
-		subnetOf[val] = voteRng.IntN(fsSubnets)
+		subnetOf[val] = attestationRng.IntN(fsSubnets)
 		vps[subnetOf[val]]++
 	}
 
@@ -81,9 +81,10 @@ func sizedDecoupledAssignment(seed uint64) *schedule.Assignment {
 }
 
 // A sized decoupled run exercises all three floods together — the column-gated AC vote (every AC
-// slot), and, on the finality clock, the per-subnet finality votes and the global population-scaled
-// aggregates. It produces every headline CDF with full coverage, and a settled finality slot's votes
-// reach the aggregators by the aggregation deadline. Race-skipped (the flood overflows TSan's epoch).
+// slot), and, on the finality clock, the per-subnet finality attestations and the global
+// population-scaled aggregates. It produces every headline CDF with full coverage, and a settled
+// finality slot's attestations reach the aggregators by the aggregation deadline. Race-skipped (the
+// flood overflows TSan's epoch).
 func TestDecoupledFullRunOutputs(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
@@ -91,7 +92,7 @@ func TestDecoupledFullRunOutputs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := sizedDecoupledAssignment(42)
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
 			FinalitySlotAggregationFraction: 50}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
 
@@ -105,7 +106,7 @@ func TestDecoupledFullRunOutputs(t *testing.T) {
 		}
 
 		// FC: finality slot 1 (settled — its boundary is AC slot 2, aggregate at AC slot 3).
-		assertFinalityVoteCoverage(t, a, rec, 1)
+		assertFinalityAttestationCoverage(t, a, rec, 1)
 		assertFinalityAggregateCoverage(t, a, rec, 1)
 
 		// The seed must exercise the foreign-aggregator path (else the fixture degenerated):
@@ -122,8 +123,9 @@ func TestDecoupledFullRunOutputs(t *testing.T) {
 			t.Fatal("fixture degenerated: every fslot-1 aggregator host is a member of its subnet")
 		}
 
-		// Coverage at the aggregation deadline: every subnet's votes reach its aggregator hosts
-		// well within (aggregation_fraction − fc_vote_offset) = 12s − 1s of the vote.
+		// Coverage at the aggregation deadline: every subnet's attestations reach its aggregator
+		// hosts well within (aggregation_fraction − fc_attestation_offset) = 12s − 1s of the
+		// attestation.
 		for subnet, refs := range a.Slots[2].FinalityAggregators {
 			aggs := aggHostNodes(refs)
 			if got := rec.FinalityCoverageAtDeadline(1, subnet, aggs, 11*time.Second); got != 1.0 {
@@ -138,7 +140,8 @@ func TestDecoupledFullRunOutputs(t *testing.T) {
 			slot int
 		}{
 			{"AC block", node.KindBlock, 1}, {"AC vote", node.KindACVote, 1},
-			{"FC vote", node.KindFinalityVote, 1}, {"FC aggregate", node.KindFinalityAggregate, 1},
+			{"FC attestation", node.KindFinalityAttestation, 1},
+			{"FC aggregate", node.KindFinalityAggregate, 1},
 		} {
 			var delays []time.Duration
 			for _, ar := range rec.Arrivals() {
@@ -166,8 +169,8 @@ func TestDecoupledRunDeterministic(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			a := sizedDecoupledAssignment(42)
 			rec := metrics.NewRecorder()
-			dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
-				FinalitySlotAggregationFraction: 50}
+			dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2,
+				FCAttestationOffset: time.Second, FinalitySlotAggregationFraction: 50}
 			s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
 			s.run(t, 5)
 			for _, ar := range rec.Arrivals() {

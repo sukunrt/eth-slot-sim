@@ -27,7 +27,7 @@ const (
 )
 
 func (stubResolver) CommitteeSize(kind Kind, subnet, group int) int {
-	if kind == KindFinalityVote {
+	if kind == KindFinalityAttestation {
 		return stubFcBase + subnet
 	}
 	return stubSc
@@ -119,16 +119,16 @@ func makePeers(n int, gossip bool) map[peer.ID]partialPeerState {
 func TestPerKindCommitteeWidth(t *testing.T) {
 	m := newTestPartialManager(t)
 	m.publishLocal(attTopic, 1, 0, []byte("s"), []byte("d"))
-	m.publishLocal(validator.FinalityVoteTopic(0), 1, 0, []byte("s"), []byte("d"))
-	m.publishLocal(validator.FinalityVoteTopic(5), 1, 0, []byte("s"), []byte("d"))
+	m.publishLocal(validator.FinalityAttestationTopic(0), 1, 0, []byte("s"), []byte("d"))
+	m.publishLocal(validator.FinalityAttestationTopic(5), 1, 0, []byte("s"), []byte("d"))
 
 	for _, tc := range []struct {
 		topic string
 		size  int
 	}{
 		{attTopic, stubSc},
-		{validator.FinalityVoteTopic(0), stubFcBase},
-		{validator.FinalityVoteTopic(5), stubFcBase + 5},
+		{validator.FinalityAttestationTopic(0), stubFcBase},
+		{validator.FinalityAttestationTopic(5), stubFcBase + 5},
 	} {
 		g := m.group(tc.topic, 1)
 		if g == nil {
@@ -395,7 +395,7 @@ func TestPrunePartialClearsGroups(t *testing.T) {
 	m.publishLocal(attTopic, 1, 0, []byte("s"), []byte("d"))
 	m.publishLocal(validator.AttestationTopic(2), 1, 0, []byte("s"), []byte("d"))
 	m.publishLocal(attTopic, 2, 0, []byte("s"), []byte("d"))
-	m.publishLocal(validator.FinalityVoteTopic(0), 1, 0, []byte("s"), []byte("d"))
+	m.publishLocal(validator.FinalityAttestationTopic(0), 1, 0, []byte("s"), []byte("d"))
 	if got := m.node.LivePartialGroups(); got != 4 {
 		t.Fatalf("live groups = %d, want 4", got)
 	}
@@ -403,11 +403,11 @@ func TestPrunePartialClearsGroups(t *testing.T) {
 	if got := m.node.LivePartialGroups(); got != 2 {
 		t.Fatalf("live groups after prune = %d, want 2", got)
 	}
-	if m.group(attTopic, 2) == nil || m.group(validator.FinalityVoteTopic(0), 1) == nil {
+	if m.group(attTopic, 2) == nil || m.group(validator.FinalityAttestationTopic(0), 1) == nil {
 		t.Fatal("prune dropped an unrelated group")
 	}
 	m.node.PrunePartial(KindAttestation, 2)
-	m.node.PrunePartial(KindFinalityVote, 1)
+	m.node.PrunePartial(KindFinalityAttestation, 1)
 	if got := m.node.LivePartialGroups(); got != 0 {
 		t.Fatalf("live groups after full prune = %d, want 0", got)
 	}

@@ -78,7 +78,7 @@ func TestNodeUnsubscribe(t *testing.T) {
 		}()
 
 		// Nodes 1 and 2 subscribe a finality subnet; node 0 is a fan-out publisher (Join only).
-		topic := validator.FinalityVoteTopic(3)
+		topic := validator.FinalityAttestationTopic(3)
 		for _, nd := range nodes[1:] {
 			if err := nd.Subscribe(topic); err != nil {
 				t.Fatalf("subscribe %d: %v", nd.Num, err)
@@ -91,15 +91,15 @@ func TestNodeUnsubscribe(t *testing.T) {
 
 		publish := func(val int) {
 			t.Helper()
-			msg := validator.MakeFinalityVote(0, 3, val, 0)
+			msg := validator.MakeFinalityAttestation(0, 3, val, 0)
 			if err := nodes[0].Publish(ctx, topic, msg.Payload); err != nil {
 				t.Fatalf("publish: %v", err)
 			}
 		}
 		publish(7)
 		r := <-got
-		if r.Kind != node.KindFinalityVote {
-			t.Fatalf("kind = %d, want KindFinalityVote", r.Kind)
+		if r.Kind != node.KindFinalityAttestation {
+			t.Fatalf("kind = %d, want KindFinalityAttestation", r.Kind)
 		}
 
 		// After Unsubscribe (twice — idempotent), node 1 receives nothing further.
@@ -119,7 +119,7 @@ func TestNodeUnsubscribe(t *testing.T) {
 		for len(got2) > 0 { // drop node 2's copies of the earlier publishes
 			<-got2
 		}
-		msg := validator.MakeFinalityVote(0, 3, 9, 1)
+		msg := validator.MakeFinalityAttestation(0, 3, 9, 1)
 		if err := nodes[1].Publish(ctx, topic, msg.Payload); err != nil {
 			t.Fatalf("publish after unsubscribe: %v", err)
 		}
@@ -158,7 +158,7 @@ func TestPublishBurstNotSelfVerified(t *testing.T) {
 				nd.Close()
 			}
 		}()
-		topic := validator.FinalityVoteTopic(0)
+		topic := validator.FinalityAttestationTopic(0)
 		for _, nd := range nodes {
 			if err := nd.Subscribe(topic); err != nil {
 				t.Fatalf("subscribe %d: %v", nd.Num, err)
@@ -169,7 +169,7 @@ func TestPublishBurstNotSelfVerified(t *testing.T) {
 		const burst = 8
 		start := time.Now()
 		for v := range burst {
-			msg := validator.MakeFinalityVote(0, 0, v, 0)
+			msg := validator.MakeFinalityAttestation(0, 0, v, 0)
 			if err := nodes[0].Publish(ctx, topic, msg.Payload); err != nil {
 				t.Fatalf("publish %d: %v", v, err)
 			}
@@ -180,10 +180,11 @@ func TestPublishBurstNotSelfVerified(t *testing.T) {
 		}
 
 		// The whole burst lands within ~one receive-side batch cycle (+ slack), not one
-		// cycle per vote.
+		// cycle per attestation.
 		time.Sleep(2*window + time.Second)
 		if n := len(got); n != burst {
-			t.Fatalf("receiver got %d/%d votes within 2 windows — burst still trickling", n, burst)
+			t.Fatalf("receiver got %d/%d attestations within 2 windows — burst still trickling",
+				n, burst)
 		}
 	})
 }
@@ -219,7 +220,7 @@ func TestFloodBeyondTopicValidatorConcurrency(t *testing.T) {
 				nd.Close()
 			}
 		}()
-		topic := validator.FinalityVoteTopic(0)
+		topic := validator.FinalityAttestationTopic(0)
 		for _, nd := range nodes {
 			if err := nd.Subscribe(topic); err != nil {
 				t.Fatalf("subscribe %d: %v", nd.Num, err)
@@ -229,7 +230,7 @@ func TestFloodBeyondTopicValidatorConcurrency(t *testing.T) {
 
 		const burst = 1500 // > the library's per-topic 1024
 		for v := range burst {
-			msg := validator.MakeFinalityVote(0, 0, v, 0)
+			msg := validator.MakeFinalityAttestation(0, 0, v, 0)
 			if err := nodes[0].Publish(ctx, topic, msg.Payload); err != nil {
 				t.Fatalf("publish %d: %v", v, err)
 			}

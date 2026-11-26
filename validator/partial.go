@@ -19,11 +19,11 @@ const (
 	PartialSignatureSize = 96
 )
 
-// MakePartialAttData builds the shared attestation_data for one (slot/group, subnet, vote)
-// bucket: the vote scalars + all-ones filler to size. Deterministic — every attester voting the
-// same way produces byte-identical data, and the bytes ARE the bucket key (the transport never
-// parses them). votedOrigin is the voted block's origin when >= 0 (pass 0 for vote-free kinds,
-// i.e. finality votes this cut) or the prior-head sentinel when < 0, exactly as MakeAttestation
+// MakePartialAttData builds the shared attestation_data for one (slot/group, subnet, vote) bucket:
+// the vote scalars + all-ones filler to size. Deterministic — every attester voting the same way
+// produces byte-identical data, and the bytes ARE the bucket key (the transport never parses them).
+// votedOrigin is the voted block's origin when >= 0 (pass 0 for kinds with no voted block, i.e.
+// finality attestations this cut) or the prior-head sentinel when < 0, exactly as MakeAttestation
 // encodes it — so a committee's block-voters and prior-head-voters form two fork buckets.
 func MakePartialAttData(slot, subnet, votedOrigin, size int) []byte {
 	voted := PriorHead

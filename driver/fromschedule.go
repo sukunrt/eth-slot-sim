@@ -67,7 +67,7 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		}
 		attest, syncEmit = false, false // the AC vote replaces attestations + sync
 		dc = &DecoupledParams{AcSlotsPerFinalitySlot: a.Params.AcSlotsPerFinalitySlot,
-			FCVoteOffset:                    ms(dcc.FCVoteOffsetMs),
+			FCAttestationOffset:             ms(dcc.FCAttestationOffsetMs),
 			FinalitySlotAggregationFraction: dcc.FinalitySlotAggregationFraction,
 			ValidatorSegregation:            a.Segregated(),
 			RoundAggregationFraction:        dcc.RoundAggregationFraction}
@@ -76,33 +76,35 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 			return nil, nil, fmt.Errorf("fc_committees_per_subnet_per_slot is %d but the plan "+
 				"has %d", x, a.FinalityCommittees())
 		}
-		if want := dcc.FCVoteStagger || x > 1; want != a.HasFinalityVoteBuckets() {
-			return nil, nil, fmt.Errorf("fc_vote_stagger is %v and "+
-				"fc_committees_per_subnet_per_slot is %d, but the plan's finality_vote_buckets "+
-				"say %v", dcc.FCVoteStagger, x, a.HasFinalityVoteBuckets())
+		if want := dcc.FCAttestationStagger || x > 1; want != a.HasFinalityAttestationBuckets() {
+			return nil, nil, fmt.Errorf("fc_attestation_stagger is %v and "+
+				"fc_committees_per_subnet_per_slot is %d, but the plan's "+
+				"finality_attestation_buckets say %v", dcc.FCAttestationStagger, x,
+				a.HasFinalityAttestationBuckets())
 		}
 		if x > 1 {
-			if err := checkFCCommittees(a, x, dcc.FCVoteStagger); err != nil {
+			if err := checkFCCommittees(a, x, dcc.FCAttestationStagger); err != nil {
 				return nil, nil, err
 			}
 			dc.FCCommittees = x
 		}
-		if dcc.FCVoteStagger {
+		if dcc.FCAttestationStagger {
 			if !a.Segregated() {
-				return nil, nil, errors.New("fc_vote_stagger needs a segregated plan")
+				return nil, nil, errors.New("fc_attestation_stagger needs a segregated plan")
 			}
-			step := ms(dcc.FCVoteStaggerStepMs)
+			step := ms(dcc.FCAttestationStaggerStepMs)
 			if step <= 0 {
-				return nil, nil, errors.New("fc_vote_stagger but fc_vote_stagger_step_ms is unset")
+				return nil, nil, errors.New("fc_attestation_stagger but " +
+					"fc_attestation_stagger_step_ms is unset")
 			}
 			slot := seconds(run.SlotDurationSeconds)
 			due := time.Duration(dcc.RoundAggregationFraction) * slot / 100
-			last := time.Duration(a.MaxFinalityVoteBucket()) * step
-			if end := due - ms(dcc.FCVoteStaggerTailMs); last >= end {
-				return nil, nil, fmt.Errorf("the last FC-vote bucket publishes at %v, not "+
-					"before %v (aggregation deadline − fc_vote_stagger_tail_ms)", last, end)
+			last := time.Duration(a.MaxFinalityAttestationBucket()) * step
+			if end := due - ms(dcc.FCAttestationStaggerTailMs); last >= end {
+				return nil, nil, fmt.Errorf("the last FC-attestation bucket publishes at %v, not "+
+					"before %v (aggregation deadline − fc_attestation_stagger_tail_ms)", last, end)
 			}
-			dc.FCVoteStaggerStep = step
+			dc.FCAttestationStaggerStep = step
 		}
 	}
 
@@ -181,9 +183,9 @@ func checkFCCommittees(a *schedule.Assignment, x int, stagger bool) error {
 		return errors.New("fc_committees_per_subnet_per_slot > 1 needs a segregated plan")
 	}
 	if stagger {
-		return errors.New("fc_committees_per_subnet_per_slot > 1 excludes fc_vote_stagger")
+		return errors.New("fc_committees_per_subnet_per_slot > 1 excludes fc_attestation_stagger")
 	}
-	if m := a.MaxFinalityVoteBucket(); m >= x {
+	if m := a.MaxFinalityAttestationBucket(); m >= x {
 		return fmt.Errorf("the plan has committee position %d, want < %d", m, x)
 	}
 	want := x * len(a.FinalitySubscribers)

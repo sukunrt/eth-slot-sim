@@ -11,18 +11,18 @@ import (
 // tracer, and analysis/check_arrivals.py hardcodes them. Renumbering breaks every analyzer.
 func TestKindValuesPinned(t *testing.T) {
 	pinned := map[Kind]int{
-		KindBlock:             1,
-		KindAttestation:       2,
-		KindAggregate:         3,
-		KindColumn:            4,
-		KindSyncMessage:       5,
-		KindSyncContribution:  6,
-		KindACVote:            7,
-		KindFinalityVote:      8,
-		KindFinalityAggregate: 9,
-		KindConsensusBlock:    10,
-		KindExecutionPayload:  11,
-		KindPTCVote:           12,
+		KindBlock:               1,
+		KindAttestation:         2,
+		KindAggregate:           3,
+		KindColumn:              4,
+		KindSyncMessage:         5,
+		KindSyncContribution:    6,
+		KindACVote:              7,
+		KindFinalityAttestation: 8,
+		KindFinalityAggregate:   9,
+		KindConsensusBlock:      10,
+		KindExecutionPayload:    11,
+		KindPTCVote:             12,
 	}
 	if len(pinned) != len(registry) {
 		t.Fatalf("registry has %d kinds, pinned table has %d", len(registry), len(pinned))
@@ -91,9 +91,9 @@ func TestPartialKindFor(t *testing.T) {
 		kind != KindAttestation || subnet != 7 {
 		t.Fatalf("attestation topic = (%d, %d, %v), want (KindAttestation, 7, true)", kind, subnet, ok)
 	}
-	if kind, subnet, ok := partialKindFor(validator.FinalityVoteTopic(3)); !ok ||
-		kind != KindFinalityVote || subnet != 3 {
-		t.Fatalf("finality topic = (%d, %d, %v), want (KindFinalityVote, 3, true)", kind, subnet, ok)
+	if kind, subnet, ok := partialKindFor(validator.FinalityAttestationTopic(3)); !ok ||
+		kind != KindFinalityAttestation || subnet != 3 {
+		t.Fatalf("finality topic = (%d, %d, %v), want (KindFinalityAttestation, 3, true)", kind, subnet, ok)
 	}
 	for _, topic := range []string{
 		validator.BlockTopic,

@@ -19,7 +19,7 @@ import (
 // draw roundOf joins subnetOf (V = len = len(subnetOf); v's host is v % N), the (round, subnet)
 // cell counts are accumulated from the two, and aggregators — slotAggs[slot][subnet] = validator
 // ids — ride EVERY slot (each AC slot is a round). slotAggs may be nil (no aggregation phase:
-// isolates the vote, like the base fixture).
+// isolates the attestation, like the base fixture).
 func segregatedFCAssignment(
 	n, k int, subnets [][]int, subnetOf, roundOf []int, slotAggs [][][]int, proposer, numSlots int,
 ) *schedule.Assignment {
@@ -61,14 +61,15 @@ func segregatedFCAssignment(
 	}
 }
 
-// svExpectedReceivers is the expected receiver set of validator val's round vote in AC slot
-// `slot`: the stable members of its drawn subnet ∪ THAT SLOT's aggregator host nodes for the
-// subnet ∪ the NEXT slot's aggregator hosts — those pre-join (Subscribe) at beginSlot(slot),
-// before the vote publishes at +fc_vote_offset, so they hear the current round's tail by
+// segFattExpectedReceivers is the expected receiver set of validator val's round attestation in AC
+// slot `slot`: the stable members of its drawn subnet ∪ THAT SLOT's aggregator host nodes for the
+// subnet ∪ the NEXT slot's aggregator hosts — those pre-join (Subscribe) at beginSlot(slot), before
+// the attestation publishes at +fc_attestation_offset, so they hear the current round's tail by
 // construction (the per-slot cadence's inherent overlap; in base mode the next pre-join always
-// lands after the votes). Minus the publishing host when it is in the set. With FC committees
-// the hosts of every committee on the subnet count: each holds the subnet until the deadline.
-func svExpectedReceivers(a *schedule.Assignment, slot, val int) map[int]bool {
+// lands after the attestations). Minus the publishing host when it is in the set. With FC
+// committees the hosts of every committee on the subnet count: each holds the subnet until the
+// deadline.
+func segFattExpectedReceivers(a *schedule.Assignment, slot, val int) map[int]bool {
 	subnet := a.FinalitySubnetOf[val]
 	want := map[int]bool{}
 	for _, nd := range a.FinalitySubscribers[subnet] {
@@ -88,58 +89,60 @@ func svExpectedReceivers(a *schedule.Assignment, slot, val int) map[int]bool {
 	return want
 }
 
-// assertRoundVoteCoverage checks the segregation invariant for AC slot `slot`: ONLY validators
-// whose round is slot % k have votes there, and each reaches exactly svExpectedReceivers — no
-// missing, no dup, no leak, no out-of-round vote.
-func assertRoundVoteCoverage(t *testing.T, a *schedule.Assignment, rec *metrics.Recorder, slot int) {
+// assertRoundAttestationCoverage checks the segregation invariant for AC slot `slot`: ONLY
+// validators whose round is slot % k have attestations there, and each reaches exactly
+// segFattExpectedReceivers — no missing, no dup, no leak, no out-of-round attestation.
+func assertRoundAttestationCoverage(t *testing.T, a *schedule.Assignment, rec *metrics.Recorder,
+	slot int) {
 	t.Helper()
 	k := a.Params.AcSlotsPerFinalitySlot
-	got := map[fvKey]map[int]bool{}
+	got := map[fattKey]map[int]bool{}
 	for _, ar := range rec.Arrivals() {
-		if ar.ID.Kind != node.KindFinalityVote || ar.ID.Slot != slot {
+		if ar.ID.Kind != node.KindFinalityAttestation || ar.ID.Slot != slot {
 			continue
 		}
 		if a.FinalityRoundOf[ar.ID.Attester] != slot%k {
-			t.Fatalf("slot %d carries a vote from val %d of round %d (want only round %d)",
+			t.Fatalf("slot %d carries an attestation from val %d of round %d (want only round %d)",
 				slot, ar.ID.Attester, a.FinalityRoundOf[ar.ID.Attester], slot%k)
 		}
-		key := fvKey{ar.ID.Subnet, ar.ID.Attester}
+		key := fattKey{ar.ID.Subnet, ar.ID.Attester}
 		if got[key] == nil {
 			got[key] = map[int]bool{}
 		}
 		if got[key][ar.Node] {
-			t.Fatalf("duplicate round vote subnet %d val %d at node %d", key.subnet, key.val, ar.Node)
+			t.Fatalf("duplicate round attestation subnet %d val %d at node %d",
+				key.subnet, key.val, ar.Node)
 		}
 		got[key][ar.Node] = true
 	}
 	for val, subnet := range a.FinalitySubnetOf {
-		g := got[fvKey{subnet, val}]
+		g := got[fattKey{subnet, val}]
 		if a.FinalityRoundOf[val] != slot%k {
 			if g != nil {
-				t.Fatalf("val %d (round %d) voted in slot %d", val, a.FinalityRoundOf[val], slot)
+				t.Fatalf("val %d (round %d) attested in slot %d", val, a.FinalityRoundOf[val], slot)
 			}
 			continue
 		}
-		want := svExpectedReceivers(a, slot, val)
+		want := segFattExpectedReceivers(a, slot, val)
 		for rcv := range g {
 			if !want[rcv] {
-				t.Fatalf("round vote subnet %d val %d leaked to %d", subnet, val, rcv)
+				t.Fatalf("round attestation subnet %d val %d leaked to %d", subnet, val, rcv)
 			}
 		}
 		if len(g) != len(want) {
-			t.Fatalf("round vote subnet %d val %d: got %d receivers %v, want %d %v",
+			t.Fatalf("round attestation subnet %d val %d: got %d receivers %v, want %d %v",
 				subnet, val, len(g), keys(g), len(want), keys(want))
 		}
 	}
 }
 
-// In AC slot s, ONLY the validators whose drawn round is s % k emit finality votes — each on its
-// validator's drawn subnet, reaching exactly the subnet's other members — and over one full
-// finality slot (k AC slots) every validator votes exactly once. Both rounds populate both
+// In AC slot s, ONLY the validators whose drawn round is s % k emit finality attestations — each on
+// its validator's drawn subnet, reaching exactly the subnet's other members — and over one full
+// finality slot (k AC slots) every validator attests exactly once. Both rounds populate both
 // subnets here, so each slot carries a member publish and a fan-out publish per node.
-func TestSegregatedRoundVoteCoverage(t *testing.T) {
+func TestSegregatedRoundAttestationCoverage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		// 8 nodes, member partition evens/odds. V=16, host = v%8; vals 0..7 vote subnet 0,
+		// 8 nodes, member partition evens/odds. V=16, host = v%8; vals 0..7 attest on subnet 0,
 		// vals 8..15 subnet 1; round = val % 2 ⇒ every (round, subnet) cell holds 4 validators.
 		subnetOf := make([]int, 16)
 		roundOf := make([]int, 16)
@@ -150,38 +153,40 @@ func TestSegregatedRoundVoteCoverage(t *testing.T) {
 		a := segregatedFCAssignment(
 			8, 2, [][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, subnetOf, roundOf, nil, 0, 2)
 		rec := metrics.NewRecorder()
-		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCVoteOffset: time.Second,
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
 			ValidatorSegregation: true, RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
 
 		s.run(t, 2) // one full finality slot = rounds 0 and 1
 
-		assertRoundVoteCoverage(t, a, rec, 0)
-		assertRoundVoteCoverage(t, a, rec, 1)
+		assertRoundAttestationCoverage(t, a, rec, 0)
+		assertRoundAttestationCoverage(t, a, rec, 1)
 
-		// Over the finality slot every validator's vote shows up in EXACTLY its round's slot.
-		votedIn := map[int][]int{}
+		// Over the finality slot every validator's attestation shows up in EXACTLY its round's
+		// slot.
+		attestedIn := map[int][]int{}
 		for _, ar := range rec.Arrivals() {
-			if ar.ID.Kind != node.KindFinalityVote {
+			if ar.ID.Kind != node.KindFinalityAttestation {
 				continue
 			}
-			if !slices.Contains(votedIn[ar.ID.Attester], ar.ID.Slot) {
-				votedIn[ar.ID.Attester] = append(votedIn[ar.ID.Attester], ar.ID.Slot)
+			if !slices.Contains(attestedIn[ar.ID.Attester], ar.ID.Slot) {
+				attestedIn[ar.ID.Attester] = append(attestedIn[ar.ID.Attester], ar.ID.Slot)
 			}
 		}
 		for val, round := range roundOf {
-			if !slices.Equal(votedIn[val], []int{round}) {
-				t.Fatalf("val %d voted in slots %v, want exactly its round slot [%d]",
-					val, votedIn[val], round)
+			if !slices.Equal(attestedIn[val], []int{round}) {
+				t.Fatalf("val %d attested in slots %v, want exactly its round slot [%d]",
+					val, attestedIn[val], round)
 			}
 		}
 
-		// Per slot: 4 member votes reach 3, 4 fan-out votes reach 4 ⇒ 28 arrivals each.
+		// Per slot: 4 member attestations reach 3, 4 fan-out attestations reach 4 ⇒ 28 arrivals
+		// each.
 		for slot := range 2 {
 			want := 0
 			for val := range a.FinalitySubnetOf {
 				if roundOf[val] == slot%2 {
-					want += len(svExpectedReceivers(a, slot, val))
+					want += len(segFattExpectedReceivers(a, slot, val))
 				}
 			}
 			if want != 28 {
@@ -189,12 +194,12 @@ func TestSegregatedRoundVoteCoverage(t *testing.T) {
 			}
 			got := 0
 			for _, ar := range rec.Arrivals() {
-				if ar.ID.Kind == node.KindFinalityVote && ar.ID.Slot == slot {
+				if ar.ID.Kind == node.KindFinalityAttestation && ar.ID.Slot == slot {
 					got++
 				}
 			}
 			if got != want {
-				t.Fatalf("slot %d round vote arrivals = %d, want %d", slot, got, want)
+				t.Fatalf("slot %d round attestation arrivals = %d, want %d", slot, got, want)
 			}
 		}
 	})
@@ -214,14 +219,15 @@ func (c *pubClock) OnPublish(id metrics.MsgID, votedBlock bool, at time.Time) {
 	c.mu.Unlock()
 }
 
-// Staggered FC votes: each validator publishes at round start + its drawn bucket × step, not
+// Staggered FC attestations: each validator publishes at round start + its drawn bucket × step, not
 // in one burst, under both transports — and the round coverage is unchanged.
-func TestSegregatedStaggeredFCVotes(t *testing.T) {
+func TestSegregatedStaggeredFCAttestations(t *testing.T) {
 	for _, partial := range []bool{false, true} {
 		name := map[bool]string{false: "classic", true: "partial"}[partial]
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				// TestSegregatedRoundVoteCoverage's fixture: 4 validators per (round, subnet) cell.
+				// TestSegregatedRoundAttestationCoverage's fixture: 4 validators per (round,
+				// subnet) cell.
 				subnetOf := make([]int, 16)
 				roundOf := make([]int, 16)
 				for v := range subnetOf {
@@ -231,15 +237,17 @@ func TestSegregatedStaggeredFCVotes(t *testing.T) {
 				a := segregatedFCAssignment(
 					8, 2, [][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, subnetOf, roundOf, nil, 0, 2)
 				for s := range a.Slots {
-					a.Slots[s].FinalityVoteBuckets = [][]int{{s % 3, 1, 2, 0}, {2, 0, 1, s % 3}}
+					buckets := [][]int{{s % 3, 1, 2, 0}, {2, 0, 1, s % 3}}
+					a.Slots[s].FinalityAttestationBuckets = buckets
 				}
-				// FCVoteOffset (5s) must be ignored: every vote lands on its bucket instead.
+				// FCAttestationOffset (5s) must be ignored: every attestation lands on its bucket
+				// instead.
 				const step = time.Second
 				clock := &pubClock{Recorder: metrics.NewRecorder(),
 					at: map[metrics.MsgID]time.Time{}}
 				dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2,
-					FCVoteOffset: 5 * time.Second, ValidatorSegregation: true,
-					RoundAggregationFraction: 67, FCVoteStaggerStep: step}
+					FCAttestationOffset: 5 * time.Second, ValidatorSegregation: true,
+					RoundAggregationFraction: 67, FCAttestationStaggerStep: step}
 				var s *scenario
 				if partial {
 					s = buildPartialDecoupledScenario(t, a, 4*time.Second, nil, clock, 4, dc)
@@ -250,37 +258,38 @@ func TestSegregatedStaggeredFCVotes(t *testing.T) {
 
 				published, offsets := 0, map[time.Duration]bool{}
 				for id, at := range clock.at {
-					if id.Kind != node.KindFinalityVote {
+					if id.Kind != node.KindFinalityAttestation {
 						continue
 					}
 					published++
 					pos := a.FinalityPosition(id.Attester)
-					bucket := a.Slots[id.Slot].FinalityVoteBuckets[id.Subnet][pos]
+					bucket := a.Slots[id.Slot].FinalityAttestationBuckets[id.Subnet][pos]
 					offset := at.Sub(runStart.Add(time.Duration(id.Slot) * s.slotDur))
 					want := time.Duration(bucket) * step
-					if offset < want || offset >= want+driver.FCVoteJitter {
+					if offset < want || offset >= want+driver.FCAttestationJitter {
 						t.Fatalf("slot %d val %d published at +%v, want bucket %d in [+%v, +%v)",
-							id.Slot, id.Attester, offset, bucket, want, want+driver.FCVoteJitter)
+							id.Slot, id.Attester, offset, bucket, want,
+							want+driver.FCAttestationJitter)
 					}
 					offsets[want] = true
 				}
 				if published != 16 || len(offsets) != 3 {
-					t.Fatalf("published %d FC votes over %d offsets, want 16 over 3",
+					t.Fatalf("published %d FC attestations over %d offsets, want 16 over 3",
 						published, len(offsets))
 				}
-				assertRoundVoteCoverage(t, a, clock.Recorder, 0)
-				assertRoundVoteCoverage(t, a, clock.Recorder, 1)
+				assertRoundAttestationCoverage(t, a, clock.Recorder, 0)
+				assertRoundAttestationCoverage(t, a, clock.Recorder, 1)
 			})
 		})
 	}
 }
 
 // Staggered finality attestations end to end: simctl's staggered fixture (Python-drawn buckets
-// 0..2) runs through RunNode, the path both backends take. Every validator publishes once per
-// fslot at its slot start + bucket × step (fc_vote_offset_ms is ignored), each round reaches its
-// subnet, the votes reach the slot's aggregators before the round deadline, and the aggregates
-// cover all.
-func TestStaggeredFCVotesFromSchedule(t *testing.T) {
+// 0..2) runs through RunNode, the path both backends take. Every validator publishes once per fslot
+// at its slot start + bucket × step (fc_attestation_offset_ms is ignored), each round reaches its
+// subnet, the attestations reach the slot's aggregators before the round deadline, and the
+// aggregates cover all.
+func TestStaggeredFCAttestationsFromSchedule(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
 	}
@@ -295,8 +304,9 @@ func TestStaggeredFCVotesFromSchedule(t *testing.T) {
 				a.Run = testRun()
 				a.Run.Attestation.Transport = transport
 				a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
-					FCVoteOffsetMs: 5000, RoundAggregationFraction: 75,
-					FCVoteStagger: true, FCVoteStaggerTailMs: 2000, FCVoteStaggerStepMs: 1000}
+					FCAttestationOffsetMs: 5000, RoundAggregationFraction: 75,
+					FCAttestationStagger: true, FCAttestationStaggerTailMs: 2000,
+					FCAttestationStaggerStepMs: 1000}
 				nw := fleetNetsim(t, a, netsim.Config{N: a.Params.N, P: 6, Seed: 1,
 					MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
 				clock := &pubClock{Recorder: metrics.NewRecorder(),
@@ -307,31 +317,32 @@ func TestStaggeredFCVotesFromSchedule(t *testing.T) {
 				slotDur := time.Duration(a.Run.SlotDurationSeconds) * time.Second
 				published, offsets := 0, map[time.Duration]bool{}
 				for id, at := range clock.at {
-					if id.Kind != node.KindFinalityVote {
+					if id.Kind != node.KindFinalityAttestation {
 						continue
 					}
 					published++
 					pos := a.FinalityPosition(id.Attester)
-					bucket := a.Slots[id.Slot].FinalityVoteBuckets[id.Subnet][pos]
+					bucket := a.Slots[id.Slot].FinalityAttestationBuckets[id.Subnet][pos]
 					offset := at.Sub(runStart.Add(time.Duration(id.Slot) * slotDur))
 					want := time.Duration(bucket) * step
-					if offset < want || offset >= want+driver.FCVoteJitter {
+					if offset < want || offset >= want+driver.FCAttestationJitter {
 						t.Fatalf("slot %d val %d published at +%v, want bucket %d in [+%v, +%v)",
-							id.Slot, id.Attester, offset, bucket, want, want+driver.FCVoteJitter)
+							id.Slot, id.Attester, offset, bucket, want,
+							want+driver.FCAttestationJitter)
 					}
 					offsets[want] = true
 				}
 				fslots := a.Params.NumSlots / a.Params.AcSlotsPerFinalitySlot
 				if want := a.Params.V * fslots; published != want || len(offsets) != 3 {
-					t.Fatalf("published %d FC votes over %d offsets, want %d over 3",
+					t.Fatalf("published %d FC attestations over %d offsets, want %d over 3",
 						published, len(offsets), want)
 				}
 
-				// due − last bucket is the smallest budget any vote has before the deadline.
-				last := time.Duration(a.MaxFinalityVoteBucket()) * step
+				// due − last bucket is the smallest budget any attestation has before the deadline.
+				last := time.Duration(a.MaxFinalityAttestationBucket()) * step
 				budget := 75*slotDur/100 - last
 				for slot := range a.Params.NumSlots {
-					assertRoundVoteCoverage(t, a, clock.Recorder, slot)
+					assertRoundAttestationCoverage(t, a, clock.Recorder, slot)
 					assertRoundAggregateCoverage(t, a, clock.Recorder, slot)
 					for subnet, refs := range a.Slots[slot].FinalityAggregators {
 						aggs := aggHostNodes(refs)

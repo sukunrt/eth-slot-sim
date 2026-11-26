@@ -23,8 +23,8 @@ const (
 
 // PartialAttData is the shared attestation_data: the vote + filler. Deterministically built
 // (all-ones filler) so every attester voting the same way produces byte-identical data.
-// voted_origin: the voted block's origin, the prior-head sentinel (max uint32), or 0 for
-// vote-free kinds (finality votes this cut). Receivers never need to parse it (identity comes
+// voted_origin: the voted block's origin, the prior-head sentinel (max uint32), or 0 for kinds with
+// no voted block (finality attestations this cut). Receivers never need to parse it (identity comes
 // from (topic, group, position)); parsing for the vote is available for debugging.
 type PartialAttData struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
