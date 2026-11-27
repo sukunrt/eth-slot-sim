@@ -67,3 +67,43 @@ func TestSlogTracerEmitsJSONLines(t *testing.T) {
 		t.Errorf("arrival line = %+v, want %+v", got[1], wantArr)
 	}
 }
+
+// A merge line carries the round in slot and the prover's start/end, with due 0 for a proof
+// aggregator.
+func TestSlogTracerMergeLine(t *testing.T) {
+	var buf bytes.Buffer
+	tr := NewSlogTracer(slog.NewJSONHandler(&buf, nil))
+	start, end := time.Unix(1_700_000_000, 1), time.Unix(1_700_000_001, 2)
+	round := time.Unix(1_699_999_999, 0)
+	tr.OnMerge(Merge{Node: 4, Round: 7, Committees: 3, Total: 16, RoundStart: round,
+		Start: start, End: end})
+	tr.OnMerge(Merge{Node: 5, Round: 7, Committees: 16, Total: 16, RoundStart: round,
+		Start: start, End: end, Due: end})
+	type mergeRec struct {
+		Msg        string `json:"msg"`
+		Node       int    `json:"node"`
+		Slot       int    `json:"slot"`
+		Committees int    `json:"committees"`
+		Total      int    `json:"total"`
+		RoundNs    int64  `json:"round_start_ns"`
+		StartNs    int64  `json:"start_ns"`
+		EndNs      int64  `json:"end_ns"`
+		DueNs      int64  `json:"due_ns"`
+	}
+	var got []mergeRec
+	dec := json.NewDecoder(&buf)
+	for dec.More() {
+		var r mergeRec
+		if err := dec.Decode(&r); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r)
+	}
+	want := []mergeRec{
+		{"merge", 4, 7, 3, 16, round.UnixNano(), start.UnixNano(), end.UnixNano(), 0},
+		{"merge", 5, 7, 16, 16, round.UnixNano(), start.UnixNano(), end.UnixNano(), end.UnixNano()},
+	}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("merge lines %+v, want %+v", got, want)
+	}
+}

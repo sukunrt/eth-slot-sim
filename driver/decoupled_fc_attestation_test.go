@@ -110,6 +110,12 @@ func (f fanoutTracer) OnPublish(id metrics.MsgID, voted bool, at time.Time) {
 	}
 }
 
+func (f fanoutTracer) OnMerge(m metrics.Merge) {
+	for _, t := range f {
+		t.OnMerge(m)
+	}
+}
+
 func (f fanoutTracer) OnReceive(rcv int, id metrics.MsgID, at time.Time) {
 	for _, t := range f {
 		t.OnReceive(rcv, id, at)

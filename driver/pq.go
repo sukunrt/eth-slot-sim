@@ -36,8 +36,11 @@ type mergeState struct {
 	populations map[int]int // committee → its attesting population
 	want        int         // min(MergeFanIn, committees); 1 once MergeDue passes
 	done        bool
+	total       int       // committees in the round
 	committees  []int     // merged, set when the merge starts
-	end         time.Time // when the prover ends the merge
+	start, end  time.Time // on the prover: start is after any earlier job
+	roundStart  time.Time
+	due         time.Time // the proposer's block instant (proposer merge only)
 	size        int       // the merged aggregate's bytes, or what the merge adds to a block
 }
 
@@ -45,12 +48,15 @@ type mergeState struct {
 func (r *NodeRunner) reserveProver(d time.Duration) time.Time {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.reserveProverLocked(d)
+	_, end := r.reserveProverLocked(d)
+	return end
 }
 
-func (r *NodeRunner) reserveProverLocked(d time.Duration) time.Time {
-	r.proverFree = laterOf(time.Now(), r.proverFree).Add(d)
-	return r.proverFree
+// reserveProverLocked queues a job of d and returns when it starts and ends. Caller holds r.mu.
+func (r *NodeRunner) reserveProverLocked(d time.Duration) (start, end time.Time) {
+	start = laterOf(time.Now(), r.proverFree)
+	r.proverFree = start.Add(d)
+	return start, r.proverFree
 }
 
 func (r *NodeRunner) proveFinalityAggregates(n int, committees []int) {
@@ -81,7 +87,8 @@ func (r *NodeRunner) mergeFor(n int) *mergeState {
 	m := r.merges[n]
 	if m == nil {
 		committees := r.fcCommittees * len(r.view.FinalitySubscribers)
-		m = &mergeState{populations: map[int]int{}, want: min(r.pq.MergeFanIn, committees)}
+		m = &mergeState{populations: map[int]int{}, want: min(r.pq.MergeFanIn, committees),
+			total: committees}
 		r.merges[n] = m
 	}
 	return m
@@ -91,13 +98,23 @@ func (r *NodeRunner) armMerge(n int, roundStart time.Time) {
 	if !r.mergesRound(n) {
 		return
 	}
+	r.mu.Lock()
+	r.mergeFor(n).roundStart = roundStart
+	r.mu.Unlock()
 	if d := r.pq.InclusionDelay; d > 0 {
-		cutoff := roundStart.Add(time.Duration(d)*r.slotDuration + r.blockPublishAt(n+d) -
-			time.Duration(r.pq.MergeFanIn)*r.pq.MergePerProof)
+		due := roundStart.Add(time.Duration(d)*r.slotDuration + r.blockPublishAt(n+d))
+		r.mu.Lock()
+		r.mergeFor(n).due = due
+		r.mu.Unlock()
+		cutoff := due.Add(-time.Duration(r.pq.MergeFanIn) * r.pq.MergePerProof)
 		time.AfterFunc(time.Until(cutoff), func() {
 			r.mu.Lock()
-			r.startMergeLocked(n, r.mergeFor(n))
+			m := r.mergeFor(n)
+			started := r.startMergeLocked(n, m)
 			r.mu.Unlock()
+			if started {
+				r.traceMerge(n, m)
+			}
 		})
 		return
 	}
@@ -108,6 +125,7 @@ func (r *NodeRunner) armMerge(n int, roundStart time.Time) {
 		started := len(m.populations) > 0 && r.startMergeLocked(n, m)
 		r.mu.Unlock()
 		if started {
+			r.traceMerge(n, m)
 			r.gossipMerged(n, m)
 		}
 	})
@@ -126,7 +144,11 @@ func (r *NodeRunner) collectAggregate(n, c int) {
 	}
 	started := len(m.populations) >= m.want && r.startMergeLocked(n, m)
 	r.mu.Unlock()
-	if started && r.pq.InclusionDelay == 0 {
+	if !started {
+		return
+	}
+	r.traceMerge(n, m)
+	if r.pq.InclusionDelay == 0 {
 		r.gossipMerged(n, m)
 	}
 }
@@ -146,13 +168,19 @@ func (r *NodeRunner) startMergeLocked(n int, m *mergeState) bool {
 	for i, c := range m.committees {
 		pops[i] = m.populations[c]
 	}
-	m.end = r.reserveProverLocked(time.Duration(len(m.committees)) * r.pq.MergePerProof)
+	m.start, m.end = r.reserveProverLocked(time.Duration(len(m.committees)) * r.pq.MergePerProof)
 	if r.pq.InclusionDelay > 0 {
 		m.size = validator.BlockAttestationsSize(r.sizes.Proof, pops)
 	} else {
 		m.size = validator.MergedAggregateSize(r.sizes.Proof, pops)
 	}
 	return true
+}
+
+// traceMerge records a started merge; its fields are set once, at the start.
+func (r *NodeRunner) traceMerge(n int, m *mergeState) {
+	r.tracer.OnMerge(metrics.Merge{Node: r.num, Round: n, Committees: len(m.committees),
+		Total: m.total, RoundStart: m.roundStart, Start: m.start, End: m.end, Due: m.due})
 }
 
 func (r *NodeRunner) gossipMerged(n int, m *mergeState) {
@@ -175,9 +203,12 @@ func (r *NodeRunner) awaitBlockMerge(slot int) int {
 	n := slot - r.pq.InclusionDelay
 	r.mu.Lock()
 	m := r.mergeFor(n)
-	r.startMergeLocked(n, m)
+	started := r.startMergeLocked(n, m)
 	end, size := m.end, m.size
 	r.mu.Unlock()
+	if started {
+		r.traceMerge(n, m)
+	}
 	time.Sleep(time.Until(end))
 	return size
 }

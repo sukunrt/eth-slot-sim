@@ -116,6 +116,25 @@ func TestPQProveAndMerge(t *testing.T) {
 					}
 				}
 
+				merges := clock.Merges()
+				if len(merges) != 2*numSlots {
+					t.Fatalf("%d merge events, want %d", len(merges), 2*numSlots)
+				}
+				for _, m := range merges {
+					wantN := 3
+					if tc.committees != nil {
+						wantN = len(tc.committees)
+					}
+					published := clock.at[metrics.MergedAggregateID(m.Round, m.Node)]
+					roundStart := runStart.Add(time.Duration(m.Round) * s.slotDur)
+					if m.Committees != wantN || m.Total != 4 || !m.End.Equal(published) ||
+						!m.RoundStart.Equal(roundStart) ||
+						m.End.Sub(m.Start) != time.Duration(wantN)*mergeEach || !m.Due.IsZero() {
+						t.Errorf("merge %+v: want %d of 4 committees, ending at the publish %v",
+							m, wantN, published)
+					}
+				}
+
 				receivers := map[metrics.MsgID]map[int]bool{}
 				for _, ar := range clock.Arrivals() {
 					if ar.ID.Kind == node.KindMergedAggregate {
@@ -187,11 +206,12 @@ func TestPQProposerMerge(t *testing.T) {
 		later   []int         // aggregator validators of rounds 1+, by committee
 		pops    []int
 		blockAt time.Duration // into round 0
+		start   time.Duration // the merge on node 3's prover; 0 ⇒ not checked
 	}{
 		{"in time", 50 * time.Millisecond, []int{3, 11, 0, 5}, []int{2, 2, 2, 2},
-			24200 * time.Millisecond},
+			24200 * time.Millisecond, 0},
 		{"late prover", 5 * time.Second, []int{0, 5, 0, 5}, []int{2, 2, 2},
-			24500*time.Millisecond + 3*mergeEach},
+			24500*time.Millisecond + 3*mergeEach, 24500 * time.Millisecond},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,6 +268,20 @@ func TestPQProposerMerge(t *testing.T) {
 
 				if got := clock.at[metrics.BlockID(2, 3)].Sub(runStart); got != tc.blockAt {
 					t.Errorf("slot 2 block at +%v, want +%v", got, tc.blockAt)
+				}
+				merges := clock.Merges()
+				if len(merges) != 1 {
+					t.Fatalf("merge events %+v, want only node 3's of round 0", merges)
+				}
+				m := merges[0]
+				n := len(tc.pops)
+				due := runStart.Add(24200 * time.Millisecond)
+				if m.Node != 3 || m.Round != 0 || m.Committees != n || m.Total != 4 ||
+					!m.RoundStart.Equal(runStart) ||
+					!m.Due.Equal(due) || m.End.Sub(m.Start) != time.Duration(n)*mergeEach ||
+					(tc.start > 0 && !m.Start.Equal(runStart.Add(tc.start))) ||
+					m.End.After(runStart.Add(tc.blockAt)) {
+					t.Errorf("merge %+v: want node 3, round 0, %d of 4, due %v", m, n, due)
 				}
 				for _, ar := range clock.Arrivals() {
 					if ar.ID.Kind == node.KindMergedAggregate {

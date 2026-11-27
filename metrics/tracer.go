@@ -122,6 +122,17 @@ func MergedAggregateID(slot, aggregator int) MsgID {
 type Tracer interface {
 	OnPublish(id MsgID, votedBlock bool, at time.Time)
 	OnReceive(rcv int, id MsgID, at time.Time)
+	OnMerge(m Merge)
+}
+
+// Merge is one merge of a round's FC aggregate proofs (PQ), by a proof aggregator or by the
+// proposer of the round's inclusion slot. Start and End are the prover's: Start is after any
+// earlier job. Due is the proposer's block instant, which the merge must end by; zero for a
+// proof aggregator. RoundStart is the start of the round's slot, the origin of the others.
+type Merge struct {
+	Node, Round                 int
+	Committees, Total           int // merged, and in the round
+	RoundStart, Start, End, Due time.Time
 }
 
 // SlogTracer is a Tracer that emits one structured slog record per event. A Shadow run
@@ -136,6 +147,16 @@ func NewSlogTracer(h slog.Handler) *SlogTracer { return &SlogTracer{log: slog.Ne
 func (t *SlogTracer) OnPublish(id MsgID, votedBlock bool, at time.Time) {
 	t.log.Info("publish", "kind", int(id.Kind), "slot", id.Slot, "subnet", id.Subnet,
 		"attester", id.Attester, "origin", id.Origin, "voted_block", votedBlock, "t_ns", at.UnixNano())
+}
+
+func (t *SlogTracer) OnMerge(m Merge) {
+	due := int64(0)
+	if !m.Due.IsZero() {
+		due = m.Due.UnixNano()
+	}
+	t.log.Info("merge", "node", m.Node, "slot", m.Round, "committees", m.Committees,
+		"total", m.Total, "round_start_ns", m.RoundStart.UnixNano(),
+		"start_ns", m.Start.UnixNano(), "end_ns", m.End.UnixNano(), "due_ns", due)
 }
 
 func (t *SlogTracer) OnReceive(rcv int, id MsgID, at time.Time) {
@@ -163,6 +184,7 @@ type Recorder struct {
 	pub      map[MsgID]pubRec
 	arrivals []Arrival
 	orphans  int
+	merges   []Merge
 }
 
 func NewRecorder() *Recorder {
@@ -184,6 +206,19 @@ func (r *Recorder) OnReceive(rcv int, id MsgID, at time.Time) {
 		return
 	}
 	r.arrivals = append(r.arrivals, Arrival{Node: rcv, ID: id, Delay: at.Sub(p.at), VotedBlock: p.votedBlock})
+}
+
+func (r *Recorder) OnMerge(m Merge) {
+	r.mu.Lock()
+	r.merges = append(r.merges, m)
+	r.mu.Unlock()
+}
+
+// Merges returns a copy of the recorded merges.
+func (r *Recorder) Merges() []Merge {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.merges)
 }
 
 // Arrivals returns a copy of the recorded arrivals.

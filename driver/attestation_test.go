@@ -30,6 +30,8 @@ func (t *timeTracer) OnPublish(id metrics.MsgID, voted bool, at time.Time) {
 	t.pubs = append(t.pubs, pubEntry{id, voted, at})
 }
 
+func (t *timeTracer) OnMerge(metrics.Merge) {}
+
 func (t *timeTracer) OnReceive(_ int, id metrics.MsgID, _ time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
