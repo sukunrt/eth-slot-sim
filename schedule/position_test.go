@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// AttestDuties carries each seat's committee position through to the duty — the partial
-// transport's wire identity: Position == AttesterRef.Position.
+// AttestDuties carries each seat's committee position through to the duty:
+// Position == AttesterRef.Position.
 func TestAttestDutiesCarryPosition(t *testing.T) {
 	a := &Assignment{
 		Params: Params{N: 4, V: 8, C: 2, Sc: 2, NumSlots: 1},
@@ -27,9 +27,8 @@ func TestAttestDutiesCarryPosition(t *testing.T) {
 	}
 }
 
-// The finality rank: position(val) = rank of val among the ascending
-// validators of its subnet cell. Bijective per cell (val→position→val round-trips), cell sizes
-// equal the carried ValidatorsPerSubnet, and the group key is ignored in base mode.
+// The finality rank: position(val) = rank of val among the ascending validators of its subnet
+// cell; cell sizes equal the carried ValidatorsPerSubnet.
 func TestFinalityRankBase(t *testing.T) {
 	a := &Assignment{
 		Params:              Params{N: 3, V: 6},
@@ -42,24 +41,10 @@ func TestFinalityRankBase(t *testing.T) {
 			t.Fatalf("FinalityPosition(%d) = %d, want %d", val, got, want)
 		}
 	}
-	// position → val inverts, for any group key (base mode ignores it).
-	for val := range 6 {
-		s := a.FinalitySubnetOf[val]
-		if got := a.FinalityValAt(s, 7, a.FinalityPosition(val)); got != val {
-			t.Fatalf("FinalityValAt(%d, 7, pos(%d)) = %d, want %d", s, val, got, val)
-		}
-	}
 	for s := range 2 {
 		if got := a.FinalityCellSize(s, 0); got != a.ValidatorsPerSubnet[s] {
 			t.Fatalf("FinalityCellSize(%d, 0) = %d, want %d", s, got, a.ValidatorsPerSubnet[s])
 		}
-	}
-	// Out of range: no such position / subnet / validator.
-	if got := a.FinalityValAt(0, 0, 3); got != -1 {
-		t.Fatalf("FinalityValAt(0,0,3) = %d, want -1", got)
-	}
-	if got := a.FinalityValAt(9, 0, 0); got != -1 {
-		t.Fatalf("FinalityValAt(9,0,0) = %d, want -1", got)
 	}
 	if got := a.FinalityPosition(99); got != -1 {
 		t.Fatalf("FinalityPosition(99) = %d, want -1", got)
@@ -85,14 +70,6 @@ func TestFinalityRankSegregated(t *testing.T) {
 			t.Fatalf("FinalityPosition(%d) = %d, want %d", val, got, want)
 		}
 	}
-	// Round-trip through a group key with group % k == the validator's round.
-	for val := range 6 {
-		s, r := a.FinalitySubnetOf[val], a.FinalityRoundOf[val]
-		group := r + 2*5
-		if got := a.FinalityValAt(s, group, a.FinalityPosition(val)); got != val {
-			t.Fatalf("FinalityValAt(%d, %d, pos(%d)) = %d, want %d", s, group, val, got, val)
-		}
-	}
 	total := 0
 	for s := range 2 {
 		subnetSum := 0
@@ -111,26 +88,5 @@ func TestFinalityRankSegregated(t *testing.T) {
 	}
 	if total != a.Params.V {
 		t.Fatalf("cell grand total = %d, want V=%d", total, a.Params.V)
-	}
-}
-
-// HostOf is the hosting rule the partial transport's identity resolver uses:
-// contiguous ValidatorCounts ranges when present, else uniform val % N.
-func TestHostOf(t *testing.T) {
-	a := &Assignment{Params: Params{N: 3, V: 6}}
-	for val := range 6 {
-		if got := a.HostOf(val); got != val%3 {
-			t.Fatalf("uniform HostOf(%d) = %d, want %d", val, got, val%3)
-		}
-	}
-	a.ValidatorCounts = []int{3, 1, 2} // node0: 0..2, node1: 3, node2: 4..5
-	want := []int{0, 0, 0, 1, 2, 2}
-	for val, w := range want {
-		if got := a.HostOf(val); got != w {
-			t.Fatalf("counts HostOf(%d) = %d, want %d", val, got, w)
-		}
-	}
-	if got := a.HostOf(6); got != -1 {
-		t.Fatalf("HostOf(6) = %d, want -1 (past Σ counts)", got)
 	}
 }

@@ -1,7 +1,7 @@
 # PQ, our sim only: 1000 nodes (200 supernodes, 800 home), 1M validators split as in the Prysm
 # harness (home 1-3 each, supernodes share the rest evenly).
 # Finality: 8 rounds per finality slot (~125k FC attestations a slot), 16 finality subnets
-# (~7,800 attestations per subnet per slot), classic transport, 4 aggregators per subnet. An
+# (~7,800 attestations per subnet per slot), 4 aggregators per subnet. An
 # aggregator proves its ~7,800 XMSS signatures for ~6.25 s after the 9 s deadline; 4 proof
 # aggregators per slot merge the 16 aggregates (16 → 1, 1.33 s), or what they hold at 18 s.
 # Sizes: XMSS signatures 2,404 B, STARK proofs 300 KB, consensus block and payload 300 KB.

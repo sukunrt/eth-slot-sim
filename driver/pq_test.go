@@ -71,7 +71,7 @@ func TestPQProveAndMerge(t *testing.T) {
 					ValidatorSegregation: true, RoundAggregationFraction: 75, FCCommittees: 2}
 				sizes := validator.PQSizes(2404, 20_000)
 				s := buildScenarioCfg(t, a, 4*time.Second, nil, clock, 4, false, false, dc, nil,
-					nil, nil, func(c *driver.RunnerConfig) {
+					nil, func(c *driver.RunnerConfig) {
 						c.Sizes = &sizes
 						c.PQ = &driver.PQParams{ProvePerSignature: prove / 2,
 							MergePerProof: mergeEach, MergeFanIn: 3, MergeDue: tc.mergeDue}
@@ -244,7 +244,7 @@ func TestPQProposerMerge(t *testing.T) {
 					ValidatorSegregation: true, RoundAggregationFraction: 75, FCCommittees: 2}
 				sizes := validator.PQSizes(2404, 20_000)
 				s := buildScenarioCfg(t, a, 4*time.Second, nil, clock, 4, false, false, dc, nil,
-					nil, nil, func(c *driver.RunnerConfig) {
+					nil, func(c *driver.RunnerConfig) {
 						c.Sizes = &sizes
 						c.PQ = &driver.PQParams{ProvePerSignature: tc.prove,
 							MergePerProof: mergeEach, MergeFanIn: 4, InclusionDelay: 2}

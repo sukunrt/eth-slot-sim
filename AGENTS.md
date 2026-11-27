@@ -126,8 +126,7 @@ go generate ./pb     # after editing .proto files
   messages and STARK-proof FC aggregates proved after their deadline. `merge_mode`
   (no default) picks who merges them: per-round proof aggregators that gossip a merged
   aggregate (kind 13), or the proposer of slot n + `inclusion_delay_slots` into its
-  block (consensus-specs pq). Each node has one prover; every merge is traced. PQ
-  excludes the partial transport.
+  block (consensus-specs pq). Each node has one prover; every merge is traced.
 
 The design/results markdowns (`*-spec.md`, `improvements.md`, `run.md`) were removed once
 their content was implemented or superseded; see the repo history.

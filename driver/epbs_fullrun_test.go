@@ -67,7 +67,7 @@ func TestEPBSDecoupledFullRunOutputs(t *testing.T) {
 		rec := metrics.NewRecorder()
 		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
 			FinalitySlotAggregationFraction: 50}
-		s := buildScenarioWith(t, a, 4*time.Second, nil, rec, 6, false, false, dc, nil, epbsParams())
+		s := buildScenarioWith(t, a, 4*time.Second, nil, rec, 6, false, false, dc, epbsParams())
 
 		s.run(t, 5)
 
@@ -107,7 +107,7 @@ func TestEPBSCoupledFullRunOutputs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := withPTCDraw(genAssignment(16, 32, 4, 4, 2, 5, 42), 2, 42)
 		rec := metrics.NewRecorder()
-		s := buildScenarioWith(t, a, 4*time.Second, nil, rec, 6, true, false, nil, nil, epbsParams())
+		s := buildScenarioWith(t, a, 4*time.Second, nil, rec, 6, true, false, nil, epbsParams())
 
 		s.run(t, 1)
 

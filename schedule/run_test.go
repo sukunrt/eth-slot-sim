@@ -22,10 +22,6 @@ func TestLoadRunFixtureContract(t *testing.T) {
 		Attestation: AttestationConfig{
 			Enabled: false, AttestationDueMs: 3500, AggregateDueMs: 7500, PrepMs: 25,
 			VerifyDelayMs: 11, PerItemMs: 0.02, BatchWindowMs: 9, BatchMaxItems: 250,
-			Transport: "classic",
-			Partial: PartialConfig{PublishIntervalMs: 30, MaxPeersPerAttestation: 4,
-				MaxIWantPerPosition: 7, AttestationDataSize: 160, SignatureSize: 112,
-				DisableMetadataGossip: true},
 		},
 		DataColumns: DataColumnsConfig{Blobs: 7, VerifyServiceMs: 5,
 			VerifyParallelismSuper: 12, VerifyParallelismRegular: 3},

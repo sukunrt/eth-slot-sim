@@ -785,16 +785,7 @@
       "batch_window_ms": 9,
       "batch_max_items": 250,
       "target_aggregators": 16,
-      "aggregate_due_ms": 7500,
-      "transport": "classic",
-      "partial": {
-        "publish_interval_ms": 30,
-        "max_peers_per_attestation": 4,
-        "max_iwant_per_position": 7,
-        "attestation_data_size": 160,
-        "signature_size": 112,
-        "disable_metadata_gossip": true
-      }
+      "aggregate_due_ms": 7500
     },
     "data_columns": {
       "enabled": true,

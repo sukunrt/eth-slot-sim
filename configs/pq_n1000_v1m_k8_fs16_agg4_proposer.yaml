@@ -2,7 +2,7 @@
 # 800 home), 1M validators split as in the Prysm harness (home 1-3 each, supernodes share the
 # rest evenly).
 # Finality: 8 rounds per finality slot (~125k FC attestations a slot), 16 finality subnets
-# (~7,800 attestations per subnet per slot), classic transport, 4 aggregators per subnet. An
+# (~7,800 attestations per subnet per slot), 4 aggregators per subnet. An
 # aggregator proves its ~7,800 XMSS signatures for ~6.25 s after the 9 s deadline. The proposer
 # of slot n + 2 merges round n's 16 aggregates (16 → 1, 1.33 s) into its consensus block, the
 # merge ending by its block instant (it starts at the fan-in, or at 24 s − 1.33 s at the latest).

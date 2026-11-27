@@ -51,8 +51,7 @@ TOPIC_ORDER = (
     "sync_committee_contribution_and_proof", "payload_attestation_message",
 )
 KIND_GROUPS = {
-    "publish": "publish (msg)", "partial": "partial", "partial_message": "partial",
-    "partial_metadata": "partial", "idontwant": "idontwant", "ihave": "ihave",
+    "publish": "publish (msg)", "idontwant": "idontwant", "ihave": "ihave",
     "iwant": "iwant", "graft": "graft", "prune": "prune", "subscribe": "sub/unsub",
     "unsubscribe": "sub/unsub", "other": "other (ext)", "overhead": "overhead",
 }

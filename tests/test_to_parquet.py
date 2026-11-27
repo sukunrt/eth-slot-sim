@@ -41,13 +41,7 @@ _BANDWIDTH = [
     json.dumps(
         {"time": "2026-01-01T00:00:00Z", "level": "INFO", "msg": "gossipsub topic bandwidth",
          "node": 0, "topic": "/eth2/00000000/finality_attestation_0/ssz_snappy", "event": "queue",
-         "interval_ms": 36.4, "partial_bytes": 900, "bytes": 905, "final": True}
-    ),
-    json.dumps(
-        {"time": "2026-01-01T00:00:00Z", "level": "INFO", "msg": "gossipsub topic bandwidth",
-         "node": 0, "topic": "/eth2/00000000/finality_attestation_1/ssz_snappy", "event": "recv",
-         "interval_ms": 36.4, "partial_bytes": 800, "pm_total_bytes": 800,
-         "pm_message_bytes": 560, "pm_metadata_bytes": 200, "pm_header_bytes": 30, "bytes": 805,
+         "interval_ms": 36.4, "publish_bytes": 900, "iwant_bytes": 20, "bytes": 925,
          "final": True}
     ),
 ]
@@ -124,12 +118,10 @@ def test_convert_adds_bandwidth_table_without_rewriting_events(tmp_path):
     rows = duckdb.connect().execute(
         f"SELECT * FROM '{out / 'bandwidth.parquet'}' ORDER BY ALL").fetchall()
     t_ns = 1_767_225_600 * 10**9  # 2026-01-01T00:00:00Z
-    block, attestation, split = (
-        f"/eth2/00000000/{t}/ssz_snappy"
-        for t in ("beacon_block", "finality_attestation_0", "finality_attestation_1"))
-    assert rows == [  # totals line: no rows; a split line's partial parts sum to partial_bytes
+    block, attestation = (
+        f"/eth2/00000000/{t}/ssz_snappy" for t in ("beacon_block", "finality_attestation_0"))
+    assert rows == [  # totals line: no rows; one row per non-zero kind of a topic line
         (0, t_ns, 36.4, block, "send", "publish", 4145),
-        (0, t_ns, 36.4, attestation, "queue", "partial", 900),
-        (0, t_ns, 36.4, split, "recv", "partial_message", 600),
-        (0, t_ns, 36.4, split, "recv", "partial_metadata", 200),
+        (0, t_ns, 36.4, attestation, "queue", "iwant", 20),
+        (0, t_ns, 36.4, attestation, "queue", "publish", 900),
     ]

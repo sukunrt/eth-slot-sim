@@ -46,22 +46,21 @@ run output. Python only analyzes.
   `PublishACVote`, `PublishPTCVote`, `PublishFinalityAttestations`, `PublishFinalityAggregate`, ...
   Vote ops take the whole group that fired together.
 - Processing: `ProcessBlock`, `ProcessPayload`.
-- `CloseVoteRound(kind, group)`: partial seals and prunes; classic does nothing.
 
 ### Executor and adapter
 - Built from config + plan. Owns the validation and processing pipelines.
-- Maps each op to network primitives: topic name, classic or partial, encoding (`validator/`
-  builds the message from the core's content), tracing (one place for both backends).
+- Maps each op to network primitives: topic name, encoding (`validator/` builds the message
+  from the core's content), tracing (one place for both backends).
 - May dispatch ops on many goroutines. Keeps the order where it changes results: join before
-  publish, block before its columns, seal after the votes it closes.
+  publish, block before its columns.
 - Slow ops (connect) report completion as an input.
 
 ### Validation pipeline
-- `gossipsub hook | partial manager → per-kind queue → verdict`.
+- `gossipsub hook → per-kind queue → verdict`.
 - Queue shapes: fixed delay, width-P semaphore (P from the plan: full custody or not),
   batched single-server queue per class.
-- The verdict goes to gossipsub (forward, reject → peer score, ignore) or the partial
-  manager, and to the core. The core is not consulted.
+- The verdict goes to gossipsub (forward, reject → peer score, ignore) and to the core. The
+  core is not consulted.
 - Own publishes skip validation.
 
 ### Processing
@@ -74,7 +73,6 @@ run output. Python only analyzes.
 
 ### Network
 - Primitives only: `Connect`, `Disconnect`, `Subscribe`, `Unsubscribe`, `Join`, `Publish`.
-  Partial: `PublishPartial`, `Seal`, `Prune`.
 - Arrivals go to the validation pipeline.
 - No slots, duties, stable peers or reasons.
 
@@ -106,8 +104,8 @@ run output. Python only analyzes.
 - Replay: `core(plan, recorded inputs)` must equal the recorded publishes of a node.
 
 ## Rules for every step
-- A refactor step must not change arrivals: the `synctest` arrival sets (classic and
-  partial) before and after must be equal.
+- A refactor step must not change arrivals: the `synctest` arrival sets before and after must
+  be equal.
 - A behavior change is its own step.
 
 Known behavior changes:

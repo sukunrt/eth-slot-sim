@@ -102,18 +102,6 @@ type Attestation struct {
 	BatchMaxItems     int     `json:"batch_max_items"` // 0 = uncapped
 	TargetAggregators int     `json:"target_aggregators"`
 	AggregateDueMs    int     `json:"aggregate_due_ms"` // 0 ⇒ no aggregators drawn
-	// Transport of the attestation-class floods (attestations, finality attestations).
-	Transport string   `json:"transport"` // classic | partial
-	Partial   *Partial `json:"partial"`
-}
-
-type Partial struct {
-	PublishIntervalMs      int  `json:"publish_interval_ms"`
-	MaxPeersPerAttestation int  `json:"max_peers_per_attestation"` // 0 ⇒ 2·D
-	MaxIWantPerPosition    int  `json:"max_iwant_per_position"`
-	AttestationDataSize    int  `json:"attestation_data_size"`
-	SignatureSize          int  `json:"signature_size"`
-	DisableMetadataGossip  bool `json:"disable_metadata_gossip"`
 }
 
 type DataColumns struct {
@@ -251,14 +239,7 @@ func DefaultAttestation() Attestation {
 		Enabled: true, Validators: 64, Committees: 1, CommitteeSize: 8, SubnetCount: 64,
 		SubnetsPerNode: 2, SubscribeFloor: 10, AttestationDueMs: 4000, VerifyDelayMs: 10,
 		PerItemMs: 0.01, BatchWindowMs: 10, BatchMaxItems: 300, TargetAggregators: 16,
-		AggregateDueMs: 8000, Transport: "classic",
-	}
-}
-
-func DefaultPartial() Partial {
-	return Partial{
-		PublishIntervalMs: 20, MaxIWantPerPosition: 10, AttestationDataSize: 128,
-		SignatureSize: 96,
+		AggregateDueMs: 8000,
 	}
 }
 
@@ -362,10 +343,6 @@ func Parse(data []byte) (*Config, error) {
 	present := func(key string) bool { return keys[key] != nil && keys[key].Tag != "!!null" }
 	if present("attestation") {
 		a := DefaultAttestation()
-		if present("attestation.partial") {
-			p := DefaultPartial()
-			a.Partial = &p
-		}
 		c.Attestation = &a
 	}
 	if present("data_columns") {
@@ -520,9 +497,6 @@ func (c *Config) Validate() error {
 	if !slices.Contains([]string{"error", "warning", "info", "debug", "trace"}, c.LogLevel) {
 		return fmt.Errorf("log_level %q: want error|warning|info|debug|trace", c.LogLevel)
 	}
-	if a := c.Attestation; a != nil && a.Transport != "classic" && a.Transport != "partial" {
-		return fmt.Errorf("attestation.transport %q: want classic|partial", a.Transport)
-	}
 	if vd := c.ValidatorDistribution; vd != nil &&
 		!slices.Contains([]string{"uniform", "tiered", "explicit"}, vd.Type) {
 		return fmt.Errorf("validator_distribution.type %q: want uniform|tiered|explicit", vd.Type)
@@ -534,7 +508,7 @@ func (c *Config) Validate() error {
 			c.StartupSeconds, c.MeshJoinStaggerSeconds)
 	}
 	for _, check := range []func() error{
-		c.checkDataColumns, c.checkSync, c.checkDecoupled, c.checkPQ, c.checkPartialTransport,
+		c.checkDataColumns, c.checkSync, c.checkDecoupled, c.checkPQ,
 		c.checkValidatorDistribution,
 	} {
 		if err := check(); err != nil {
@@ -658,9 +632,6 @@ func (c *Config) checkPQ() error {
 	if !c.DecoupledOn() || !c.DecoupledConsensus.ValidatorSegregation {
 		return errors.New("pq needs decoupled_consensus with validator_segregation")
 	}
-	if c.Attestation.Transport == "partial" {
-		return errors.New("pq excludes attestation.transport: partial")
-	}
 	q := c.PQ
 	if q.SignatureSize <= 0 || q.ProofSize <= 0 {
 		return errors.New("pq.signature_size and pq.proof_size must be > 0")
@@ -696,18 +667,6 @@ func (c *Config) checkPQ() error {
 	if min(q.ProveMsPerSignature, q.MergeMsPerProof, q.XMSSVerifyMs, q.AggregateVerifyMs,
 		q.MergedVerifyMs) < 0 {
 		return errors.New("pq compute times must be >= 0")
-	}
-	return nil
-}
-
-func (c *Config) checkPartialTransport() error {
-	a := c.Attestation
-	if a == nil || a.Transport != "partial" {
-		return nil
-	}
-	if !a.Enabled && !c.DecoupledOn() {
-		return errors.New("transport: partial is a transport, not a phase — it needs " +
-			"attestation.enabled or decoupled_consensus.enabled")
 	}
 	return nil
 }
@@ -757,19 +716,14 @@ func (c *Config) checkValidatorDistribution() error {
 	return nil
 }
 
-// Resolved is the config with every absent phase written as disabled (with its defaults) and
-// the partial knobs filled in: schedule.json's run section. Go readers have no per-field
-// defaults, so every key is written.
+// Resolved is the config with every absent phase written as disabled (with its defaults):
+// schedule.json's run section. Go readers have no per-field defaults, so every key is written.
 func (c *Config) Resolved() Config {
 	r := *c
 	a := DefaultAttestation()
 	a.Enabled = false
 	if c.Attestation != nil {
 		a = *c.Attestation
-	}
-	if a.Partial == nil {
-		p := DefaultPartial()
-		a.Partial = &p
 	}
 	r.Attestation = &a
 	if c.DataColumns == nil {

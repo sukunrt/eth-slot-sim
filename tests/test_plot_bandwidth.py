@@ -112,14 +112,6 @@ def test_series_by_kind_groups_subscriptions(tmp_path):
     ])
 
 
-def test_partial_split_folds_into_one_partial_group(tmp_path):
-    lines = {0: [_bw(0, 2100, FV, "recv", partial=800, pm_total=800, pm_metadata=200)]}
-    run_dir, path = _run(tmp_path, lines_by_node=lines)
-    w = pb.slot_window(run_dir, 1)
-    assert pb.series(duckdb.connect(), path, 0, w, "kind") == [(100.0, 100.0, "partial", "recv", 800)]
-    assert pb.node_totals(duckdb.connect(), path, w) == {0: 800}
-
-
 def test_representatives_take_class_medians_and_skip_the_proposer(tmp_path):
     run_dir, path = _run(tmp_path)
     w = pb.slot_window(run_dir, 1)

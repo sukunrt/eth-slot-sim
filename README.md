@@ -43,8 +43,7 @@ rejects unknown keys. The top-level sections are:
 
 - `topology` — node count, peer degree, seed, latency, supernode fraction.
 - `gossipsub` — mesh parameters d, d_low, d_high.
-- `attestation` — validator count, committees, subnets, deadlines, and the transport
-  (`classic` or `partial`).
+- `attestation` — validator count, committees, subnets and deadlines.
 - `data_columns` — column count, blob count, custody, and verify parallelism.
 - `sync` — sync-committee size, subnets, and aggregators.
 - `decoupled_consensus` — availability votes, finality subnets, aggregators, and validator

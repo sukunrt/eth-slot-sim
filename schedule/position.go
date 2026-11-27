@@ -2,9 +2,9 @@ package schedule
 
 import "sync"
 
-// The finality position space: a finality attestation's wire
-// identity on the partial transport is its committee position — the rank of its validator among
-// the ascending validators of its cell. The cell is the subnet's whole per-validator draw in
+// The finality position space: a finality attestation's committee position is the rank of its
+// validator among the ascending validators of its cell (it deals the FC committees and the
+// stagger buckets). The cell is the subnet's whole per-validator draw in
 // base mode, the (subnet, round) intersection under segregation. Derived purely from
 // FinalitySubnetOf (+ FinalityRoundOf), so the planner and the nodes agree by construction
 // with no schedule.json change; cell sizes equal the carried ValidatorsPerSubnet /
@@ -64,51 +64,12 @@ func (a *Assignment) FinalityPosition(val int) int {
 	return pos[val]
 }
 
-// FinalityValAt inverts FinalityPosition: the validator at position of finality subnet's cell
-// in the round selected by group key (the finality slot in base mode — ignored — or the AC
-// slot under segregation). -1 when out of range.
-func (a *Assignment) FinalityValAt(subnet, group, position int) int {
-	cells, _ := a.finalityRanks()
-	if subnet < 0 || subnet >= len(cells) {
-		return -1
-	}
-	cell := cells[subnet][a.round(group)]
-	if position < 0 || position >= len(cell) {
-		return -1
-	}
-	return cell[position]
-}
-
-// FinalityCellSize returns the attesting population of one (subnet, group key) cell — the partial
-// transport's committee size (bitmap width) for finality attestations. 0 when out of range.
+// FinalityCellSize returns the attesting population of one (subnet, group key) cell. 0 when out
+// of range.
 func (a *Assignment) FinalityCellSize(subnet, group int) int {
 	cells, _ := a.finalityRanks()
 	if subnet < 0 || subnet >= len(cells) {
 		return 0
 	}
 	return len(cells[subnet][a.round(group)])
-}
-
-// HostOf returns the node hosting validator val — the inverse of the hosting rule
-// FinalityAttestationDuties enumerates: the contiguous ValidatorCounts range when the Dist seam is
-// present (node i hosts [Σ counts[:i], Σ counts[:i+1])), else uniform val % N. -1 when val is
-// out of range.
-func (a *Assignment) HostOf(val int) int {
-	if val < 0 {
-		return -1
-	}
-	if c := a.ValidatorCounts; len(c) > 0 {
-		start := 0
-		for node, n := range c {
-			if val < start+n {
-				return node
-			}
-			start += n
-		}
-		return -1
-	}
-	if a.Params.N <= 0 {
-		return -1
-	}
-	return val % a.Params.N
 }

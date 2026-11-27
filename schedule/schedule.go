@@ -87,25 +87,14 @@ type GossipsubConfig struct {
 // AttestationDueMs), so they matter even when Enabled is false. The batch knobs size every
 // batched verify queue, not only the attestation one.
 type AttestationConfig struct {
-	Enabled          bool          `json:"enabled"`
-	AttestationDueMs int           `json:"attestation_due_ms"`
-	AggregateDueMs   int           `json:"aggregate_due_ms"`
-	PrepMs           int           `json:"prep_ms"`
-	VerifyDelayMs    int           `json:"verify_delay_ms"`
-	PerItemMs        float64       `json:"per_item_ms"` // fractional: 0.01 ⇒ 10µs
-	BatchWindowMs    int           `json:"batch_window_ms"`
-	BatchMaxItems    int           `json:"batch_max_items"`
-	Transport        string        `json:"transport"` // classic | partial
-	Partial          PartialConfig `json:"partial"`
-}
-
-type PartialConfig struct {
-	PublishIntervalMs      int  `json:"publish_interval_ms"`
-	MaxPeersPerAttestation int  `json:"max_peers_per_attestation"`
-	MaxIWantPerPosition    int  `json:"max_iwant_per_position"`
-	AttestationDataSize    int  `json:"attestation_data_size"`
-	SignatureSize          int  `json:"signature_size"`
-	DisableMetadataGossip  bool `json:"disable_metadata_gossip"`
+	Enabled          bool    `json:"enabled"`
+	AttestationDueMs int     `json:"attestation_due_ms"`
+	AggregateDueMs   int     `json:"aggregate_due_ms"`
+	PrepMs           int     `json:"prep_ms"`
+	VerifyDelayMs    int     `json:"verify_delay_ms"`
+	PerItemMs        float64 `json:"per_item_ms"` // fractional: 0.01 ⇒ 10µs
+	BatchWindowMs    int     `json:"batch_window_ms"`
+	BatchMaxItems    int     `json:"batch_max_items"`
 }
 
 // DataColumnsConfig sizes the per-node column verifier; custody membership lives in the plan.
@@ -251,7 +240,7 @@ type Assignment struct {
 	Slots           []SlotPlan `json:"slots"`
 
 	// ranks caches the finality position tables (built once on first use, so the finality
-	// draws must not be mutated afterward) — the partial transport's position space.
+	// draws must not be mutated afterward).
 	ranks finalityRanks
 }
 
@@ -286,11 +275,10 @@ func (a *Assignment) Segregated() bool {
 }
 
 // AttestDuty is one attestation a node owes: which validator, on which subnet, at which committee
-// position — the partial transport's wire identity (the committee seat for standard attestations,
-// the finality cell rank for finality attestations; zero for AC votes, which stay classic).
-// Content-free — the vote is decided later, by the coupling. Bucket is a finality attestation's
-// publish bucket under the FC-attestation stagger, its committee position under FC committees, zero
-// otherwise.
+// position (the committee seat for standard attestations, the finality cell rank for finality
+// attestations; zero for AC votes). Content-free — the vote is decided later, by the coupling.
+// Bucket is a finality attestation's publish bucket under the FC-attestation stagger, its committee
+// position under FC committees, zero otherwise.
 type AttestDuty struct {
 	Subnet   int
 	Val      int

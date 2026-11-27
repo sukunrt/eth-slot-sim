@@ -220,68 +220,58 @@ func (c *pubClock) OnPublish(id metrics.MsgID, votedBlock bool, at time.Time) {
 }
 
 // Staggered FC attestations: each validator publishes at round start + its drawn bucket × step, not
-// in one burst, under both transports — and the round coverage is unchanged.
+// in one burst — and the round coverage is unchanged.
 func TestSegregatedStaggeredFCAttestations(t *testing.T) {
-	for _, partial := range []bool{false, true} {
-		name := map[bool]string{false: "classic", true: "partial"}[partial]
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				// TestSegregatedRoundAttestationCoverage's fixture: 4 validators per (round,
-				// subnet) cell.
-				subnetOf := make([]int, 16)
-				roundOf := make([]int, 16)
-				for v := range subnetOf {
-					subnetOf[v] = v / 8
-					roundOf[v] = v % 2
-				}
-				a := segregatedFCAssignment(
-					8, 2, [][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, subnetOf, roundOf, nil, 0, 2)
-				for s := range a.Slots {
-					buckets := [][]int{{s % 3, 1, 2, 0}, {2, 0, 1, s % 3}}
-					a.Slots[s].FinalityAttestationBuckets = buckets
-				}
-				// FCAttestationOffset (5s) must be ignored: every attestation lands on its bucket
-				// instead.
-				const step = time.Second
-				clock := &pubClock{Recorder: metrics.NewRecorder(),
-					at: map[metrics.MsgID]time.Time{}}
-				dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2,
-					FCAttestationOffset: 5 * time.Second, ValidatorSegregation: true,
-					RoundAggregationFraction: 67, FCAttestationStaggerStep: step}
-				var s *scenario
-				if partial {
-					s = buildPartialDecoupledScenario(t, a, 4*time.Second, nil, clock, 4, dc)
-				} else {
-					s = buildDecoupledScenario(t, a, 4*time.Second, nil, clock, 4, dc)
-				}
-				runStart := s.run(t, 2)
+	synctest.Test(t, func(t *testing.T) {
+		// TestSegregatedRoundAttestationCoverage's fixture: 4 validators per (round,
+		// subnet) cell.
+		subnetOf := make([]int, 16)
+		roundOf := make([]int, 16)
+		for v := range subnetOf {
+			subnetOf[v] = v / 8
+			roundOf[v] = v % 2
+		}
+		a := segregatedFCAssignment(
+			8, 2, [][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, subnetOf, roundOf, nil, 0, 2)
+		for s := range a.Slots {
+			buckets := [][]int{{s % 3, 1, 2, 0}, {2, 0, 1, s % 3}}
+			a.Slots[s].FinalityAttestationBuckets = buckets
+		}
+		// FCAttestationOffset (5s) must be ignored: every attestation lands on its bucket
+		// instead.
+		const step = time.Second
+		clock := &pubClock{Recorder: metrics.NewRecorder(),
+			at: map[metrics.MsgID]time.Time{}}
+		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2,
+			FCAttestationOffset: 5 * time.Second, ValidatorSegregation: true,
+			RoundAggregationFraction: 67, FCAttestationStaggerStep: step}
+		s := buildDecoupledScenario(t, a, 4*time.Second, nil, clock, 4, dc)
+		runStart := s.run(t, 2)
 
-				published, offsets := 0, map[time.Duration]bool{}
-				for id, at := range clock.at {
-					if id.Kind != node.KindFinalityAttestation {
-						continue
-					}
-					published++
-					pos := a.FinalityPosition(id.Attester)
-					bucket := a.Slots[id.Slot].FinalityAttestationBuckets[id.Subnet][pos]
-					offset := at.Sub(runStart.Add(time.Duration(id.Slot) * s.slotDur))
-					want := time.Duration(bucket) * step
-					if offset < want || offset >= want+driver.FCAttestationJitter {
-						t.Fatalf("slot %d val %d published at +%v, want bucket %d in [+%v, +%v)",
-							id.Slot, id.Attester, offset, bucket, want,
-							want+driver.FCAttestationJitter)
-					}
-					offsets[want] = true
-				}
-				if published != 16 || len(offsets) != 3 {
-					t.Fatalf("published %d FC attestations over %d offsets, want 16 over 3",
-						published, len(offsets))
-				}
-				assertRoundAttestationCoverage(t, a, clock.Recorder, 0)
-				assertRoundAttestationCoverage(t, a, clock.Recorder, 1)
-			})
-		})
-	}
+		published, offsets := 0, map[time.Duration]bool{}
+		for id, at := range clock.at {
+			if id.Kind != node.KindFinalityAttestation {
+				continue
+			}
+			published++
+			pos := a.FinalityPosition(id.Attester)
+			bucket := a.Slots[id.Slot].FinalityAttestationBuckets[id.Subnet][pos]
+			offset := at.Sub(runStart.Add(time.Duration(id.Slot) * s.slotDur))
+			want := time.Duration(bucket) * step
+			if offset < want || offset >= want+driver.FCAttestationJitter {
+				t.Fatalf("slot %d val %d published at +%v, want bucket %d in [+%v, +%v)",
+					id.Slot, id.Attester, offset, bucket, want,
+					want+driver.FCAttestationJitter)
+			}
+			offsets[want] = true
+		}
+		if published != 16 || len(offsets) != 3 {
+			t.Fatalf("published %d FC attestations over %d offsets, want 16 over 3",
+				published, len(offsets))
+		}
+		assertRoundAttestationCoverage(t, a, clock.Recorder, 0)
+		assertRoundAttestationCoverage(t, a, clock.Recorder, 1)
+	})
 }
 
 // Staggered finality attestations end to end: simctl's staggered fixture (Python-drawn buckets
@@ -293,67 +283,62 @@ func TestStaggeredFCAttestationsFromSchedule(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
 	}
-	for _, transport := range []string{"classic", "partial"} {
-		t.Run(transport, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				a, err := schedule.Load(
-					filepath.Join("..", "schedule", "testdata", "staggered_schedule.json"))
-				if err != nil {
-					t.Fatalf("Load: %v", err)
-				}
-				a.Run = testRun()
-				a.Run.Attestation.Transport = transport
-				a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
-					FCAttestationOffsetMs: 5000, RoundAggregationFraction: 75,
-					FCAttestationStagger: true, FCAttestationStaggerTailMs: 2000,
-					FCAttestationStaggerStepMs: 1000}
-				nw := fleetNetsim(t, a, netsim.Config{N: a.Params.N, P: 6, Seed: 1,
-					MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
-				clock := &pubClock{Recorder: metrics.NewRecorder(),
-					at: map[metrics.MsgID]time.Time{}}
-				runStart := runFleet(t, nw, a, clock)
+	synctest.Test(t, func(t *testing.T) {
+		a, err := schedule.Load(
+			filepath.Join("..", "schedule", "testdata", "staggered_schedule.json"))
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		a.Run = testRun()
+		a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
+			FCAttestationOffsetMs: 5000, RoundAggregationFraction: 75,
+			FCAttestationStagger: true, FCAttestationStaggerTailMs: 2000,
+			FCAttestationStaggerStepMs: 1000}
+		nw := fleetNetsim(t, a, netsim.Config{N: a.Params.N, P: 6, Seed: 1,
+			MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
+		clock := &pubClock{Recorder: metrics.NewRecorder(),
+			at: map[metrics.MsgID]time.Time{}}
+		runStart := runFleet(t, nw, a, clock)
 
-				const step = time.Second
-				slotDur := time.Duration(a.Run.SlotDurationSeconds) * time.Second
-				published, offsets := 0, map[time.Duration]bool{}
-				for id, at := range clock.at {
-					if id.Kind != node.KindFinalityAttestation {
-						continue
-					}
-					published++
-					pos := a.FinalityPosition(id.Attester)
-					bucket := a.Slots[id.Slot].FinalityAttestationBuckets[id.Subnet][pos]
-					offset := at.Sub(runStart.Add(time.Duration(id.Slot) * slotDur))
-					want := time.Duration(bucket) * step
-					if offset < want || offset >= want+driver.FCAttestationJitter {
-						t.Fatalf("slot %d val %d published at +%v, want bucket %d in [+%v, +%v)",
-							id.Slot, id.Attester, offset, bucket, want,
-							want+driver.FCAttestationJitter)
-					}
-					offsets[want] = true
-				}
-				fslots := a.Params.NumSlots / a.Params.AcSlotsPerFinalitySlot
-				if want := a.Params.V * fslots; published != want || len(offsets) != 3 {
-					t.Fatalf("published %d FC attestations over %d offsets, want %d over 3",
-						published, len(offsets), want)
-				}
+		const step = time.Second
+		slotDur := time.Duration(a.Run.SlotDurationSeconds) * time.Second
+		published, offsets := 0, map[time.Duration]bool{}
+		for id, at := range clock.at {
+			if id.Kind != node.KindFinalityAttestation {
+				continue
+			}
+			published++
+			pos := a.FinalityPosition(id.Attester)
+			bucket := a.Slots[id.Slot].FinalityAttestationBuckets[id.Subnet][pos]
+			offset := at.Sub(runStart.Add(time.Duration(id.Slot) * slotDur))
+			want := time.Duration(bucket) * step
+			if offset < want || offset >= want+driver.FCAttestationJitter {
+				t.Fatalf("slot %d val %d published at +%v, want bucket %d in [+%v, +%v)",
+					id.Slot, id.Attester, offset, bucket, want,
+					want+driver.FCAttestationJitter)
+			}
+			offsets[want] = true
+		}
+		fslots := a.Params.NumSlots / a.Params.AcSlotsPerFinalitySlot
+		if want := a.Params.V * fslots; published != want || len(offsets) != 3 {
+			t.Fatalf("published %d FC attestations over %d offsets, want %d over 3",
+				published, len(offsets), want)
+		}
 
-				// due − last bucket is the smallest budget any attestation has before the deadline.
-				last := time.Duration(a.MaxFinalityAttestationBucket()) * step
-				budget := 75*slotDur/100 - last
-				for slot := range a.Params.NumSlots {
-					assertRoundAttestationCoverage(t, a, clock.Recorder, slot)
-					assertRoundAggregateCoverage(t, a, clock.Recorder, slot)
-					for subnet, refs := range a.Slots[slot].FinalityAggregators {
-						aggs := aggHostNodes(refs)
-						got := clock.FinalityCoverageAtDeadline(slot, subnet, aggs, budget)
-						if got != 1.0 {
-							t.Fatalf("FinalityCoverageAtDeadline(slot %d, subnet %d) = %v, "+
-								"want 1.0", slot, subnet, got)
-						}
-					}
+		// due − last bucket is the smallest budget any attestation has before the deadline.
+		last := time.Duration(a.MaxFinalityAttestationBucket()) * step
+		budget := 75*slotDur/100 - last
+		for slot := range a.Params.NumSlots {
+			assertRoundAttestationCoverage(t, a, clock.Recorder, slot)
+			assertRoundAggregateCoverage(t, a, clock.Recorder, slot)
+			for subnet, refs := range a.Slots[slot].FinalityAggregators {
+				aggs := aggHostNodes(refs)
+				got := clock.FinalityCoverageAtDeadline(slot, subnet, aggs, budget)
+				if got != 1.0 {
+					t.Fatalf("FinalityCoverageAtDeadline(slot %d, subnet %d) = %v, "+
+						"want 1.0", slot, subnet, got)
 				}
-			})
-		})
-	}
+			}
+		}
+	})
 }

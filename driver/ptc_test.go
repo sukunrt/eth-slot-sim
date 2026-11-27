@@ -111,7 +111,7 @@ func TestEPBSPTCNoBlobData(t *testing.T) {
 		a := epbsPTCAssignment(4, []int{1, 2, 3}, []int{0, 1, 2, 3}, 2)
 		rec := metrics.NewRecorder()
 		zero := 0
-		s := buildScenarioBlobs(t, a, 4*time.Second, nil, rec, 3, true, false, nil, nil,
+		s := buildScenarioBlobs(t, a, 4*time.Second, nil, rec, 3, true, false, nil,
 			epbsParams(), &zero)
 
 		s.run(t, 1)
@@ -280,7 +280,7 @@ func TestEPBSDecoupledPTCVote(t *testing.T) {
 		a := decoupledPTCAssignment(4, []int{1, 2, 3}, []int{1, 2, 3}, 2)
 		rec := metrics.NewRecorder()
 		s := buildScenarioWith(t, a, 4*time.Second, nil, rec, 3,
-			false, false, &driver.DecoupledParams{AcSlotsPerFinalitySlot: 1}, nil, epbsParams())
+			false, false, &driver.DecoupledParams{AcSlotsPerFinalitySlot: 1}, epbsParams())
 		dropColumnTo(s, 1, 0)
 
 		s.run(t, 1)

@@ -14,9 +14,8 @@ import (
 )
 
 // runFixtureYAML is the config behind schedule/testdata/run_schedule.json: every optional block
-// on (sync excepted: decoupled replaces it) and every knob off its default (transport excepted:
-// pq excludes partial), so a dropped field or a missed seconds→ms conversion shows up as a wrong
-// value.
+// on (sync excepted: decoupled replaces it) and every knob off its default, so a dropped field
+// or a missed seconds→ms conversion shows up as a wrong value.
 const runFixtureYAML = `
 topology:
   num_nodes: 12
@@ -39,14 +38,6 @@ attestation:
   per_item_ms: 0.02
   batch_window_ms: 9
   batch_max_items: 250
-  transport: classic
-  partial:
-    publish_interval_ms: 30
-    max_peers_per_attestation: 4
-    max_iwant_per_position: 7
-    attestation_data_size: 160
-    signature_size: 112
-    disable_metadata_gossip: true
 data_columns:
   num_columns: 4
   blobs: 7
@@ -206,9 +197,7 @@ func TestRunSectionPhasesOffByDefault(t *testing.T) {
 		{[]string{"sync", "enabled"}, false},
 		{[]string{"decoupled_consensus", "enabled"}, false},
 		{[]string{"pq", "enabled"}, false},
-		{[]string{"attestation", "transport"}, "classic"},
 		{[]string{"data_columns", "verify_parallelism_regular"}, 4},
-		{[]string{"attestation", "partial", "signature_size"}, 96},
 		{[]string{"rpc_log_node"}, -1}, // never 0: that names node 0
 		{[]string{"gossipsub_bandwidth_log"}, false},
 	})

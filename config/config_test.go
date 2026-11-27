@@ -87,9 +87,6 @@ func TestLoadMinimal(t *testing.T) {
 func TestLoads(t *testing.T) {
 	tiered := "topology:\n  num_nodes: 12\n  super_node_fraction: 0.5\n" +
 		"attestation:\n  enabled: false\nvalidator_distribution:\n  type: tiered\n"
-	partial := "topology:\n  num_nodes: 8\n" +
-		"attestation:\n  validators: 16\n  transport: partial\n" +
-		"  partial:\n    publish_interval_ms: 50\n    signature_size: 48\n"
 	tests := []struct {
 		name string
 		yaml string
@@ -163,22 +160,6 @@ func TestLoads(t *testing.T) {
 			[2]any{[]float64{0.65, 0.25, 0.10}, SuperTier{Min: 1, Max: 1000, Mean: 200}},
 		},
 		{
-			"partial_transport", partial,
-			func(c *Config) any {
-				a := c.Attestation
-				return [3]any{a.Transport, a.Partial.PublishIntervalMs, a.Partial.SignatureSize}
-			},
-			[3]any{"partial", 50, 48},
-		},
-		{
-			// Decoupled replaces attestations: partial governs the finality attestations.
-			"partial_transport_with_decoupled",
-			strings.Replace(decoupled(dcBody), "attestation:\n",
-				"attestation:\n  transport: partial\n", 1),
-			func(c *Config) any { return c.Attestation.Transport },
-			"partial",
-		},
-		{
 			"pq", pq("  merge_fan_in: 8\n"),
 			func(c *Config) any { return [3]any{c.PQOn(), c.PQ.MergeFanIn, c.PQ.SignatureSize} },
 			[3]any{true, 8, 2404},
@@ -233,13 +214,8 @@ func TestDefaults(t *testing.T) {
 				Enabled: true, Validators: 64, Committees: 1, CommitteeSize: 8, SubnetCount: 64,
 				SubnetsPerNode: 2, SubscribeFloor: 10, AttestationDueMs: 4000, VerifyDelayMs: 10,
 				PerItemMs: 0.01, BatchWindowMs: 10, BatchMaxItems: 300, TargetAggregators: 16,
-				AggregateDueMs: 8000, Transport: "classic",
+				AggregateDueMs: 8000,
 			},
-		},
-		{
-			"partial", DefaultPartial(),
-			Partial{PublishIntervalMs: 20, MaxIWantPerPosition: 10, AttestationDataSize: 128,
-				SignatureSize: 96},
 		},
 		{
 			"data_columns", DefaultDataColumns(),
@@ -383,10 +359,9 @@ func TestInvalidConfig(t *testing.T) {
 			"topology:\n  num_nodes: 12\nattestation:\n  enabled: false\n" +
 				"validator_distribution:\n  type: explicit\n  counts: [1, 2, 3]\n",
 			"length num_nodes"},
-		// The transport carries attestation-class floods: it needs a phase that has them.
-		{"partial_transport_needs_a_phase",
-			"topology:\n  num_nodes: 8\n" +
-				"attestation:\n  enabled: false\n  validators: 16\n  transport: partial\n", ""},
+		// The partial transport is gone: its knobs are unknown keys.
+		{"transport_is_gone", "attestation:\n  validators: 16\n  transport: classic\n",
+			"unknown field"},
 		{"pq_requires_decoupled", "topology:\n  num_nodes: 16\npq:\n  enabled: true\n",
 			"validator_segregation"},
 		{"pq_requires_segregation", decoupled(dcBody) + "pq:\n  enabled: true\n",
@@ -401,18 +376,12 @@ func TestInvalidConfig(t *testing.T) {
 			">= 1"},
 		{"pq_proof_aggregators_rejects_inclusion_delay", pq("  inclusion_delay_slots: 2\n"),
 			"inclusion_delay_slots is for"},
-		{"pq_excludes_partial", strings.Replace(pq("  enabled: true\n"), "attestation:\n",
-			"attestation:\n  transport: partial\n", 1), "excludes"},
 		{"pq_sizes_positive", pq("  proof_size: 0\n"), "> 0"},
 		{"pq_proof_aggregators_at_most_n", pq("  proof_aggregators: 17\n"), "N (16)"},
 		{"pq_merge_fan_in_at_least_one", pq("  merge_fan_in: 0\n"), ">= 1"},
 		// Per AC slot: 67%·12 s = 8040 ms.
 		{"pq_merge_due_after_deadline", pq("  merge_due_ms: 8040\n"), "aggregation deadline"},
 		{"pq_compute_non_negative", pq("  merge_ms_per_proof: -1\n"), ">= 0"},
-		{"partial_block_rejects_unknown_keys",
-			"topology:\n  num_nodes: 8\n" +
-				"attestation:\n  validators: 16\n  transport: partial\n" +
-				"  partial:\n    bogus_knob: 1\n", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

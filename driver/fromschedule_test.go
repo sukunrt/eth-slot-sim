@@ -78,15 +78,8 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 				FCAttestationOffsetMs: 100, FinalitySlotAggregationFraction: 50}
 			a.FinalitySubscribers, a.FinalitySubnetOf = nil, nil
 		}},
-		{"partial without a flood", "needs attestation.enabled or decoupled",
-			func(a *schedule.Assignment) {
-				a.Run.Attestation.Transport = "partial"
-			}},
 		{"epbs without a block size", "consensus_block_size", func(a *schedule.Assignment) {
 			a.Run.EPBS.Enabled = true
-		}},
-		{"unknown transport", "want classic or partial", func(a *schedule.Assignment) {
-			a.Run.Attestation.Transport = "quic"
 		}},
 		{"stagger without the draw", "finality_attestation_buckets", func(a *schedule.Assignment) {
 			a.Run.DecoupledConsensus = staggerRun()
@@ -173,11 +166,6 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 			committeesPlan(a)
 			a.Run.PQ = pqRun()
 			a.Run.PQ.MergeMode, a.Run.PQ.MergeFanIn = "proposer", 16
-		}},
-		{"pq with partial", "excludes the partial transport", func(a *schedule.Assignment) {
-			committeesPlan(a)
-			a.Run.Attestation.Transport = "partial"
-			a.Run.PQ = pqRun()
 		}},
 	}
 	for _, tc := range cases {

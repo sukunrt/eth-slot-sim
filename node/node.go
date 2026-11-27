@@ -91,11 +91,6 @@ type Node struct {
 	DataColumnsVerifyService     func() time.Duration
 	DataColumnsVerifyParallelism int
 
-	// Partial switches the attestation-class floods (standard attestations + finality attestations)
-	// to the gossipsub partial-messages transport. Nil ⇒ classic.
-	// Set before Start; the Resolver before JoinTopics.
-	Partial *PartialOpts
-
 	// RPCLogger, when non-nil, enables gossipsub's built-in debug RPC logger (every
 	// RPC sent/received, with topics + data length) — a diagnostic for how many block
 	// copies a node sources via mesh push vs gossip IWANT pull. Off by default.
@@ -107,12 +102,10 @@ type Node struct {
 
 	ps          *pubsub.PubSub
 	bandwidth   *gossipsubtrace.Tracer // non-nil iff BandwidthLogger (built at Start)
-	partial     *partialManager        // non-nil iff Partial is set (built at Start)
 	colVerifier *columnVerifier
 
-	// vmu guards verifiers apart from mu: the partial manager's RPC handler looks a verifier up
-	// on the pubsub event loop, and mu is held across calls that wait on that loop (Join,
-	// Subscribe, Close).
+	// vmu guards verifiers apart from mu: a verify hook looks a verifier up on the pubsub event
+	// loop, and mu is held across calls that wait on that loop (Join, Subscribe, Close).
 	vmu       sync.Mutex
 	verifiers map[string]*batchVerifier // flood class → its single-server queue (lazy; see batchClass)
 
@@ -177,10 +170,6 @@ func (n *Node) Start(ctx context.Context) error {
 	if n.RPCLogger != nil {
 		opts = append(opts, pubsub.WithRPCLogger(n.RPCLogger))
 	}
-	if n.Partial != nil {
-		n.partial = newPartialManager(n)
-		opts = append(opts, pubsub.WithPartialMessagesExtension(n.partial.newExtension()))
-	}
 	if n.BandwidthLogger != nil {
 		// One registry per node: an in-process run hosts many nodes in one process.
 		bw, err := gossipsubtrace.New(gossipsubtrace.Config{
@@ -219,11 +208,6 @@ func (n *Node) JoinTopics(ctx context.Context) error {
 	}
 	n.colVerifier = newColumnVerifier(n.DataColumnsVerifyParallelism, colService)
 
-	// The partial transport's tick loop, under the receive context so Close stops it.
-	if n.partial != nil {
-		n.wg.Go(func() { n.partial.run(n.rctx, n.ps) })
-	}
-
 	// The block-family global topics: Join + Subscribe with the fixed verify hook. All three
 	// are always joined — the node is phase-ignorant, and an idle mesh carries no traffic
 	// (legacy runs publish only the Block, ePBS runs only the consensus block + payload).
@@ -245,21 +229,15 @@ func (n *Node) Join(topic string) error {
 	return n.joinLocked(topic)
 }
 
-// joinLocked joins topic and registers its verify hook; caller holds n.mu. A partial-kind
-// topic under the partial transport instead opts into partial messages and registers NO hook:
-// no normal gossipsub messages flow there (verification enters from the extension's RPC
-// handler), so a subscription's receive goroutine simply stays idle.
+// joinLocked joins topic and registers its verify hook; caller holds n.mu.
 func (n *Node) joinLocked(topic string) error {
 	if _, ok := n.topics[topic]; ok {
 		return nil
 	}
-	var topicOpts []pubsub.TopicOpt
-	if _, _, ok := partialKindFor(topic); ok && n.partial != nil {
-		topicOpts = append(topicOpts, pubsub.RequestPartialMessages())
-	} else if err := n.registerVerifyHook(topic); err != nil {
+	if err := n.registerVerifyHook(topic); err != nil {
 		return err
 	}
-	t, err := n.ps.Join(topic, topicOpts...)
+	t, err := n.ps.Join(topic)
 	if err != nil {
 		return err
 	}
@@ -290,26 +268,19 @@ func (n *Node) Subscribe(topic string) error {
 	n.mu.Lock()
 	n.subs[topic] = sub
 	n.mu.Unlock()
-	if n.partial != nil {
-		n.partial.setSubscribed(topic, true)
-	}
 	n.wg.Go(func() { n.receive(n.rctx, sub) })
 	return nil
 }
 
 // Unsubscribe leaves topic's mesh and stops receiving — the inverse of Subscribe (the
 // finality aggregator's drop after its aggregate publishes). The topic stays joined, so
-// the node can still fan-out publish on it; its partial RPCs are dropped from this instant.
-// Idempotent; a never-subscribed topic is a no-op.
+// the node can still fan-out publish on it. Idempotent; a never-subscribed topic is a no-op.
 func (n *Node) Unsubscribe(topic string) {
 	n.mu.Lock()
 	sub, ok := n.subs[topic]
 	delete(n.subs, topic)
 	n.mu.Unlock()
 	if ok {
-		if n.partial != nil {
-			n.partial.setSubscribed(topic, false)
-		}
 		sub.Cancel() // the receive goroutine exits on the cancelled subscription
 	}
 }
@@ -351,12 +322,6 @@ func (n *Node) perItemFor(class verifyClass) time.Duration {
 		per, set = c, true
 	}
 	return per
-}
-
-// verifierFor returns topic's class queue, creating it on first use (the partial manager's RPC
-// handler).
-func (n *Node) verifierFor(topic string) *batchVerifier {
-	return n.batchVerifierFor(string(verifyClassFor(topic)))
 }
 
 // registerVerifyHook registers topic's validation-as-sleep hook once, three-way by the
@@ -488,48 +453,6 @@ func (n *Node) Disconnect(peers []int) {
 			slog.Error("disconnect failed", "node", n.Num, "peer", peerNum, "err", err)
 		}
 	}
-}
-
-// PublishLocalPartial stores one of this node's own votes for the partial transport,
-// validated immediately; the next tick pushes it to topic's mesh. The member-duty publish.
-func (n *Node) PublishLocalPartial(topic string, group, position int, sig, data []byte) {
-	n.partial.publishLocal(topic, group, position, sig, data)
-}
-
-// FanoutPartial eagerly sends one batch of this node's votes to every current peer of topic —
-// the non-member duty publish (no tick-loop membership for foreign topics). The topic must be
-// joined and its subscribers dialed (the runner's warmup) so the fanout has somewhere to land.
-func (n *Node) FanoutPartial(topic string, group int, positions []int, sigs [][]byte, data []byte) error {
-	return n.partial.fanoutPublish(n.ps, topic, group, positions, sigs, data)
-}
-
-// SealPartial closes the serving window of the partial transport's kind-groups with key <=
-// group: ticks stop pushing and advertising them (a late mesh joiner gets no backlog, matching
-// classic's no-mcache-replay), but stragglers still verify and count until the prune. The
-// runner calls it at the flood's semantic end (the finality aggregation deadline). A no-op
-// when classic.
-func (n *Node) SealPartial(kind Kind, group int) {
-	if n.partial != nil {
-		n.partial.seal(kind, group)
-	}
-}
-
-// PrunePartial drops the partial transport's kind-groups with key <= group on every topic —
-// the runner-driven GC, called one slot after the group ends; the pruned floor keeps stale
-// stragglers from resurrecting them. A no-op when classic.
-func (n *Node) PrunePartial(kind Kind, group int) {
-	if n.partial != nil {
-		n.partial.prune(kind, group)
-	}
-}
-
-// LivePartialGroups counts the partial transport's live (topic, group) states — for tests
-// asserting the bucket GC. 0 when classic.
-func (n *Node) LivePartialGroups() int {
-	if n.partial == nil {
-		return 0
-	}
-	return n.partial.liveGroups()
 }
 
 // Publish sends payload on the named (already-joined) topic.

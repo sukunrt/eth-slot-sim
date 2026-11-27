@@ -126,7 +126,6 @@ attestation:
   attestation_due_ms: 3000
   aggregate_due_ms: 9000
   target_aggregators: 64
-  transport: classic
   prep_ms: 0
   verify_delay_ms: 10
   per_item_ms: 0.01

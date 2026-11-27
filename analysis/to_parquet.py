@@ -14,9 +14,7 @@ converts a run dir ONCE into <run-dir>/parquet/:
                      schedule.json's run sets gossipsub_bandwidth_log: one row per non-zero
                      (window, topic, event, kind) of the "gossipsub topic bandwidth" lines.
                      t_ns is the window END (slog time, µs precision); topic "" holds the
-                     unattributed bytes. A line that splits its partial-message bytes
-                     yields partial_metadata and partial_message (the rest: message,
-                     header, framing) in place of partial. Event tables never depend on it.
+                     unattributed bytes. Event tables never depend on it.
 
 The conversion is additive: raw logs are never touched, and re-running is a no-op unless
 --force. DuckDB does the heavy lifting (parallel NDJSON scan over the host glob); non-event
@@ -48,14 +46,12 @@ _COLUMNS = (
 # error string, which would make ignore_errors drop the whole line.
 BANDWIDTH_KINDS = (
     "publish", "subscribe", "unsubscribe", "ihave", "iwant", "idontwant", "graft", "prune",
-    "partial", "overhead", "other",
+    "overhead", "other",
 )
-# The split of partial_bytes (= pm_total_bytes) a topic line carries when it has any.
-_PM_FIELDS = ("pm_total", "pm_metadata")
 _BANDWIDTH_COLUMNS = (
     "{msg: 'VARCHAR', time: 'VARCHAR', node: 'BIGINT', topic: 'VARCHAR', event: 'VARCHAR', "
     "interval_ms: 'DOUBLE', "
-    + ", ".join(f"{k}_bytes: 'BIGINT'" for k in BANDWIDTH_KINDS + _PM_FIELDS) + "}"
+    + ", ".join(f"{k}_bytes: 'BIGINT'" for k in BANDWIDTH_KINDS) + "}"
 )
 
 
@@ -134,16 +130,12 @@ def _convert_events(con: duckdb.DuckDBPyConnection, glob: str, out_dir: Path) ->
 
 def _convert_bandwidth(con: duckdb.DuckDBPyConnection, glob: str, out: Path) -> None:
     src = f"read_ndjson('{glob}', columns={_BANDWIDTH_COLUMNS}, ignore_errors=true)"
-    others = [k for k in BANDWIDTH_KINDS if k != "partial"]
-    kinds = ", ".join(f"{k}_bytes AS {k}" for k in others)
-    split = ("CASE WHEN pm_total_bytes IS NULL THEN partial_bytes END AS partial, "
-             "pm_total_bytes - coalesce(pm_metadata_bytes, 0) AS partial_message, "
-             "pm_metadata_bytes AS partial_metadata")
-    unpivot = ", ".join(others + ["partial", "partial_message", "partial_metadata"])
+    kinds = ", ".join(f"{k}_bytes AS {k}" for k in BANDWIDTH_KINDS)
+    unpivot = ", ".join(BANDWIDTH_KINDS)
     con.execute(
         f"""COPY (SELECT node, t_ns, interval_ms, topic, event, kind, bytes
                   FROM (SELECT node, epoch_us(CAST(time AS TIMESTAMPTZ)) * 1000 AS t_ns,
-                               interval_ms, topic, event, {kinds}, {split}
+                               interval_ms, topic, event, {kinds}
                         FROM {src}
                         WHERE msg = 'gossipsub topic bandwidth')
                   UNPIVOT (bytes FOR kind IN ({unpivot}))

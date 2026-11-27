@@ -91,12 +91,6 @@ type NodeRunner struct {
 	roundSlots               int           // AC slots per finality round: k, or 1 when segregated
 	finalityAggDue           time.Duration // offset into the round of the aggregation deadline
 
-	// Partial transport (off ⇒ classic). The emit paths swap
-	// Publish for manager calls; everything else (timing, coupling, warmup, OnPublish) stays.
-	partial             bool
-	attestationDataSize int // marshaled attestation_data bytes per bucket
-	signatureSize       int // signature filler bytes per attestation
-
 	runCtx context.Context // set at Run; used by emit/publish
 	// Round 0's finality warm-up runs off the slot path (round0Warmup): round0Once makes the first
 	// caller — Prepare's bring-up goroutine, or slot 0's own setup if it wins the race — SPAWN the
@@ -128,7 +122,6 @@ type NodeRunner struct {
 // reaped at its endSlot, keyed by the AC slot.
 type finalityState struct {
 	duties            []schedule.AttestDuty // hosted validators × their drawn subnets (one each)
-	ownSubnets        []int                 // stable finality subnets (partial member/fanout split)
 	attestationDialed []int                 // fan-out dials into non-member duty subnets (pre-join)
 	attestationTimers []*time.Timer         // one per publish instant: offset or stagger bucket
 
@@ -143,7 +136,6 @@ type finalityState struct {
 	aggregateTimers     []*time.Timer // one per publish instant: the deadline, or each B[i+1]
 	dropTimer           *time.Timer   // tears the pre-join state down at the deadline
 	dropOnce            sync.Once     // teardown: at the drop deadline, or reap as the fallback
-	sealTimer           *time.Timer   // partial transport: seals the round's buckets at the deadline
 }
 
 // slotState is the per-(node, slot) coupling holder.
@@ -151,7 +143,7 @@ type slotState struct {
 	deadline time.Time
 	// attestationDuties: this slot's attest duties (attest path); acVoteDuties: the AC-vote duties
 	// (decoupled path) — mutually exclusive. attestationSubnetsSubscribed: the node's stable member
-	// subnets (the partial member/fanout split).
+	// subnets.
 	attestationDuties            []schedule.AttestDuty
 	acVoteDuties                 []schedule.ACVoteDuty
 	attestationSubnetsSubscribed map[int]bool
@@ -240,11 +232,8 @@ type RunnerConfig struct {
 	Seed uint64        // seeds the per-slot subnet-peer dial choice + the block jitter
 
 	// Decoupled (nil ⇒ off) turns on the decoupled-consensus phase, which suppresses
-	// attestation/sync emit (the AC vote replaces attestations). Partial (nil ⇒ classic)
-	// switches the attestation-class floods to the partial transport — a transport, not a
-	// phase, so it needs Attest or Decoupled on, and the node's Partial options set.
+	// attestation/sync emit (the AC vote replaces attestations).
 	Decoupled *DecoupledParams
-	Partial   *PartialParams
 
 	// EPBS (nil ⇒ legacy single Block) switches the proposer to the two-phase ePBS send:
 	// consensus block at the block instant, payload (+ columns) 0.5-1s later, votes gated on
@@ -364,15 +353,6 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 		if frac <= 0 || frac >= 100 {
 			panic("driver: the plan draws finality aggregators but the aggregation fraction is not in (0,100)")
 		}
-	}
-	if pp := cfg.Partial; pp != nil {
-		if !cfg.Attest && cfg.Decoupled == nil {
-			panic("driver: the partial transport requires the attestation phase or decoupled consensus")
-		}
-		if nd.Partial == nil {
-			panic("driver: partial transport on but Node.Partial unset")
-		}
-		r.partial, r.attestationDataSize, r.signatureSize = true, pp.dataSize(), pp.sigSize()
 	}
 	return r
 }
@@ -691,10 +671,6 @@ func (r *NodeRunner) endSlot(slot int, ss *slotState) {
 	r.mu.Lock()
 	delete(r.slots, slot)
 	r.mu.Unlock()
-	// Partial-bucket GC, one slot behind (the grace slot keeps late stragglers countable).
-	if r.partial && r.attest && slot > 0 {
-		r.nd.PrunePartial(node.KindAttestation, slot-1)
-	}
 	if r.decoupled {
 		r.reapFinality(slot)
 	}
@@ -730,9 +706,8 @@ func (r *NodeRunner) armFinality(slot int, slotStart time.Time) {
 		fs.attestationTimers = append(fs.attestationTimers, t)
 	}
 	// An aggregator publishes at the aggregation deadline, or each committee's at B[i+1]. At
-	// the deadline every node that pre-joined drops its extra network state, and (partial
-	// transport) every node seals the round's buckets so the next round's fresh mesh members
-	// get no backlog push. With no aggregation phase, reapFinality tears down instead.
+	// the deadline every node that pre-joined drops its extra network state. With no
+	// aggregation phase, reapFinality tears down instead.
 	aggs := r.aggregateBursts(fs.aggregateCommittees)
 	for _, at := range slices.Sorted(maps.Keys(aggs)) {
 		committees := aggs[at]
@@ -746,11 +721,6 @@ func (r *NodeRunner) armFinality(slot int, slotStart time.Time) {
 	if r.view.HasFinalityAggregators && fs.hasPrejoinState() {
 		fs.dropTimer = time.AfterFunc(time.Until(aggregationDueAt), func() {
 			r.dropFinality(fs)
-		})
-	}
-	if r.partial && r.view.HasFinalityAggregators {
-		fs.sealTimer = time.AfterFunc(time.Until(aggregationDueAt), func() {
-			r.nd.SealPartial(node.KindFinalityAttestation, n)
 		})
 	}
 }
@@ -862,7 +832,7 @@ func (r *NodeRunner) prejoinFinality(n int) {
 	// aggregation deadline) can land on this very instant (k=2 at 50% puts it on the pre-join
 	// slot), and dropFinality spares whatever a live state lists — in either firing order the
 	// idempotent Join/Subscribe below then leaves this slot warmed up.
-	fs := &finalityState{duties: duties, ownSubnets: own, attestationDialed: attestationDialed,
+	fs := &finalityState{duties: duties, attestationDialed: attestationDialed,
 		aggregateCommittees: aggCommittees, aggregateSubscribed: aggregateSubscribed,
 		aggregateDialed: aggregateDialed}
 	r.mu.Lock()
@@ -939,10 +909,6 @@ func (r *NodeRunner) aggregatePopulation(n, c int) int {
 func (r *NodeRunner) emitFinalityAttestations(n int, fs *finalityState,
 	duties []schedule.AttestDuty) {
 	at := time.Now()
-	if r.partial {
-		r.emitFinalityAttestationsPartial(n, fs, duties, at)
-		return
-	}
 	for _, d := range duties {
 		msg := validator.MakeFinalityAttestation(n, d.Subnet, d.Val, r.num,
 			r.sizes.FinalityAttestation)
@@ -953,21 +919,6 @@ func (r *NodeRunner) emitFinalityAttestations(n int, fs *finalityState,
 				"node", r.num, "finality_slot", n, "val", d.Val, "err", err)
 		}
 	}
-}
-
-// emitFinalityAttestationsPartial is the FC burst's partial twin: the own-subnet duties
-// publishLocal (the stable membership Prepare subscribed); foreign duty subnets — pre-joined +
-// dialed by prejoinFinality — get one eager fanout batch per burst. Finality attestations carry no
-// voted block this cut, so each (subnet, group) has exactly one bucket (voted_origin 0). The group
-// key is n, exactly what FinalityAttestationID rides — fslot in base mode, the AC slot under
-// segregation.
-func (r *NodeRunner) emitFinalityAttestationsPartial(n int, fs *finalityState,
-	duties []schedule.AttestDuty, at time.Time) {
-	for _, d := range duties {
-		r.tracer.OnPublish(metrics.FinalityAttestationID(n, d.Subnet, d.Val, r.num), false, at)
-	}
-	r.publishPartialVotes(n, 0, duties, validator.FinalityAttestationTopic,
-		func(subnet int) bool { return slices.Contains(fs.ownSubnets, subnet) })
 }
 
 // emitFinalityAggregates publishes one population-scaled aggregate per given committee on the
@@ -1057,9 +1008,6 @@ func (r *NodeRunner) reapFinality(slot int) {
 	fs := r.finals[key]
 	delete(r.finals, key)
 	r.mu.Unlock()
-	if r.partial { // the reaped round's partial buckets go with it (burst long settled)
-		r.nd.PrunePartial(node.KindFinalityAttestation, key)
-	}
 	if fs == nil {
 		return
 	}
@@ -1071,9 +1019,6 @@ func (r *NodeRunner) reapFinality(slot int) {
 	}
 	if fs.dropTimer != nil {
 		fs.dropTimer.Stop()
-	}
-	if fs.sealTimer != nil {
-		fs.sealTimer.Stop()
 	}
 	r.dropFinality(fs)
 }
@@ -1392,10 +1337,6 @@ func (r *NodeRunner) emit(slot int, ss *slotState) {
 	at := time.Now()
 	votedBlock := ss.votedForSlotBlock
 	votedOrigin := r.votedOrigin(ss)
-	if r.partial {
-		r.emitPartial(slot, ss, votedOrigin, votedBlock, at)
-		return
-	}
 	for _, d := range ss.attestationDuties {
 		topic := validator.AttestationTopic(d.Subnet)
 		if err := r.nd.Join(topic); err != nil {
@@ -1417,43 +1358,6 @@ func (r *NodeRunner) votedOrigin(ss *slotState) int {
 		return ss.blockSeenOrigin
 	}
 	return -1
-}
-
-// emitPartial is emit's partial-transport twin: identical instants and OnPublish records, but
-// the votes enter the partial manager — publishLocal on subscribed duty subnets (the tick loop
-// pushes them to the mesh) and ONE eager fanout batch per non-member duty subnet (dialDuties'
-// Join + dial-2 warmup already gave the fanout somewhere to land). All of one emit's duties
-// share votedOrigin, so each subnet has exactly one vote bucket here; the fork against other
-// nodes' differing votes lives in the attestation_data bytes.
-func (r *NodeRunner) emitPartial(slot int, ss *slotState, votedOrigin int, votedBlock bool, at time.Time) {
-	for _, d := range ss.attestationDuties {
-		r.tracer.OnPublish(metrics.AttestID(slot, d.Subnet, d.Val, r.num), votedBlock, at)
-	}
-	r.publishPartialVotes(slot, votedOrigin, ss.attestationDuties, validator.AttestationTopic,
-		func(subnet int) bool { return ss.attestationSubnetsSubscribed[subnet] })
-}
-
-func (r *NodeRunner) publishPartialVotes(group, votedOrigin int, duties []schedule.AttestDuty,
-	topic func(subnet int) string, member func(subnet int) bool) {
-	sig := validator.MakePartialSignature(r.signatureSize)
-	fanout := map[int][]int{} // non-member duty subnet → positions
-	for _, d := range duties {
-		if member(d.Subnet) {
-			data := validator.MakePartialAttData(group, d.Subnet, votedOrigin, r.attestationDataSize)
-			r.nd.PublishLocalPartial(topic(d.Subnet), group, d.Position, sig, data)
-			continue
-		}
-		fanout[d.Subnet] = append(fanout[d.Subnet], d.Position)
-	}
-	for _, subnet := range slices.Sorted(maps.Keys(fanout)) {
-		positions := fanout[subnet]
-		data := validator.MakePartialAttData(group, subnet, votedOrigin, r.attestationDataSize)
-		sigs := slices.Repeat([][]byte{sig}, len(positions))
-		if err := r.nd.FanoutPartial(topic(subnet), group, positions, sigs, data); err != nil {
-			slog.Error("partial fanout failed", "node", r.num, "group", group, "subnet", subnet,
-				"err", err)
-		}
-	}
 }
 
 // emitACVote publishes one AC vote per duty on the single global availability-vote topic — the

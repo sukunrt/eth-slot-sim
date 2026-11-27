@@ -23,9 +23,8 @@ func testRun() schedule.Run {
 	return schedule.Run{
 		SlotDurationSeconds: 12, BlockSize: 1024,
 		StartupSeconds: 3, DialStaggerSeconds: 1, MeshJoinStaggerSeconds: 1, DrainSeconds: 12,
-		RPCLogNode:  -1,
-		Gossipsub:   schedule.GossipsubConfig{D: 8, DLow: 6, DHigh: 12},
-		Attestation: schedule.AttestationConfig{Transport: "classic"},
+		RPCLogNode: -1,
+		Gossipsub:  schedule.GossipsubConfig{D: 8, DLow: 6, DHigh: 12},
 	}
 }
 

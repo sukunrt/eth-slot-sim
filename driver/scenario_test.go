@@ -29,47 +29,37 @@ type scenario struct {
 }
 
 func buildScenario(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int) *scenario {
-	return buildScenarioWith(t, a, due, suppressBlock, tracer, peersP, true, a.SyncSubscribers != nil, nil, nil, nil)
+	return buildScenarioWith(t, a, due, suppressBlock, tracer, peersP, true, a.SyncSubscribers != nil, nil, nil)
 }
 
 // buildEPBSScenario is buildScenario with the ePBS two-phase block send on: the proposer
 // publishes the consensus block then the payload (+ columns), and votes gate on the
 // consensus block alone.
 func buildEPBSScenario(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, ep *driver.EPBSParams) *scenario {
-	return buildScenarioWith(t, a, due, suppressBlock, tracer, peersP, true, false, nil, nil, ep)
+	return buildScenarioWith(t, a, due, suppressBlock, tracer, peersP, true, false, nil, ep)
 }
 
 // buildDecoupledScenario is buildScenario's decoupled twin: attestation/sync emit off, the
 // decoupled phase on (via dc). The AC vote rides the same block/column trigger, so the column-gate
 // and block-suppression filters (suppressBlock, dropColumnTo) work unchanged.
 func buildDecoupledScenario(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, dc *driver.DecoupledParams) *scenario {
-	return buildScenarioWith(t, a, due, suppressBlock, tracer, peersP, false, false, dc, nil, nil)
+	return buildScenarioWith(t, a, due, suppressBlock, tracer, peersP, false, false, dc, nil)
 }
 
-// buildPartialScenario / buildPartialDecoupledScenario switch the attestation-class floods to
-// the partial transport — same assignment, same timing, different wire (the parity seam).
-func buildPartialScenario(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int) *scenario {
-	return buildScenarioWith(t, a, due, suppressBlock, tracer, peersP, true, false, nil, &driver.PartialParams{}, nil)
-}
-
-func buildPartialDecoupledScenario(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, dc *driver.DecoupledParams) *scenario {
-	return buildScenarioWith(t, a, due, suppressBlock, tracer, peersP, false, false, dc, &driver.PartialParams{}, nil)
-}
-
-func buildScenarioWith(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, attest, sync bool, dc *driver.DecoupledParams, pp *driver.PartialParams, ep *driver.EPBSParams) *scenario {
-	return buildScenarioBlobs(t, a, due, suppressBlock, tracer, peersP, attest, sync, dc, pp, ep, nil)
+func buildScenarioWith(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, attest, sync bool, dc *driver.DecoupledParams, ep *driver.EPBSParams) *scenario {
+	return buildScenarioBlobs(t, a, due, suppressBlock, tracer, peersP, attest, sync, dc, ep, nil)
 }
 
 // buildScenarioBlobs is buildScenarioWith with the run's blob count (nil ⇒ the default).
-func buildScenarioBlobs(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, attest, sync bool, dc *driver.DecoupledParams, pp *driver.PartialParams, ep *driver.EPBSParams, blobs *int) *scenario {
-	return buildScenarioCfg(t, a, due, suppressBlock, tracer, peersP, attest, sync, dc, pp, ep,
-		blobs, nil)
+func buildScenarioBlobs(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, attest, sync bool, dc *driver.DecoupledParams, ep *driver.EPBSParams, blobs *int) *scenario {
+	return buildScenarioCfg(t, a, due, suppressBlock, tracer, peersP, attest, sync, dc, ep, blobs,
+		nil)
 }
 
 // buildScenarioCfg is buildScenarioBlobs with a last edit of each runner's config (nil ⇒ none).
 func buildScenarioCfg(t *testing.T, a *schedule.Assignment, due time.Duration,
 	suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, attest, sync bool,
-	dc *driver.DecoupledParams, pp *driver.PartialParams, ep *driver.EPBSParams, blobs *int,
+	dc *driver.DecoupledParams, ep *driver.EPBSParams, blobs *int,
 	edit func(*driver.RunnerConfig)) *scenario {
 	t.Helper()
 	n := a.Params.N
@@ -97,16 +87,13 @@ func buildScenarioCfg(t *testing.T, a *schedule.Assignment, due time.Duration,
 				nd.DataColumnsVerifyParallelism = 16
 			}
 		}
-		if pp != nil {
-			nd.Partial = &node.PartialOpts{Seed: 1, Resolver: driver.NewPartialResolver(a)}
-		}
 		// A small publish offset keeps the proposer off the exact instant the settle
 		// unparks every goroutine (which drops the first flood).
 		cfg := driver.RunnerConfig{
 			Attest: attest, Sync: sync,
 			NumNodes: n, BlockSize: 1024, Blobs: blobs, Offset: 200 * time.Millisecond,
 			SlotDuration: slotDur, AttestationDue: due, Seed: 1,
-			Decoupled: dc, Partial: pp, EPBS: ep,
+			Decoupled: dc, EPBS: ep,
 		}
 		if edit != nil {
 			edit(&cfg)

@@ -44,7 +44,7 @@ func seconds(v int) time.Duration { return time.Duration(v) * time.Second }
 // NewNodeFromSchedule builds node nodeNum's passive Node and its attached NodeRunner from
 // the plan alone — the one place the schedule's run section becomes driver knobs, shared by
 // the Shadow binary and the in-process fleet. Cross-checks that would otherwise fail
-// silently (a plan without the phase's draw, a transport with no flood to carry) are errors
+// silently (a plan without the phase's draw) are errors
 // here; the NewRunner invariants stay panics.
 func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 	network node.Network, tracer metrics.Tracer) (*node.Node, *NodeRunner, error) {
@@ -130,9 +130,6 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		if dc == nil || !a.Segregated() {
 			return nil, nil, errors.New("pq.enabled but the plan is not segregated decoupled")
 		}
-		if run.Attestation.Transport != "classic" {
-			return nil, nil, errors.New("pq.enabled excludes the partial transport")
-		}
 		delay := 0
 		switch q.MergeMode {
 		case "proof_aggregators":
@@ -193,36 +190,13 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		nd.BandwidthLogger = slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("node", nodeNum)
 	}
 
-	// The partial transport is a transport, not a phase: it needs a flood to carry.
-	var pp *PartialParams
-	switch att.Transport {
-	case "classic":
-	case "partial":
-		if !attest && dc == nil {
-			return nil, nil, errors.New(
-				"transport partial needs attestation.enabled or decoupled_consensus.enabled")
-		}
-		p := att.Partial
-		pp = &PartialParams{
-			PublishInterval:        ms(p.PublishIntervalMs),
-			MaxPeersPerAttestation: p.MaxPeersPerAttestation,
-			MaxIWantPerPosition:    p.MaxIWantPerPosition,
-			AttestationDataSize:    p.AttestationDataSize,
-			SignatureSize:          p.SignatureSize,
-			DisableMetadataGossip:  p.DisableMetadataGossip,
-		}
-		nd.Partial = pp.NodeOpts(a.Params.Seed, NewPartialResolver(a))
-	default:
-		return nil, nil, fmt.Errorf("transport %q, want classic or partial", att.Transport)
-	}
-
 	r := NewRunner(nd, view, a.PeersOf(nodeNum), tracer, RunnerConfig{
 		Attest: attest, Sync: syncEmit,
 		NumNodes: a.Params.N, BlockSize: run.BlockSize, Blobs: &cols.Blobs, Sizes: sizes,
 		Offset: ms(run.OffsetMs), Jitter: ms(run.JitterMs),
 		SlotDuration: seconds(run.SlotDurationSeconds), AttestationDue: ms(att.AttestationDueMs),
 		AggregateDue: ms(att.AggregateDueMs), Prep: ms(att.PrepMs), Seed: a.Params.Seed,
-		Decoupled: dc, Partial: pp, EPBS: ep, PQ: pq,
+		Decoupled: dc, EPBS: ep, PQ: pq,
 	})
 	r.Attach() // sets nd.OnReceive before JoinTopics
 	return nd, r, nil
