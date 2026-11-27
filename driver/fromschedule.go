@@ -24,6 +24,7 @@ import (
 	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/node"
 	"github.com/ethp2p/slot-sim/schedule"
+	"github.com/ethp2p/slot-sim/validator"
 )
 
 // Backend is the per-node substrate RunNode builds on: peer-address resolution
@@ -118,6 +119,18 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 			PTCDue: ms(e.PTCDueMs)}
 	}
 
+	var sizes *validator.Sizes
+	if q := run.PQ; q.Enabled {
+		if dc == nil || !a.Segregated() {
+			return nil, nil, errors.New("pq.enabled but the plan is not segregated decoupled")
+		}
+		if run.Attestation.Transport != "classic" {
+			return nil, nil, errors.New("pq.enabled excludes the partial transport")
+		}
+		s := validator.PQSizes(q.SignatureSize, q.ProofSize)
+		sizes = &s
+	}
+
 	att, cols := run.Attestation, run.DataColumns
 	nd := &node.Node{
 		Num: nodeNum, Host: h, Network: network,
@@ -168,7 +181,7 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 
 	r := NewRunner(nd, view, a.PeersOf(nodeNum), tracer, RunnerConfig{
 		Attest: attest, Sync: syncEmit,
-		NumNodes: a.Params.N, BlockSize: run.BlockSize, Blobs: &cols.Blobs,
+		NumNodes: a.Params.N, BlockSize: run.BlockSize, Blobs: &cols.Blobs, Sizes: sizes,
 		Offset: ms(run.OffsetMs), Jitter: ms(run.JitterMs),
 		SlotDuration: seconds(run.SlotDurationSeconds), AttestationDue: ms(att.AttestationDueMs),
 		AggregateDue: ms(att.AggregateDueMs), Prep: ms(att.PrepMs), Seed: a.Params.Seed,

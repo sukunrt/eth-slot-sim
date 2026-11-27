@@ -156,7 +156,7 @@ func TestFCCommitteesTiming(t *testing.T) {
 				mu.Lock()
 				defer mu.Unlock()
 				for c, v := range aggVals {
-					want := len(validator.MakeFinalityAggregate(2, c, v%8, 2).Payload)
+					want := len(validator.MakeFinalityAggregate(2, c, v%8, 2, 0).Payload)
 					if got := wireLen[aggKey{c, v % 8}]; got != want {
 						t.Fatalf("committee %d aggregate wire size = %d, want %d (2 members)",
 							c, got, want)

@@ -19,7 +19,7 @@ const DefaultBlobs = 6
 
 // ColumnSize is the target marshaled size of one DataColumnSidecar for B blobs
 // (B*2144 + 356 B). Only that the burst carries a realistic per-message size is load-bearing,
-// so the filler lands close, not exact (above 7 blobs it is 1 byte over: see sizedFiller).
+// so the filler lands close, not exact (see sizedFiller).
 func ColumnSize(blobs int) int { return blobs*2144 + 356 }
 
 // ColumnTopic is the gossipsub topic for column subnet i's data-column sidecars.

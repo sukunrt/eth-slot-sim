@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ethp2p/slot-sim/pb"
@@ -57,19 +58,14 @@ func MakeAttestation(slot, subnet, val, origin, votedOrigin int) Message {
 
 // sizedFiller returns all-ones filler so proto.Marshal(msg) lands near target bytes. msg
 // must have its (last) bytes payload field unset; sizedFiller measures the other fields and
-// accounts for the payload field's wire framing (tag + length varint). Shared by the
-// attestation and aggregate builders. The filler is deterministic (all-ones), so a message
-// built from the same scalars marshals reproducibly across runs and backends.
+// accounts for the payload field's wire framing (tag + length varint), so it lands exact, or 1 B
+// short where the varint grows. The filler is deterministic (all-ones), so a message built from
+// the same scalars marshals reproducibly across runs and backends.
 func sizedFiller(msg proto.Message, target int) []byte {
-	overhead := proto.Size(msg) // size of all fields except the unset payload
-	n := target - overhead - 1  // minus the payload field's tag byte
-	if n > 127 {
-		n -= 2 // 2-byte length varint (payloads here are < 16384 B)
-	} else {
+	room := target - proto.Size(msg) - 1 // minus the payload field's tag byte
+	n := room - 1
+	for n > 1 && n+protowire.SizeVarint(uint64(n)) > room {
 		n--
 	}
-	if n < 1 {
-		n = 1
-	}
-	return bytes.Repeat([]byte{1}, n)
+	return bytes.Repeat([]byte{1}, max(n, 1))
 }

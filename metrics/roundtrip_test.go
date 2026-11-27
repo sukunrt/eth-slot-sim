@@ -29,14 +29,16 @@ func TestPublishReceiveIdentityRoundTrip(t *testing.T) {
 		{"column", validator.MakeColumn(3, 11, 5, validator.DefaultBlobs), ColumnID(3, 11, 5), 5},
 		{"sync message", validator.MakeSyncMessage(3, 7, 5, 9), SyncMessageID(3, 7, 5), 5},
 		{"sync contribution", validator.MakeSyncContribution(3, 7, 5), SyncContributionID(3, 7, 5), 5},
-		{"ac vote", validator.MakeACVote(3, 42, 5, 9), ACVoteID(3, 42, 5), 5},
-		{"finality attestation", validator.MakeFinalityAttestation(2, 7, 42, 5),
+		{"ac vote", validator.MakeACVote(3, 42, 5, 9, validator.ACVoteSize), ACVoteID(3, 42, 5), 5},
+		{"finality attestation",
+			validator.MakeFinalityAttestation(2, 7, 42, 5, validator.FinalityAttestationSize),
 			FinalityAttestationID(2, 7, 42, 5), 5},
-		{"finality aggregate", validator.MakeFinalityAggregate(2, 7, 5, 25000),
+		{"finality aggregate", validator.MakeFinalityAggregate(2, 7, 5, 25000, 0),
 			FinalityAggregateID(2, 7, 5), 5},
 		{"consensus block", validator.MakeConsensusBlock(3, 5, 64), ConsensusBlockID(3, 5), 5},
 		{"execution payload", validator.MakeExecutionPayload(3, 5, 64), ExecutionPayloadID(3, 5), 5},
-		{"ptc vote", validator.MakePTCVote(3, 42, 5, true), PTCVoteID(3, 42, 5), 5},
+		{"ptc vote", validator.MakePTCVote(3, 42, 5, true, validator.PTCVoteSize),
+			PTCVoteID(3, 42, 5), 5},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

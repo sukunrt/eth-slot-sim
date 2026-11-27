@@ -137,7 +137,7 @@ func TestSegregatedRoundAggregateCoverageAndCellSize(t *testing.T) {
 				t.Fatalf("fixture drifted: cell %d == subnet total — size source indistinguishable", cell)
 			}
 			for _, agg := range aggHostNodes(refs) {
-				want := len(validator.MakeFinalityAggregate(2, subnet, agg, cell).Payload)
+				want := len(validator.MakeFinalityAggregate(2, subnet, agg, cell, 0).Payload)
 				if got := wireLen[aggKey{subnet, agg}]; got != want {
 					t.Fatalf("round aggregate subnet %d agg %d wire size = %d bytes, want %d (cell=%d)",
 						subnet, agg, got, want, cell)

@@ -43,9 +43,10 @@ func TestMessageSizesAndFiller(t *testing.T) {
 				err := proto.Unmarshal(b, &m)
 				return m.Payload, err
 			}},
-		{"ac vote", MakeACVote(1, 1, 1, 1), ACVoteSize - 10, ACVoteSize + 10,
+		{"ac vote", MakeACVote(1, 1, 1, 1, ACVoteSize), ACVoteSize - 10, ACVoteSize + 10,
 			func(b []byte) ([]byte, error) { var m pb.ACVote; err := proto.Unmarshal(b, &m); return m.Payload, err }},
-		{"finality attestation", MakeFinalityAttestation(1, 0, 1, 1), FinalityAttestationSize - 10, FinalityAttestationSize + 10,
+		{"finality attestation", MakeFinalityAttestation(1, 0, 1, 1, FinalityAttestationSize),
+			FinalityAttestationSize - 10, FinalityAttestationSize + 10,
 			func(b []byte) ([]byte, error) {
 				var m pb.FinalityAttestation
 				err := proto.Unmarshal(b, &m)
@@ -92,7 +93,7 @@ func TestVoteOriginSentinel(t *testing.T) {
 				}
 				return m.VotedOrigin
 			}},
-		{"ac vote", MakeACVote(1, 1, 2, 4), MakeACVote(1, 1, 2, -1),
+		{"ac vote", MakeACVote(1, 1, 2, 4, ACVoteSize), MakeACVote(1, 1, 2, -1, ACVoteSize),
 			func(t *testing.T, b []byte) uint32 {
 				var m pb.ACVote
 				if err := proto.Unmarshal(b, &m); err != nil {

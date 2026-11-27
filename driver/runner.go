@@ -66,6 +66,7 @@ type NodeRunner struct {
 	numNodes       int           // fleet size (the cyclic proposer fallback when view is zero)
 	blockSize      int           // proposed-block payload bytes
 	blobs          int           // blobs per block; 0 ⇒ no columns are published or custodied
+	sizes          validator.Sizes
 	offset         time.Duration // block publish offset into the slot
 	jitter         time.Duration // block publish lands in [offset, offset+jitter)
 	attest         bool          // emit attestations (with a view set but false ⇒ columns-only)
@@ -221,6 +222,8 @@ type RunnerConfig struct {
 	Offset    time.Duration
 	Jitter    time.Duration
 
+	Sizes *validator.Sizes // signed-message wire sizes; nil ⇒ validator.BLSSizes
+
 	SlotDuration   time.Duration
 	AttestationDue time.Duration // attestation / AC-vote deadline, offset into the slot
 
@@ -259,6 +262,10 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 	if cfg.Blobs != nil {
 		blobs = *cfg.Blobs
 	}
+	sizes := validator.BLSSizes
+	if cfg.Sizes != nil {
+		sizes = *cfg.Sizes
+	}
 	r := &NodeRunner{
 		num:            nd.Num,
 		nd:             nd,
@@ -266,6 +273,7 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 		numNodes:       cfg.NumNodes,
 		blockSize:      cfg.BlockSize,
 		blobs:          blobs,
+		sizes:          sizes,
 		offset:         cfg.Offset,
 		jitter:         cfg.Jitter,
 		attest:         cfg.Attest,
@@ -910,7 +918,8 @@ func (r *NodeRunner) emitFinalityAttestations(n int, fs *finalityState,
 		return
 	}
 	for _, d := range duties {
-		msg := validator.MakeFinalityAttestation(n, d.Subnet, d.Val, r.num)
+		msg := validator.MakeFinalityAttestation(n, d.Subnet, d.Val, r.num,
+			r.sizes.FinalityAttestation)
 		r.tracer.OnPublish(metrics.FinalityAttestationID(n, d.Subnet, d.Val, r.num), false, at)
 		err := r.nd.Publish(r.runCtx, validator.FinalityAttestationTopic(d.Subnet), msg.Payload)
 		if err != nil {
@@ -944,7 +953,8 @@ func (r *NodeRunner) emitFinalityAttestationsPartial(n int, fs *finalityState,
 func (r *NodeRunner) emitFinalityAggregates(n int, committees []int) {
 	at := time.Now()
 	for _, c := range committees {
-		msg := validator.MakeFinalityAggregate(n, c, r.num, r.aggregatePopulation(n, c))
+		msg := validator.MakeFinalityAggregate(n, c, r.num, r.aggregatePopulation(n, c),
+			r.sizes.Proof)
 		r.tracer.OnPublish(metrics.FinalityAggregateID(n, c, r.num), false, at)
 		if err := r.nd.Publish(r.runCtx, validator.FinalityAggregateTopic, msg.Payload); err != nil {
 			slog.Error("publish finality aggregate failed",
@@ -1417,7 +1427,7 @@ func (r *NodeRunner) emitACVote(slot int, ss *slotState) {
 	votedBlock := ss.votedForSlotBlock
 	votedOrigin := r.votedOrigin(ss)
 	for _, d := range ss.acVoteDuties {
-		msg := validator.MakeACVote(slot, d.Val, r.num, votedOrigin)
+		msg := validator.MakeACVote(slot, d.Val, r.num, votedOrigin, r.sizes.ACVote)
 		r.tracer.OnPublish(metrics.ACVoteID(slot, d.Val, r.num), votedBlock, at)
 		if err := r.nd.Publish(r.runCtx, validator.AvailabilityVoteTopic, msg.Payload); err != nil {
 			slog.Error("publish AC vote failed", "node", r.num, "slot", slot, "val", d.Val, "err", err)
@@ -1440,7 +1450,7 @@ func (r *NodeRunner) emitPTCVote(slot int, ss *slotState) {
 	}
 	at := time.Now()
 	for _, d := range ss.ptcDuties {
-		msg := validator.MakePTCVote(slot, d.Val, r.num, present)
+		msg := validator.MakePTCVote(slot, d.Val, r.num, present, r.sizes.PTCVote)
 		r.tracer.OnPublish(metrics.PTCVoteID(slot, d.Val, r.num), present, at)
 		if err := r.nd.Publish(r.runCtx, validator.PTCVoteTopic, msg.Payload); err != nil {
 			slog.Error("publish ptc vote failed",

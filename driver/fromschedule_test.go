@@ -33,6 +33,10 @@ func staggerRun() schedule.DecoupledConsensusConfig {
 		FCAttestationStaggerStepMs: 1000}
 }
 
+func pqRun() schedule.PQConfig {
+	return schedule.PQConfig{Enabled: true, SignatureSize: 2404, ProofSize: 300_000}
+}
+
 // committeesPlan makes decoupledPlan an FC-committees plan: X = 2 over its one subnet.
 func committeesPlan(a *schedule.Assignment) {
 	a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
@@ -129,6 +133,23 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 			committeesPlan(a)
 			a.Slots[0].FinalityAggregators = a.Slots[0].FinalityAggregators[:1]
 		}},
+		{"pq without decoupled", "not segregated decoupled", func(a *schedule.Assignment) {
+			a.Run.PQ = pqRun()
+		}},
+		{"pq on a base plan", "not segregated decoupled", func(a *schedule.Assignment) {
+			committeesPlan(a)
+			a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
+				FCAttestationOffsetMs: 100, FinalitySlotAggregationFraction: 50}
+			a.Params.FCCommitteesPerSubnetPerSlot = 0
+			a.Slots[0].FinalityAttestationBuckets = nil
+			a.FinalityRoundOf = nil
+			a.Run.PQ = pqRun()
+		}},
+		{"pq with partial", "excludes the partial transport", func(a *schedule.Assignment) {
+			committeesPlan(a)
+			a.Run.Attestation.Transport = "partial"
+			a.Run.PQ = pqRun()
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -150,6 +171,14 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 	t.Run("valid committees", func(t *testing.T) {
 		a := decoupledPlan()
 		committeesPlan(a)
+		if _, err := buildNode0(t, a); err != nil {
+			t.Fatalf("err = %v, want nil", err)
+		}
+	})
+	t.Run("valid pq", func(t *testing.T) {
+		a := decoupledPlan()
+		committeesPlan(a)
+		a.Run.PQ = pqRun()
 		if _, err := buildNode0(t, a); err != nil {
 			t.Fatalf("err = %v, want nil", err)
 		}

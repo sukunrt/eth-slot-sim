@@ -40,19 +40,18 @@ func FinalityAttestationTopic(i int) string {
 	return fmt.Sprintf("%s%d/ssz_snappy", FinalityAttestationTopicPrefix, i)
 }
 
-// FinalityAggregateSize is the target marshaled size of one finality aggregate: the fixed envelope
-// plus a ceil(vps/8) aggregation bitfield over the subnet's attesting population vps. At vps=25 000
-// (mainnet) it is 3 453 B; the shared sizedFiller's 2-byte varint holds while the payload stays
-// < 16 384 B (vps ≲ 128 000). Beyond that, size the payload directly like makeBlock.
-func FinalityAggregateSize(vps int) int {
-	return FinalityAggregateBase + (vps+7)/8
+// FinalityAggregateSize is the target marshaled size of one finality aggregate: the fixed
+// envelope, a proof-byte STARK proof (0 under BLS) and a ceil(vps/8) aggregation bitfield over the
+// subnet's attesting population vps. At vps=25 000 (mainnet BLS) it is 3 453 B.
+func FinalityAggregateSize(vps, proof int) int {
+	return FinalityAggregateBase + proof + (vps+7)/8
 }
 
 // MakeACVote builds one ACVote as a publish-ready Message on the global availability-vote topic.
 // origin is the publishing node (gossip origin for the loopback skip). votedOrigin is the voted
 // block's origin (proposer node) when >= 0, or the prior-head sentinel when < 0 (the AC vote is
-// data-availability gated, like an attestation). payload is non-zero filler sized to ≈ 240 B.
-func MakeACVote(slot, val, origin, votedOrigin int) Message {
+// data-availability gated, like an attestation). payload is non-zero filler sized to ≈ size B.
+func MakeACVote(slot, val, origin, votedOrigin, size int) Message {
 	voted := PriorHead
 	if votedOrigin >= 0 {
 		voted = uint32(votedOrigin)
@@ -63,7 +62,7 @@ func MakeACVote(slot, val, origin, votedOrigin int) Message {
 		Origin:      uint32(origin),
 		VotedOrigin: voted,
 	}
-	v.Payload = sizedFiller(v, ACVoteSize)
+	v.Payload = sizedFiller(v, size)
 	buf, err := proto.Marshal(v)
 	if err != nil {
 		panic("MakeACVote: marshal: " + err.Error())
@@ -74,16 +73,16 @@ func MakeACVote(slot, val, origin, votedOrigin int) Message {
 // MakeFinalityAttestation builds one FinalityAttestation as a publish-ready Message on its subnet.
 // origin is the publishing member node (gossip origin for the loopback skip). The attestation is
 // dissemination-only this cut (un-gated, no fork-choice outcome), so it carries no voted_origin.
-// payload is non-zero filler sized to ≈ 226 B. finalitySlot rides Message.Slot for metrics
+// payload is non-zero filler sized to ≈ size B. finalitySlot rides Message.Slot for metrics
 // correlation.
-func MakeFinalityAttestation(finalitySlot, subnet, val, origin int) Message {
+func MakeFinalityAttestation(finalitySlot, subnet, val, origin, size int) Message {
 	fatt := &pb.FinalityAttestation{
 		FinalitySlot: uint32(finalitySlot),
 		Subnet:       uint32(subnet),
 		Val:          uint32(val),
 		Origin:       uint32(origin),
 	}
-	fatt.Payload = sizedFiller(fatt, FinalityAttestationSize)
+	fatt.Payload = sizedFiller(fatt, size)
 	buf, err := proto.Marshal(fatt)
 	if err != nil {
 		panic("MakeFinalityAttestation: marshal: " + err.Error())
@@ -95,14 +94,15 @@ func MakeFinalityAttestation(finalitySlot, subnet, val, origin int) Message {
 // finality-aggregate topic. origin is the aggregator node — it stands in for the aggregator's
 // signature, making each aggregator's aggregate distinct (so gossipsub does not dedup them) and
 // serving as the gossip origin for the loopback skip. The payload is sized to scale with the
-// subnet's attesting population vps (FinalityAggregateSize). finalitySlot rides Message.Slot.
-func MakeFinalityAggregate(finalitySlot, subnet, origin, vps int) Message {
+// subnet's attesting population vps and to carry a proof-byte proof (FinalityAggregateSize).
+// finalitySlot rides Message.Slot.
+func MakeFinalityAggregate(finalitySlot, subnet, origin, vps, proof int) Message {
 	fa := &pb.FinalityAggregate{
 		FinalitySlot: uint32(finalitySlot),
 		Subnet:       uint32(subnet),
 		Origin:       uint32(origin),
 	}
-	fa.Payload = sizedFiller(fa, FinalityAggregateSize(vps))
+	fa.Payload = sizedFiller(fa, FinalityAggregateSize(vps, proof))
 	buf, err := proto.Marshal(fa)
 	if err != nil {
 		panic("MakeFinalityAggregate: marshal: " + err.Error())

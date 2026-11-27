@@ -43,8 +43,7 @@ func MakeConsensusBlock(slot, origin, size int) Message {
 }
 
 // MakeExecutionPayload builds the ePBS payload reveal as a publish-ready Message. Direct
-// all-ones filler like MakeBlock: the payload is the big message (>16 KiB), past
-// sizedFiller's 2-byte-varint envelope.
+// all-ones filler like MakeBlock (the payload is the big message, > 16 KiB).
 func MakeExecutionPayload(slot, origin, size int) Message {
 	ep := &pb.ExecutionPayload{
 		Slot:    uint32(slot),
@@ -61,15 +60,15 @@ func MakeExecutionPayload(slot, origin, size int) Message {
 // MakePTCVote builds one PTC vote as a publish-ready Message on the global topic. origin
 // is the publishing node (gossip origin for the loopback skip). payloadPresent records
 // whether the payload and the node's custody columns had arrived when the member voted.
-// payload is non-zero filler sized to ≈ 176 B.
-func MakePTCVote(slot, val, origin int, payloadPresent bool) Message {
+// payload is non-zero filler sized to ≈ size B.
+func MakePTCVote(slot, val, origin int, payloadPresent bool, size int) Message {
 	v := &pb.PTCVote{
 		Slot:           uint32(slot),
 		Val:            uint32(val),
 		Origin:         uint32(origin),
 		PayloadPresent: payloadPresent,
 	}
-	v.Payload = sizedFiller(v, PTCVoteSize)
+	v.Payload = sizedFiller(v, size)
 	buf, err := proto.Marshal(v)
 	if err != nil {
 		panic("MakePTCVote: marshal: " + err.Error())

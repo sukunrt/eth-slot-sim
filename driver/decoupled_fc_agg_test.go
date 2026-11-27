@@ -201,7 +201,7 @@ func TestDecoupledFinalityAggregateCoverageAndSize(t *testing.T) {
 		for subnet, refs := range a.Slots[2].FinalityAggregators { // boundary slot for finality slot 1
 			for _, agg := range aggHostNodes(refs) {
 				vps := a.ValidatorsPerSubnet[subnet]
-				want := len(validator.MakeFinalityAggregate(1, subnet, agg, vps).Payload)
+				want := len(validator.MakeFinalityAggregate(1, subnet, agg, vps, 0).Payload)
 				if got := wireLen[aggKey{subnet, agg}]; got != want {
 					t.Fatalf("finality aggregate subnet %d agg %d wire size = %d bytes, want %d (vps=%d)",
 						subnet, agg, got, want, a.ValidatorsPerSubnet[subnet])

@@ -91,7 +91,8 @@ func TestNodeUnsubscribe(t *testing.T) {
 
 		publish := func(val int) {
 			t.Helper()
-			msg := validator.MakeFinalityAttestation(0, 3, val, 0)
+			size := validator.FinalityAttestationSize
+			msg := validator.MakeFinalityAttestation(0, 3, val, 0, size)
 			if err := nodes[0].Publish(ctx, topic, msg.Payload); err != nil {
 				t.Fatalf("publish: %v", err)
 			}
@@ -119,7 +120,7 @@ func TestNodeUnsubscribe(t *testing.T) {
 		for len(got2) > 0 { // drop node 2's copies of the earlier publishes
 			<-got2
 		}
-		msg := validator.MakeFinalityAttestation(0, 3, 9, 1)
+		msg := validator.MakeFinalityAttestation(0, 3, 9, 1, validator.FinalityAttestationSize)
 		if err := nodes[1].Publish(ctx, topic, msg.Payload); err != nil {
 			t.Fatalf("publish after unsubscribe: %v", err)
 		}
@@ -169,7 +170,7 @@ func TestPublishBurstNotSelfVerified(t *testing.T) {
 		const burst = 8
 		start := time.Now()
 		for v := range burst {
-			msg := validator.MakeFinalityAttestation(0, 0, v, 0)
+			msg := validator.MakeFinalityAttestation(0, 0, v, 0, validator.FinalityAttestationSize)
 			if err := nodes[0].Publish(ctx, topic, msg.Payload); err != nil {
 				t.Fatalf("publish %d: %v", v, err)
 			}
@@ -230,7 +231,7 @@ func TestFloodBeyondTopicValidatorConcurrency(t *testing.T) {
 
 		const burst = 1500 // > the library's per-topic 1024
 		for v := range burst {
-			msg := validator.MakeFinalityAttestation(0, 0, v, 0)
+			msg := validator.MakeFinalityAttestation(0, 0, v, 0, validator.FinalityAttestationSize)
 			if err := nodes[0].Publish(ctx, topic, msg.Payload); err != nil {
 				t.Fatalf("publish %d: %v", v, err)
 			}
