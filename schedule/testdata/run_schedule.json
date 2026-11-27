@@ -14,6 +14,7 @@
     "ac_slots_per_finality_slot": 2,
     "fs_subnets": 3,
     "fs_aggregators": 2,
+    "proof_aggregators": 3,
     "ptc_size": 5
   },
   "subnet_subscribers": [],
@@ -137,6 +138,11 @@
             "position": 1
           }
         ]
+      ],
+      "proof_aggregators": [
+        3,
+        4,
+        5
       ],
       "finality_attestation_buckets": [
         [
@@ -277,6 +283,11 @@
             "position": 1
           }
         ]
+      ],
+      "proof_aggregators": [
+        5,
+        9,
+        10
       ],
       "finality_attestation_buckets": [
         [
@@ -420,6 +431,11 @@
           }
         ]
       ],
+      "proof_aggregators": [
+        7,
+        8,
+        11
+      ],
       "finality_attestation_buckets": [
         [
           10,
@@ -559,6 +575,11 @@
             "position": 1
           }
         ]
+      ],
+      "proof_aggregators": [
+        5,
+        7,
+        11
       ],
       "finality_attestation_buckets": [
         [

@@ -19,6 +19,10 @@
     "schedule": "5db44bd006ba1c598472805920b8e3e68001c6f46bcf2b70aac268506b24f121",
     "topology": "62404cb419367397b33a86d8810baeb244626cacb30b3127f742e39698eb5c0d"
   },
+  "pq": {
+    "schedule": "b0898f24edf2a3ec24b794ff3c9f8cbd304fb33fe8f739b3e096f16b19b728e2",
+    "topology": "430a9cc3787ec793964cdef01935bac8a22ca74778bd2a69d9df2ec56bb9c47c"
+  },
   "segregated_stagger": {
     "schedule": "4f40576afcec4849a2edb44e88dfb0869a99b4ebebb2e9f70a3d9eaef8bf41f1",
     "topology": "c9a02ca2f1d8790ef69ffdae4048d19640d36822a911f3b7ad06e892dc2ba87a"

@@ -39,6 +39,7 @@ type Params struct {
 	FsSubnets                    int `json:"fs_subnets,omitempty"`
 	FsAggregators                int `json:"fs_aggregators,omitempty"`
 	FCCommitteesPerSubnetPerSlot int `json:"fc_committees_per_subnet_per_slot,omitempty"`
+	ProofAggregators             int `json:"proof_aggregators,omitempty"`
 	// PTCSize is the per-slot VRF-selected Payload Timeliness Committee size (ePBS; 0 ⇒ no
 	// PTC votes drawn).
 	PTCSize int `json:"ptc_size,omitempty"`
@@ -187,6 +188,8 @@ type SlotPlan struct {
 	// position c / S (S finality subnets), so c == subnet with one committee per subnet.
 	// Present only on a finality-boundary slot (slot % k == 0) or, segregated, on every slot.
 	FinalityAggregators [][]AttesterRef `json:"finality_aggregators,omitempty"`
+	// ProofAggregators = the nodes that merge this round's FC aggregates (PQ). Nil when off.
+	ProofAggregators []int `json:"proof_aggregators,omitempty"`
 	// FinalityAttestationBuckets[subnet][position] = the publish bucket (staggered FC attestations)
 	// or the committee position (FC committees) of the validator at that position of this slot's
 	// (subnet, round) cell. Nil when both are off.
@@ -339,6 +342,10 @@ type View struct {
 	HasAggregators         bool
 	HasSyncAggregators     bool
 	HasFinalityAggregators bool
+	HasProofAggregators    bool
+
+	// ProofAggregator[n] = this node merges round n's FC aggregates (PQ; n is the AC slot).
+	ProofAggregator []bool
 
 	// Stable per-node facts.
 	SubscribedSubnets []int // attestation subnets this node meshes for the whole run
@@ -445,6 +452,13 @@ func (a *Assignment) Node(node int) View {
 		}
 		for _, aggs := range sp.FinalityAggregators {
 			v.HasFinalityAggregators = v.HasFinalityAggregators || len(aggs) > 0
+		}
+		if len(sp.ProofAggregators) > 0 {
+			if v.ProofAggregator == nil {
+				v.ProofAggregator = make([]bool, len(a.Slots))
+			}
+			v.ProofAggregator[s] = slices.Contains(sp.ProofAggregators, node)
+			v.HasProofAggregators = true
 		}
 	}
 

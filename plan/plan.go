@@ -113,6 +113,9 @@ func draw(c *config.Config) (*schedule.Assignment, error) {
 		p.AcSlotsPerFinalitySlot = dc.AcSlotsPerFinalitySlot
 		p.FsSubnets = dc.FsSubnets
 		p.FsAggregators = dc.FsAggregators
+		if c.PQOn() {
+			p.ProofAggregators = c.PQ.ProofAggregators
+		}
 		p.ValidatorSegregation = dc.ValidatorSegregation
 		p.FCAttestationStaggerBuckets = c.FCAttestationStaggerBuckets()
 		p.FCCommitteesPerSubnetPerSlot = dc.FCCommitteesPerSubnetPerSlot

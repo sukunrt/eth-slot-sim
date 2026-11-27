@@ -953,3 +953,53 @@ func TestGenerateUniformOmitsValidatorCounts(t *testing.T) {
 		t.Fatal("validator_counts in JSON under uniform")
 	}
 }
+
+// PQ: P distinct nodes per round from their own stream, so the other draws do not move; none
+// at P = 0, and segregation is required.
+func TestGenerateProofAggregators(t *testing.T) {
+	base := mustGenerate(t, segregatedParams(), decoupledSupers)
+	a := mustGenerate(t, with(segregatedParams(), func(p *DrawParams) { p.ProofAggregators = 3 }),
+		decoupledSupers)
+	if a.Params.ProofAggregators != 3 || base.Params.ProofAggregators != 0 {
+		t.Fatalf("params proof_aggregators = %d, base %d", a.Params.ProofAggregators,
+			base.Params.ProofAggregators)
+	}
+	var rounds [][]int
+	for s, sp := range a.Slots {
+		if len(sp.ProofAggregators) != 3 || !slices.IsSorted(sp.ProofAggregators) ||
+			len(slices.Compact(slices.Clone(sp.ProofAggregators))) != 3 {
+			t.Fatalf("slot %d proof aggregators %v, want 3 sorted distinct", s, sp.ProofAggregators)
+		}
+		for _, n := range sp.ProofAggregators {
+			if n < 0 || n >= a.Params.N {
+				t.Fatalf("slot %d proof aggregator %d out of range", s, n)
+			}
+		}
+		if base.Slots[s].ProofAggregators != nil {
+			t.Fatalf("slot %d: proof aggregators drawn at P = 0", s)
+		}
+		sp.ProofAggregators = nil
+		if !reflect.DeepEqual(sp, base.Slots[s]) {
+			t.Fatalf("slot %d: the proof draw moved another draw", s)
+		}
+		rounds = append(rounds, a.Slots[s].ProofAggregators)
+	}
+	if slices.EqualFunc(rounds[1:], rounds[:len(rounds)-1], slices.Equal) {
+		t.Fatal("same proof aggregators every round; want a fresh draw per round")
+	}
+	for name, p := range map[string]DrawParams{
+		"base mode": with(decoupledParams(), func(p *DrawParams) { p.ProofAggregators = 1 }),
+		"above N":   with(segregatedParams(), func(p *DrawParams) { p.ProofAggregators = 17 }),
+	} {
+		if _, err := Generate(p, decoupledSupers); err == nil {
+			t.Errorf("%s: Generate succeeded, want an error", name)
+		}
+	}
+	v := a.Node(a.Slots[0].ProofAggregators[0])
+	if !v.HasProofAggregators || !v.ProofAggregator[0] || len(v.ProofAggregator) != len(a.Slots) {
+		t.Fatalf("view: has %v, rounds %v", v.HasProofAggregators, v.ProofAggregator)
+	}
+	if bv := base.Node(0); bv.HasProofAggregators || bv.ProofAggregator != nil {
+		t.Fatal("view without the draw has proof aggregators")
+	}
+}

@@ -56,6 +56,8 @@ type DrawParams struct {
 	// committees (FC committees, when > 1). Both need segregation; they exclude each other.
 	FCAttestationStaggerBuckets  int
 	FCCommitteesPerSubnetPerSlot int
+	// PQ: this many nodes per round merge FC aggregates (0 ⇒ none). Needs segregation.
+	ProofAggregators int
 
 	// Validator→node distribution. "uniform": v on node v % N. "tiered": regular nodes draw
 	// count i+1 with RegularWeights[i], supernodes a log-normal truncated to
@@ -179,6 +181,12 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 			return nil, errors.New("fc_committees_per_subnet_per_slot > 1 excludes the stagger")
 		}
 	}
+	if p.ProofAggregators > 0 && !p.ValidatorSegregation {
+		return nil, errors.New("proof_aggregators requires validator_segregation")
+	}
+	if p.ProofAggregators > p.N {
+		return nil, fmt.Errorf("proof_aggregators (%d) > N (%d)", p.ProofAggregators, p.N)
+	}
 	if p.Decoupled {
 		if p.NumColumns <= 0 {
 			return nil, errors.New("decoupled consensus needs data columns (num_columns > 0) — " +
@@ -230,6 +238,7 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 		if p.FCCommitteesPerSubnetPerSlot > 1 {
 			a.Params.FCCommitteesPerSubnetPerSlot = p.FCCommitteesPerSubnetPerSlot
 		}
+		a.Params.ProofAggregators = p.ProofAggregators
 	}
 	a.Slots = make([]SlotPlan, p.NumSlots)
 	for s := range a.Slots {
@@ -444,6 +453,10 @@ func slotPlan(p DrawParams, a *Assignment, slot, proposer int, nodeOf func(int) 
 		for subnet, size := range cells {
 			sp.FinalityAttestationBuckets[subnet] = dealBuckets(rng(p.Seed, 15, slot, subnet), size, buckets)
 		}
+	}
+	if p.ProofAggregators > 0 {
+		sp.ProofAggregators = rng(p.Seed, 16, slot).Sample(p.N, p.ProofAggregators)
+		slices.Sort(sp.ProofAggregators)
 	}
 	if p.PTCSize > 0 {
 		sp.PTCVoters = refs(rng(p.Seed, 14, slot).Sample(p.V, min(p.PTCSize, p.V)), global)
