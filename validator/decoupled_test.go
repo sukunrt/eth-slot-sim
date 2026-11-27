@@ -23,7 +23,7 @@ func TestFinalityAggregateSizeScales(t *testing.T) {
 
 func TestMakeFinalityAggregateFieldsAndSize(t *testing.T) {
 	const vps = 25000
-	msg := MakeFinalityAggregate(2, 3, 5, vps, 0) // finalitySlot, subnet, origin, vps
+	msg := MakeFinalityAggregate(2, 3, 5, vps, 0, nil) // slot, subnet, origin, vps
 	if msg.Topic != FinalityAggregateTopic {
 		t.Fatalf("topic = %q, want %q", msg.Topic, FinalityAggregateTopic)
 	}
@@ -34,7 +34,7 @@ func TestMakeFinalityAggregateFieldsAndSize(t *testing.T) {
 	if err := proto.Unmarshal(msg.Payload, &a); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if a.FinalitySlot != 2 || a.Subnet != 3 || a.Origin != 5 {
+	if a.Slot != 2 || a.Subnet != 3 || a.Origin != 5 {
 		t.Fatalf("decoded %+v, want fslot2 subnet3 origin5", &a)
 	}
 	want := FinalityAggregateSize(vps, 0)
@@ -42,8 +42,8 @@ func TestMakeFinalityAggregateFieldsAndSize(t *testing.T) {
 		t.Fatalf("marshaled aggregate = %d bytes, want ~%d (328 + ceil(vps/8))", n, want)
 	}
 	// Size grows with the subnet's attesting population (the scaled bitfield).
-	small := len(MakeFinalityAggregate(2, 3, 5, 16, 0).Payload)
-	big := len(MakeFinalityAggregate(2, 3, 5, 100000, 0).Payload)
+	small := len(MakeFinalityAggregate(2, 3, 5, 16, 0, nil).Payload)
+	big := len(MakeFinalityAggregate(2, 3, 5, 100000, 0, nil).Payload)
 	if big <= small {
 		t.Fatalf("aggregate size did not scale with vps: small=%d big=%d", small, big)
 	}

@@ -45,9 +45,9 @@ func TestRecorderJoinsPublishAndReceive(t *testing.T) {
 	if want := (MsgID{node.KindAggregate, node.Identity{Slot: 2, Subnet: 5, Attester: 7, Origin: -1}}); aggID != want {
 		t.Fatalf("AggregateID = %+v, want %+v", aggID, want)
 	}
-	r.OnPublish(BlockID(1, 0), false, t0)
-	r.OnPublish(AttestID(1, 3, 7, 5), true, t0) // slot1 subnet3 attester7 origin5, voted block
-	r.OnPublish(aggID, false, t0)
+	r.OnPublish(Pub(BlockID(1, 0), t0))
+	r.OnPublish(Vote(AttestID(1, 3, 7, 5), t0, 0)) // slot1 subnet3 attester7 origin5, voted block
+	r.OnPublish(Pub(aggID, t0))
 	r.OnReceive(1, BlockID(1, 0), t0.Add(5*time.Millisecond))
 	r.OnReceive(2, BlockID(1, 0), t0.Add(12*time.Millisecond))
 	r.OnReceive(9, AttestID(1, 3, 7, 5), t0.Add(2*time.Millisecond))
@@ -69,7 +69,7 @@ func TestRecorderJoinsPublishAndReceive(t *testing.T) {
 			if a.ID.Subnet != 3 || a.ID.Attester != 7 || a.ID.Origin != 5 {
 				t.Fatalf("arrival id = %+v, want attestation subnet3 attester7 origin5", a.ID)
 			}
-			if !a.VotedBlock {
+			if !a.VotedBlock() {
 				t.Fatal("VotedBlock = false, want true (joined from publish)")
 			}
 		case node.KindAggregate:
@@ -105,11 +105,11 @@ func TestRecorderFractionVotedBlock(t *testing.T) {
 	r := NewRecorder()
 	t0 := time.Unix(1000, 0)
 	// 3 of 4 attesters in slot 1 voted block; a block publish must not count.
-	r.OnPublish(AttestID(1, 0, 0, 0), true, t0)
-	r.OnPublish(AttestID(1, 0, 1, 1), true, t0)
-	r.OnPublish(AttestID(1, 0, 2, 2), true, t0)
-	r.OnPublish(AttestID(1, 0, 3, 3), false, t0)
-	r.OnPublish(BlockID(1, 0), false, t0)
+	r.OnPublish(Vote(AttestID(1, 0, 0, 0), t0, 0))
+	r.OnPublish(Vote(AttestID(1, 0, 1, 1), t0, 0))
+	r.OnPublish(Vote(AttestID(1, 0, 2, 2), t0, 0))
+	r.OnPublish(Pub(AttestID(1, 0, 3, 3), t0))
+	r.OnPublish(Pub(BlockID(1, 0), t0))
 	if got := r.FractionVotedBlock(1); got != 0.75 {
 		t.Fatalf("FractionVotedBlock(1) = %v, want 0.75", got)
 	}
@@ -122,9 +122,9 @@ func TestRecorderFractionVotedBlock(t *testing.T) {
 func TestRecorderCustodyCompleteRate(t *testing.T) {
 	r := NewRecorder()
 	t0 := time.Unix(1000, 0)
-	r.OnPublish(BlockID(1, 0), false, t0) // node 0 is the proposer (full custody)
-	r.OnPublish(ColumnID(1, 0, 0), false, t0)
-	r.OnPublish(ColumnID(1, 1, 0), false, t0)
+	r.OnPublish(Pub(BlockID(1, 0), t0)) // node 0 is the proposer (full custody)
+	r.OnPublish(Pub(ColumnID(1, 0, 0), t0))
+	r.OnPublish(Pub(ColumnID(1, 1, 0), t0))
 	// node 1 gets both custody columns in time; node 2 misses column 1; node 3 gets column 1
 	// only after the 4 s deadline.
 	r.OnReceive(1, ColumnID(1, 0, 0), t0.Add(10*time.Millisecond))
@@ -146,8 +146,8 @@ func TestRecorderCustodyCompleteRate(t *testing.T) {
 func TestRecorderFinalityCoverageAtDeadline(t *testing.T) {
 	r := NewRecorder()
 	t0 := time.Unix(1000, 0)
-	r.OnPublish(FinalityAttestationID(1, 0, 10, 0), false, t0) // val 10, published by node 0
-	r.OnPublish(FinalityAttestationID(1, 0, 11, 1), false, t0) // val 11, published by node 1
+	r.OnPublish(Pub(FinalityAttestationID(1, 0, 10, 0), t0)) // val 10, published by node 0
+	r.OnPublish(Pub(FinalityAttestationID(1, 0, 11, 1), t0)) // val 11, published by node 1
 	// Aggregators 0 and 1. Attestation 11 reaches aggregator 0 in time; attestation 10 reaches
 	// aggregator 1 late.
 	r.OnReceive(0, FinalityAttestationID(1, 0, 11, 1), t0.Add(20*time.Millisecond))
@@ -163,8 +163,8 @@ func TestRecorderFinalityCoverageAtDeadline(t *testing.T) {
 func TestRecorderFinalityCommitteeCoverageAtDeadline(t *testing.T) {
 	r := NewRecorder()
 	t0 := time.Unix(1000, 0)
-	r.OnPublish(FinalityAttestationID(1, 0, 10, 0), false, t0)
-	r.OnPublish(FinalityAttestationID(1, 0, 11, 1), false, t0)
+	r.OnPublish(Pub(FinalityAttestationID(1, 0, 10, 0), t0))
+	r.OnPublish(Pub(FinalityAttestationID(1, 0, 11, 1), t0))
 	r.OnReceive(0, FinalityAttestationID(1, 0, 11, 1), t0.Add(20*time.Millisecond))
 	r.OnReceive(1, FinalityAttestationID(1, 0, 10, 0), t0.Add(5*time.Second))
 	member := func(val int) bool { return val == 11 }
@@ -178,7 +178,7 @@ func TestRecorderConcurrent(t *testing.T) {
 	r := NewRecorder()
 	t0 := time.Unix(1000, 0)
 	for slot := range 10 {
-		r.OnPublish(BlockID(slot, 0), false, t0)
+		r.OnPublish(Pub(BlockID(slot, 0), t0))
 	}
 	var wg sync.WaitGroup
 	for nd := 1; nd <= 50; nd++ {
@@ -197,7 +197,7 @@ func TestRecorderConcurrent(t *testing.T) {
 func TestWriteCSV(t *testing.T) {
 	r := NewRecorder()
 	t0 := time.Unix(1000, 0)
-	r.OnPublish(AttestID(1, 3, 7, 0), true, t0)
+	r.OnPublish(Vote(AttestID(1, 3, 7, 0), t0, 4))
 	r.OnReceive(2, AttestID(1, 3, 7, 0), t0.Add(3*time.Millisecond))
 
 	var b strings.Builder
@@ -205,11 +205,40 @@ func TestWriteCSV(t *testing.T) {
 		t.Fatalf("WriteCSV: %v", err)
 	}
 	out := b.String()
-	if !strings.HasPrefix(out, "node,slot,kind,subnet,attester,delay_ms,voted_block\n") {
+	if !strings.HasPrefix(out, "node,slot,kind,subnet,attester,delay_ms,voted_origin\n") {
 		t.Fatalf("missing/!wrong header, got:\n%s", out)
 	}
-	// node2 slot1 kind2(attestation) subnet3 attester7 delay3 voted_block true
-	if !strings.Contains(out, "2,1,2,3,7,3,true\n") {
+	// node2 slot1 kind2(attestation) subnet3 attester7 delay3 voted_origin 4
+	if !strings.Contains(out, "2,1,2,3,7,3,4\n") {
 		t.Fatalf("missing data row, got:\n%s", out)
+	}
+}
+
+func TestWritePublishAndInclusionCSV(t *testing.T) {
+	r := NewRecorder()
+	t0 := time.Unix(1000, 0)
+	r.OnPublish(Vote(AttestID(1, 3, 7, 0), t0, 4))
+	r.OnPublish(Pub(BlockID(1, 2), t0))
+	r.OnPublish(Agg(AggregateID(1, 3, 5), t0, []byte{0b101}))
+	r.OnInclude(Inclusion{Node: 2, Slot: 2, ID: AggregateID(1, 3, 5)})
+
+	var b strings.Builder
+	if err := r.WritePublishCSV(&b); err != nil {
+		t.Fatalf("WritePublishCSV: %v", err)
+	}
+	want := "kind,slot,subnet,attester,origin,voted_origin,t_ns,bits\n" +
+		"1,1,-1,-1,2,-1,1000000000000,\n" +
+		"2,1,3,7,0,4,1000000000000,\n" +
+		"3,1,3,5,-1,-1,1000000000000,BQ==\n"
+	if b.String() != want {
+		t.Fatalf("publishes =\n%s\nwant\n%s", b.String(), want)
+	}
+	b.Reset()
+	if err := r.WriteInclusionCSV(&b); err != nil {
+		t.Fatalf("WriteInclusionCSV: %v", err)
+	}
+	want = "node,slot,kind,agg_slot,subnet,attester,origin\n2,2,3,1,3,5,-1\n"
+	if b.String() != want {
+		t.Fatalf("inclusions =\n%s\nwant\n%s", b.String(), want)
 	}
 }

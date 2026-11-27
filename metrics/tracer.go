@@ -4,9 +4,12 @@
 package metrics
 
 import (
+	"cmp"
+	"encoding/base64"
 	"encoding/csv"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -92,21 +95,19 @@ func ACVoteID(slot, val, origin int) MsgID {
 }
 
 // FinalityAttestationID is the MsgID for the finality-chain attestation by validator val on subnet
-// in finality slot fslot (riding Slot), published by origin. Under validator segregation the fslot
-// argument carries the AC slot — per-slot keys are distinct by construction, so the MsgID shape
-// (and the CSV/slog schema) is unchanged.
-func FinalityAttestationID(fslot, subnet, val, origin int) MsgID {
+// in AC slot `slot` (its round), published by origin.
+func FinalityAttestationID(slot, subnet, val, origin int) MsgID {
 	return MsgID{node.KindFinalityAttestation,
-		node.Identity{Slot: fslot, Subnet: subnet, Attester: val, Origin: origin}}
+		node.Identity{Slot: slot, Subnet: subnet, Attester: val, Origin: origin}}
 }
 
 // FinalityAggregateID is the MsgID for the one distinct aggregate published by aggregator (a
-// node) for finality committee c in finality slot fslot, on the global topic. c rides Subnet:
+// node) for finality committee c in AC slot `slot`, on the global topic. c rides Subnet:
 // committee c is subnet c % S at committee position c / S, so c is the subnet with one committee
-// per subnet. Under validator segregation the fslot argument carries the AC slot.
-func FinalityAggregateID(fslot, c, aggregator int) MsgID {
+// per subnet.
+func FinalityAggregateID(slot, c, aggregator int) MsgID {
 	return MsgID{node.KindFinalityAggregate,
-		node.Identity{Slot: fslot, Subnet: c, Attester: aggregator, Origin: -1}}
+		node.Identity{Slot: slot, Subnet: c, Attester: aggregator, Origin: -1}}
 }
 
 // MergedAggregateID is the MsgID for the one merged aggregate a proof aggregator publishes per
@@ -116,24 +117,58 @@ func MergedAggregateID(slot, aggregator int) MsgID {
 		node.Identity{Slot: slot, Subnet: -1, Attester: aggregator, Origin: -1}}
 }
 
-// Tracer receives app-level publish/receive events. votedBlock is meaningful only for
-// attestations (false for blocks); the receive side recovers it by joining to the
-// publish record, so OnReceive needs only the identity.
+// Tracer receives app-level events. The receive side recovers a message's content by joining
+// to its publish record, so OnReceive needs only the identity.
 type Tracer interface {
-	OnPublish(id MsgID, votedBlock bool, at time.Time)
+	OnPublish(p Publish)
 	OnReceive(rcv int, id MsgID, at time.Time)
 	OnMerge(m Merge)
+	OnInclude(in Inclusion)
+}
+
+// Publish is one published message. VotedOrigin is a vote's block: the voted block's origin (its
+// proposer node), or -1 for the prior head or no block. It is -1 for the kinds that do not vote.
+// Bits is an aggregate's aggregation bits (SSZ order); nil for the other kinds.
+type Publish struct {
+	ID          MsgID
+	At          time.Time
+	VotedOrigin int
+	Bits        []byte
+}
+
+// Pub is the Publish of a message that does not vote.
+func Pub(id MsgID, at time.Time) Publish { return Publish{ID: id, At: at, VotedOrigin: -1} }
+
+// Vote is the Publish of a vote for votedOrigin's block (-1: the prior head or no block).
+func Vote(id MsgID, at time.Time, votedOrigin int) Publish {
+	return Publish{ID: id, At: at, VotedOrigin: votedOrigin}
+}
+
+// Agg is the Publish of an aggregate with its aggregation bits.
+func Agg(id MsgID, at time.Time, bits []byte) Publish {
+	return Publish{ID: id, At: at, VotedOrigin: -1, Bits: bits}
+}
+
+// Inclusion is one aggregate (ID) that the block of Slot, proposed by Node, includes.
+type Inclusion struct {
+	Node, Slot int
+	ID         MsgID
 }
 
 // Merge is one merge of a round's FC aggregate proofs (PQ), by a proof aggregator or by the
 // proposer of the round's inclusion slot. Start and End are the prover's: Start is after any
 // earlier job. Due is the proposer's block instant, which the merge must end by; zero for a
-// proof aggregator. RoundStart is the start of the round's slot, the origin of the others.
+// proof aggregator. RoundStart is the start of the round's slot, the origin of the others. Inputs
+// are the merged FC aggregates, one per committee, by committee.
 type Merge struct {
 	Node, Round                 int
 	Committees, Total           int // merged, and in the round
 	RoundStart, Start, End, Due time.Time
+	Inputs                      []MergeInput
 }
+
+// MergeInput is one merged FC aggregate: its committee and its aggregator node.
+type MergeInput struct{ Committee, Aggregator int }
 
 // SlogTracer is a Tracer that emits one structured slog record per event. A Shadow run
 // is one process per node, all sharing Shadow's virtual clock, so a run is reassembled
@@ -144,9 +179,21 @@ type SlogTracer struct{ log *slog.Logger }
 // NewSlogTracer returns a SlogTracer writing through h.
 func NewSlogTracer(h slog.Handler) *SlogTracer { return &SlogTracer{log: slog.New(h)} }
 
-func (t *SlogTracer) OnPublish(id MsgID, votedBlock bool, at time.Time) {
-	t.log.Info("publish", "kind", int(id.Kind), "slot", id.Slot, "subnet", id.Subnet,
-		"attester", id.Attester, "origin", id.Origin, "voted_block", votedBlock, "t_ns", at.UnixNano())
+func (t *SlogTracer) OnPublish(p Publish) {
+	id := p.ID
+	attrs := []any{"kind", int(id.Kind), "slot", id.Slot, "subnet", id.Subnet,
+		"attester", id.Attester, "origin", id.Origin, "voted_origin", p.VotedOrigin,
+		"t_ns", p.At.UnixNano()}
+	if p.Bits != nil {
+		attrs = append(attrs, "bits", base64.StdEncoding.EncodeToString(p.Bits))
+	}
+	t.log.Info("publish", attrs...)
+}
+
+func (t *SlogTracer) OnInclude(in Inclusion) {
+	id := in.ID
+	t.log.Info("include", "node", in.Node, "slot", in.Slot, "kind", int(id.Kind),
+		"agg_slot", id.Slot, "subnet", id.Subnet, "attester", id.Attester, "origin", id.Origin)
 }
 
 func (t *SlogTracer) OnMerge(m Merge) {
@@ -154,9 +201,14 @@ func (t *SlogTracer) OnMerge(m Merge) {
 	if !m.Due.IsZero() {
 		due = m.Due.UnixNano()
 	}
+	inputs := make([][2]int, len(m.Inputs))
+	for i, in := range m.Inputs {
+		inputs[i] = [2]int{in.Committee, in.Aggregator}
+	}
 	t.log.Info("merge", "node", m.Node, "slot", m.Round, "committees", m.Committees,
 		"total", m.Total, "round_start_ns", m.RoundStart.UnixNano(),
-		"start_ns", m.Start.UnixNano(), "end_ns", m.End.UnixNano(), "due_ns", due)
+		"start_ns", m.Start.UnixNano(), "end_ns", m.End.UnixNano(), "due_ns", due,
+		"inputs", inputs)
 }
 
 func (t *SlogTracer) OnReceive(rcv int, id MsgID, at time.Time) {
@@ -164,36 +216,40 @@ func (t *SlogTracer) OnReceive(rcv int, id MsgID, at time.Time) {
 		"attester", id.Attester, "origin", id.Origin, "t_ns", at.UnixNano())
 }
 
-// Arrival is one node's receipt of one message. VotedBlock is carried for attestations
-// (joined from the publish record).
+// Arrival is one node's receipt of one message. VotedOrigin is joined from the publish record.
 type Arrival struct {
-	Node       int
-	ID         MsgID
-	Delay      time.Duration // recv_time - publish_time
-	VotedBlock bool
+	Node        int
+	ID          MsgID
+	Delay       time.Duration // recv_time - publish_time
+	VotedOrigin int
 }
 
+// VotedBlock reports whether the arrival's vote is for a block (not the prior head).
+func (a Arrival) VotedBlock() bool { return a.VotedOrigin >= 0 }
+
 type pubRec struct {
-	at         time.Time
-	votedBlock bool
+	at          time.Time
+	votedOrigin int
+	bits        []byte
 }
 
 // Recorder is an in-memory, concurrency-safe Tracer keyed on MsgID.
 type Recorder struct {
-	mu       sync.Mutex
-	pub      map[MsgID]pubRec
-	arrivals []Arrival
-	orphans  int
-	merges   []Merge
+	mu         sync.Mutex
+	pub        map[MsgID]pubRec
+	arrivals   []Arrival
+	orphans    int
+	merges     []Merge
+	inclusions []Inclusion
 }
 
 func NewRecorder() *Recorder {
 	return &Recorder{pub: make(map[MsgID]pubRec)}
 }
 
-func (r *Recorder) OnPublish(id MsgID, votedBlock bool, at time.Time) {
+func (r *Recorder) OnPublish(p Publish) {
 	r.mu.Lock()
-	r.pub[id] = pubRec{at: at, votedBlock: votedBlock}
+	r.pub[p.ID] = pubRec{at: p.At, votedOrigin: p.VotedOrigin, bits: p.Bits}
 	r.mu.Unlock()
 }
 
@@ -205,13 +261,27 @@ func (r *Recorder) OnReceive(rcv int, id MsgID, at time.Time) {
 		r.orphans++ // count it (drops / late publishes) rather than hide the data
 		return
 	}
-	r.arrivals = append(r.arrivals, Arrival{Node: rcv, ID: id, Delay: at.Sub(p.at), VotedBlock: p.votedBlock})
+	r.arrivals = append(r.arrivals,
+		Arrival{Node: rcv, ID: id, Delay: at.Sub(p.at), VotedOrigin: p.votedOrigin})
 }
 
 func (r *Recorder) OnMerge(m Merge) {
 	r.mu.Lock()
 	r.merges = append(r.merges, m)
 	r.mu.Unlock()
+}
+
+func (r *Recorder) OnInclude(in Inclusion) {
+	r.mu.Lock()
+	r.inclusions = append(r.inclusions, in)
+	r.mu.Unlock()
+}
+
+// Inclusions returns a copy of the recorded inclusions.
+func (r *Recorder) Inclusions() []Inclusion {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.inclusions)
 }
 
 // Merges returns a copy of the recorded merges.
@@ -272,7 +342,7 @@ func (r *Recorder) fractionVoted(slot int, kind node.Kind) float64 {
 			continue
 		}
 		total++
-		if p.votedBlock {
+		if p.votedOrigin >= 0 {
 			voted++
 		}
 	}
@@ -334,9 +404,9 @@ func (r *Recorder) CustodyCompleteRate(slot int, custody map[int][]int, due time
 // expected back at its own publisher), the share that reached the aggregator by the aggregation
 // deadline `due`. It answers "how many of the subnet's attestations does each aggregate capture?" —
 // the aggregators come from the schedule (the Recorder lacks membership), so they're passed in. 0
-// if the subnet had no attestations. Under validator segregation, call it per AC slot (fslot
-// carries the AC slot; the slot's own aggregator hosts and the round's deadline) — the denominator
-// is the actual published count, so the round's cell size is implicit.
+// if the subnet had no attestations. Call it per AC slot (fslot carries the AC slot; the slot's own
+// aggregator hosts and the round's deadline) — the denominator is the actual published count, so
+// the round's cell size is implicit.
 func (r *Recorder) FinalityCoverageAtDeadline(fslot, subnet int, aggregators []int, due time.Duration) float64 {
 	return r.FinalityCommitteeCoverageAtDeadline(fslot, subnet, nil, aggregators, due)
 }
@@ -387,17 +457,18 @@ func (r *Recorder) FinalityCommitteeCoverageAtDeadline(fslot, subnet int, member
 	return float64(covered) / float64(total)
 }
 
-// WriteCSV dumps every arrival as node,slot,kind,subnet,attester,delay_ms,voted_block.
+// WriteCSV dumps every arrival as node,slot,kind,subnet,attester,delay_ms,voted_origin.
 func (r *Recorder) WriteCSV(w io.Writer) error {
 	cw := csv.NewWriter(w)
-	if err := cw.Write([]string{"node", "slot", "kind", "subnet", "attester", "delay_ms", "voted_block"}); err != nil {
+	if err := cw.Write([]string{"node", "slot", "kind", "subnet", "attester", "delay_ms",
+		"voted_origin"}); err != nil {
 		return err
 	}
 	for _, a := range r.Arrivals() {
 		row := []string{
 			strconv.Itoa(a.Node), strconv.Itoa(a.ID.Slot), strconv.Itoa(int(a.ID.Kind)),
 			strconv.Itoa(a.ID.Subnet), strconv.Itoa(a.ID.Attester),
-			strconv.FormatInt(a.Delay.Milliseconds(), 10), strconv.FormatBool(a.VotedBlock),
+			strconv.FormatInt(a.Delay.Milliseconds(), 10), strconv.Itoa(a.VotedOrigin),
 		}
 		if err := cw.Write(row); err != nil {
 			return err
@@ -405,6 +476,74 @@ func (r *Recorder) WriteCSV(w io.Writer) error {
 	}
 	cw.Flush()
 	return cw.Error()
+}
+
+// Publishes returns every recorded publish, in MsgID order.
+func (r *Recorder) Publishes() []Publish {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]Publish, 0, len(r.pub))
+	for _, id := range slices.SortedFunc(maps.Keys(r.pub), compareMsgID) {
+		p := r.pub[id]
+		out = append(out, Publish{ID: id, At: p.at, VotedOrigin: p.votedOrigin, Bits: p.bits})
+	}
+	return out
+}
+
+// Bits returns the aggregation bits of the published aggregate id; nil if none.
+func (r *Recorder) Bits(id MsgID) []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.pub[id].bits
+}
+
+// WritePublishCSV dumps every publish as kind,slot,subnet,attester,origin,voted_origin,t_ns,bits
+// (base64; empty for the kinds without), in MsgID order.
+func (r *Recorder) WritePublishCSV(w io.Writer) error {
+	r.mu.Lock()
+	ids := slices.SortedFunc(maps.Keys(r.pub), compareMsgID)
+	rows := make([][]string, len(ids))
+	for i, id := range ids {
+		p := r.pub[id]
+		rows[i] = []string{strconv.Itoa(int(id.Kind)), strconv.Itoa(id.Slot),
+			strconv.Itoa(id.Subnet), strconv.Itoa(id.Attester), strconv.Itoa(id.Origin),
+			strconv.Itoa(p.votedOrigin), strconv.FormatInt(p.at.UnixNano(), 10),
+			base64.StdEncoding.EncodeToString(p.bits)}
+	}
+	r.mu.Unlock()
+	return writeRows(w, []string{"kind", "slot", "subnet", "attester", "origin", "voted_origin",
+		"t_ns", "bits"}, rows)
+}
+
+// WriteInclusionCSV dumps every inclusion as node,slot,kind,agg_slot,subnet,attester,origin: the
+// block's proposer and slot, then the included aggregate's MsgID.
+func (r *Recorder) WriteInclusionCSV(w io.Writer) error {
+	var rows [][]string
+	for _, in := range r.Inclusions() {
+		id := in.ID
+		rows = append(rows, []string{strconv.Itoa(in.Node), strconv.Itoa(in.Slot),
+			strconv.Itoa(int(id.Kind)), strconv.Itoa(id.Slot), strconv.Itoa(id.Subnet),
+			strconv.Itoa(id.Attester), strconv.Itoa(id.Origin)})
+	}
+	return writeRows(w, []string{"node", "slot", "kind", "agg_slot", "subnet", "attester",
+		"origin"}, rows)
+}
+
+func writeRows(w io.Writer, header []string, rows [][]string) error {
+	cw := csv.NewWriter(w)
+	if err := cw.Write(header); err != nil {
+		return err
+	}
+	if err := cw.WriteAll(rows); err != nil {
+		return err
+	}
+	return cw.Error()
+}
+
+func compareMsgID(a, b MsgID) int {
+	return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Slot, b.Slot),
+		cmp.Compare(a.Subnet, b.Subnet), cmp.Compare(a.Attester, b.Attester),
+		cmp.Compare(a.Origin, b.Origin))
 }
 
 // Summary holds the headline arrival percentiles. p99–p100 is the number that

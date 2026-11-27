@@ -179,7 +179,8 @@ func convertToParquet(dir string) {
 // runSimnet runs the in-process backend on the run dir's topology.json and schedule.json
 // under synctest, the only clock under which simnet's timing means anything. synctest runs
 // only under `go test`, so the backend is a test, given its paths through SIMRUN_PARAMS. It
-// writes simnet_arrivals.csv and logs to simnet.log.
+// writes simnet_arrivals.csv, simnet_publishes.csv and simnet_inclusions.csv, and logs to
+// simnet.log.
 func runSimnet(dir string) error {
 	root, err := repoRoot()
 	if err != nil {
@@ -190,9 +191,11 @@ func runSimnet(dir string) error {
 		return err
 	}
 	params, err := json.MarshalIndent(map[string]string{
-		"topology": filepath.Join(abs, "topology.json"),
-		"schedule": filepath.Join(abs, "schedule.json"),
-		"csv":      filepath.Join(abs, "simnet_arrivals.csv"),
+		"topology":   filepath.Join(abs, "topology.json"),
+		"schedule":   filepath.Join(abs, "schedule.json"),
+		"csv":        filepath.Join(abs, "simnet_arrivals.csv"),
+		"publishes":  filepath.Join(abs, "simnet_publishes.csv"),
+		"inclusions": filepath.Join(abs, "simnet_inclusions.csv"),
 	}, "", "  ")
 	if err != nil {
 		return err

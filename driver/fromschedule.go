@@ -70,10 +70,8 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		}
 		attest, syncEmit = false, false // the AC vote replaces attestations + sync
 		dc = &DecoupledParams{AcSlotsPerFinalitySlot: a.Params.AcSlotsPerFinalitySlot,
-			FCAttestationOffset:             ms(dcc.FCAttestationOffsetMs),
-			FinalitySlotAggregationFraction: dcc.FinalitySlotAggregationFraction,
-			ValidatorSegregation:            a.Segregated(),
-			RoundAggregationFraction:        dcc.RoundAggregationFraction}
+			FCAttestationOffset:      ms(dcc.FCAttestationOffsetMs),
+			RoundAggregationFraction: dcc.RoundAggregationFraction}
 		x := max(1, dcc.FCCommitteesPerSubnetPerSlot)
 		if x != a.FinalityCommittees() {
 			return nil, nil, fmt.Errorf("fc_committees_per_subnet_per_slot is %d but the plan "+
@@ -92,9 +90,6 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 			dc.FCCommittees = x
 		}
 		if dcc.FCAttestationStagger {
-			if !a.Segregated() {
-				return nil, nil, errors.New("fc_attestation_stagger needs a segregated plan")
-			}
 			step := ms(dcc.FCAttestationStaggerStepMs)
 			if step <= 0 {
 				return nil, nil, errors.New("fc_attestation_stagger but " +
@@ -127,34 +122,40 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		return nil, nil, errors.New("the plan draws proof aggregators but pq is off")
 	}
 	if q := run.PQ; q.Enabled {
-		if dc == nil || !a.Segregated() {
-			return nil, nil, errors.New("pq.enabled but the plan is not segregated decoupled")
+		if dc == nil {
+			return nil, nil, errors.New("pq.enabled but the plan is not decoupled")
 		}
-		delay := 0
+		if q.InclusionDelaySlots < 1 {
+			return nil, nil, errors.New("pq.inclusion_delay_slots < 1")
+		}
+		var mode MergeMode
 		switch q.MergeMode {
 		case "proof_aggregators":
+			mode = MergeProofAggregators
 			if a.Params.ProofAggregators > 0 && q.MergeFanIn < 1 {
 				return nil, nil, errors.New("the plan draws proof aggregators but merge_fan_in < 1")
 			}
+			if err := checkMergeBeforeBlock(run); err != nil {
+				return nil, nil, err
+			}
 		case "proposer":
+			mode = MergeProposer
 			if a.Params.ProofAggregators > 0 {
 				return nil, nil, errors.New("pq.merge_mode is proposer but the plan draws proof " +
 					"aggregators")
 			}
-			if q.MergeFanIn < 1 || q.InclusionDelaySlots < 1 {
-				return nil, nil, errors.New("pq.merge_mode is proposer but merge_fan_in or " +
-					"inclusion_delay_slots < 1")
+			if q.MergeFanIn < 1 {
+				return nil, nil, errors.New("pq.merge_mode is proposer but merge_fan_in < 1")
 			}
-			delay = q.InclusionDelaySlots
 		default:
 			return nil, nil, fmt.Errorf("pq.merge_mode %q, want proof_aggregators or proposer",
 				q.MergeMode)
 		}
 		s := validator.PQSizes(q.SignatureSize, q.ProofSize)
 		sizes = &s
-		pq = &PQParams{ProvePerSignature: fms(q.ProveMsPerSignature),
+		pq = &PQParams{MergeMode: mode, ProvePerSignature: fms(q.ProveMsPerSignature),
 			MergePerProof: fms(q.MergeMsPerProof), MergeFanIn: q.MergeFanIn,
-			MergeDue: ms(q.MergeDueMs), InclusionDelay: delay}
+			MergeDue: ms(q.MergeDueMs), InclusionDelay: q.InclusionDelaySlots}
 	}
 
 	att, cols := run.Attestation, run.DataColumns
@@ -202,10 +203,22 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 	return nd, r, nil
 }
 
-func checkFCCommittees(a *schedule.Assignment, x int, stagger bool) error {
-	if !a.Segregated() {
-		return errors.New("fc_committees_per_subnet_per_slot > 1 needs a segregated plan")
+// checkMergeBeforeBlock rejects a proof-aggregator merge that ends, at the latest (the MergeDue
+// merge of MergeFanIn inputs), at or after the block of slot n + inclusion_delay_slots: that
+// block could never include it.
+func checkMergeBeforeBlock(run schedule.Run) error {
+	q := run.PQ
+	end := ms(q.MergeDueMs) + time.Duration(q.MergeFanIn)*fms(q.MergeMsPerProof)
+	block := time.Duration(q.InclusionDelaySlots)*seconds(run.SlotDurationSeconds) +
+		ms(run.OffsetMs)
+	if end >= block {
+		return fmt.Errorf("pq: the merge can end at %v into the round, not before the block of "+
+			"slot n + inclusion_delay_slots (%v)", end, block)
 	}
+	return nil
+}
+
+func checkFCCommittees(a *schedule.Assignment, x int, stagger bool) error {
 	if stagger {
 		return errors.New("fc_committees_per_subnet_per_slot > 1 excludes fc_attestation_stagger")
 	}

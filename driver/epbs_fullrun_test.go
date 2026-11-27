@@ -63,10 +63,10 @@ func TestEPBSDecoupledFullRunOutputs(t *testing.T) {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
 	}
 	synctest.Test(t, func(t *testing.T) {
-		a := withPTCDraw(sizedDecoupledAssignment(42), 2, 42)
+		a := withPTCDraw(sizedSegregatedAssignment(42), 2, 42)
 		rec := metrics.NewRecorder()
 		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
-			FinalitySlotAggregationFraction: 50}
+			RoundAggregationFraction: 67}
 		s := buildScenarioWith(t, a, 4*time.Second, nil, rec, 6, false, false, dc, epbsParams())
 
 		s.run(t, 5)
@@ -78,8 +78,8 @@ func TestEPBSDecoupledFullRunOutputs(t *testing.T) {
 			t.Fatalf("FractionVotedACVote(1) = %v, want 1.0 (consensus-block-only gate)", got)
 		}
 
-		assertFinalityAttestationCoverage(t, a, rec, 1)
-		assertFinalityAggregateCoverage(t, a, rec, 1)
+		assertRoundAttestationCoverage(t, a, rec, 1)
+		assertRoundAggregateCoverage(t, a, rec, 1)
 
 		assertPTCVoteCoverage(t, a, rec, 1)
 		if got := rec.FractionVotedPTC(1); got != 1.0 {

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"sync"
 )
 
 // Params are the assignment knobs (V, C, s_c independent; only C·s_c ≤ V is enforced,
@@ -109,17 +110,16 @@ type SyncConfig struct {
 	Enabled bool `json:"enabled"`
 }
 
-// DecoupledConsensusConfig carries the finality-chain timing. The round size and the
-// segregation variant come from the plan (Params.AcSlotsPerFinalitySlot, Segregated).
+// DecoupledConsensusConfig carries the finality-chain timing. The round size comes from the
+// plan (Params.AcSlotsPerFinalitySlot).
 type DecoupledConsensusConfig struct {
-	Enabled                         bool `json:"enabled"`
-	FCAttestationOffsetMs           int  `json:"fc_attestation_offset_ms"`
-	FinalitySlotAggregationFraction int  `json:"finality_slot_aggregation_fraction"`
-	RoundAggregationFraction        int  `json:"round_aggregation_fraction"`
-	FCAttestationStagger            bool `json:"fc_attestation_stagger"`
-	FCAttestationStaggerTailMs      int  `json:"fc_attestation_stagger_tail_ms"`
-	FCAttestationStaggerStepMs      int  `json:"fc_attestation_stagger_step_ms"`
-	FCCommitteesPerSubnetPerSlot    int  `json:"fc_committees_per_subnet_per_slot"`
+	Enabled                      bool `json:"enabled"`
+	FCAttestationOffsetMs        int  `json:"fc_attestation_offset_ms"`
+	RoundAggregationFraction     int  `json:"round_aggregation_fraction"`
+	FCAttestationStagger         bool `json:"fc_attestation_stagger"`
+	FCAttestationStaggerTailMs   int  `json:"fc_attestation_stagger_tail_ms"`
+	FCAttestationStaggerStepMs   int  `json:"fc_attestation_stagger_step_ms"`
+	FCCommitteesPerSubnetPerSlot int  `json:"fc_committees_per_subnet_per_slot"`
 }
 
 type EPBSConfig struct {
@@ -177,7 +177,6 @@ type SlotPlan struct {
 	// finality_attestation_aggregators VALIDATORS sampled from the entire set (unrelated to subnet
 	// membership or hosting); the host node carries the duty. Committee c is subnet c % S at
 	// committee position c / S (S finality subnets), so c == subnet with one committee per subnet.
-	// Present only on a finality-boundary slot (slot % k == 0) or, segregated, on every slot.
 	FinalityAggregators [][]AttesterRef `json:"finality_aggregators,omitempty"`
 	// ProofAggregators = the nodes that merge this round's FC aggregates (PQ). Nil when off.
 	ProofAggregators []int `json:"proof_aggregators,omitempty"`
@@ -225,8 +224,7 @@ type Assignment struct {
 	FinalitySubscribers [][]int `json:"finality_subscribers,omitempty"`
 	FinalitySubnetOf    []int   `json:"finality_subnet_of,omitempty"`
 	ValidatorsPerSubnet []int   `json:"validators_per_subnet,omitempty"`
-	// Validator segregation (empty when off — its presence IS how this side detects the variant;
-	// see Segregated). FinalityRoundOf[val] = the round (0..k-1) validator val attests in: AC slot
+	// FinalityRoundOf[val] = the round (0..k-1) validator val attests in: AC slot
 	// s is round s % k, and only round-(s%k) validators emit finality attestations in it (an
 	// independent uniform draw, stable for the run). ValidatorsPerRoundSubnet[r][i] = the (round,
 	// subnet) cell counts of the two independent draws (Σ_r per subnet = ValidatorsPerSubnet[i], ΣΣ
@@ -241,7 +239,8 @@ type Assignment struct {
 
 	// ranks caches the finality position tables (built once on first use, so the finality
 	// draws must not be mutated afterward).
-	ranks finalityRanks
+	ranks   finalityRanks
+	indexes committeeIndexes
 }
 
 // Load reads a schedule.json written by the planner (package plan).
@@ -266,24 +265,20 @@ func (a *Assignment) PeersOf(node int) []int {
 	return a.Peers[node]
 }
 
-// Segregated reports whether this plan was generated with validator segregation
-// (per-AC-slot finality rounds): the presence of finality_round_of in schedule.json is the
-// variant detection — the schedule itself is the one source of truth, so the slot-keyed
-// accessors (FinalityAttestationDuties, FinalityAggregations) branch on it, not on a driver flag.
-func (a *Assignment) Segregated() bool {
-	return len(a.FinalityRoundOf) > 0
-}
-
 // AttestDuty is one attestation a node owes: which validator, on which subnet, at which committee
 // position (the committee seat for standard attestations, the finality cell rank for finality
 // attestations; zero for AC votes). Content-free — the vote is decided later, by the coupling.
 // Bucket is a finality attestation's publish bucket under the FC-attestation stagger, its committee
-// position under FC committees, zero otherwise.
+// position under FC committees, zero otherwise. Committee and Index place a finality attestation
+// in its committee's aggregate: committee c = Bucket·S + Subnet under FC committees (S finality
+// subnets), else the subnet; Index is its bit there. A standard attestation's bit is Position.
 type AttestDuty struct {
-	Subnet   int
-	Val      int
-	Position int
-	Bucket   int
+	Subnet    int
+	Val       int
+	Position  int
+	Bucket    int
+	Committee int
+	Index     int
 }
 
 // ACVoteDuty is one availability-chain vote a node owes: which validator. The AC vote rides one
@@ -306,7 +301,8 @@ type PTCDuty struct {
 // no-plan view (block-only runs): empty Proposes ⇒ cyclic proposers, and no duties owed. The
 // shared tables are slice headers into the Assignment, not copies.
 type View struct {
-	NumColumns int // column-subnet count (0 ⇒ the column phase is off)
+	NumColumns    int // column-subnet count (0 ⇒ the column phase is off)
+	CommitteeSize int // seats per attestation committee (s_c)
 
 	// Per-AC-slot duties, indexed by slot (each len == the plan's slot count).
 	Proposes             []bool         // this node publishes slot s's block
@@ -316,9 +312,8 @@ type View struct {
 	AggregateSubnets     [][]int        // subnets this node aggregates in slot s (one aggregate each)
 	SyncAggregateSubnets [][]int        // sync subnets this node aggregates in slot s (one contribution each)
 
-	// Finality rounds, indexed by the round key n: the finality slot in base mode
-	// (ceil(NumSlots/k) rounds, duties identical every round), the AC slot under segregation
-	// (NumSlots rounds, round n%k's validators only). Nil when the plan has no finality chain.
+	// Finality rounds, indexed by the AC slot n (round n%k's validators only). Nil when the plan
+	// has no finality chain.
 	FinalityAttestationDuties [][]AttestDuty // one (val, subnet) per hosted attester in round n
 	FinalityAggregations      [][]int        // finality committees this node aggregates in round n
 	// FinalityCommitteeSizes[n][c] = committee c's attesting population in round n (sizes its
@@ -349,7 +344,6 @@ type View struct {
 	// Shared tables (the whole plan's: dial targets and aggregate sizing).
 	Subscribers              [][]int // Subscribers[subnet] = the nodes subscribing an attestation subnet
 	FinalitySubscribers      [][]int // FinalitySubscribers[subnet] = the nodes on a finality subnet
-	ValidatorsPerSubnet      []int   // per-finality-subnet draw count (sizes base-mode aggregates)
 	ValidatorsPerRoundSubnet [][]int // (round, subnet) cell counts (sizes round aggregates)
 }
 
@@ -357,11 +351,11 @@ type View struct {
 func (a *Assignment) Node(node int) View {
 	v := View{
 		NumColumns:               a.NumColumns,
+		CommitteeSize:            a.Params.Sc,
 		FullCustody:              slices.Contains(a.FullCustody, node),
 		SyncSubnet:               -1,
 		Subscribers:              a.SubnetSubscribers,
 		FinalitySubscribers:      a.FinalitySubscribers,
-		ValidatorsPerSubnet:      a.ValidatorsPerSubnet,
 		ValidatorsPerRoundSubnet: a.ValidatorsPerRoundSubnet,
 	}
 
@@ -454,10 +448,7 @@ func (a *Assignment) Node(node int) View {
 
 	// Finality rounds (present when the plan carries the decoupled chain).
 	if k := a.Params.AcSlotsPerFinalitySlot; k > 0 && len(a.FinalitySubnetOf) > 0 {
-		rounds := (len(a.Slots) + k - 1) / k // finality slots (base mode)
-		if a.Segregated() {
-			rounds = len(a.Slots) // every AC slot is a round
-		}
+		rounds := len(a.Slots)
 		v.FinalityAttestationDuties = make([][]AttestDuty, rounds)
 		v.FinalityAggregations = make([][]int, rounds)
 		for n := range rounds {
@@ -503,23 +494,23 @@ func (a *Assignment) MaxFinalityAttestationBucket() int {
 
 // finalityAttestationDuties returns the finality attestations node owes in round `slot` — one (val,
 // subnet) pair per hosted validator, the subnet from FinalitySubnetOf (one node's keys can land on
-// many subnets; it fans out where it isn't a member). Base mode ignores slot: every hosted
-// validator attests once per finality slot. Under segregation the duties are the hosted validators
-// whose FinalityRoundOf round is slot % k. With ValidatorCounts (the Dist seam) hosted ids are
+// many subnets; it fans out where it isn't a member): the hosted validators whose FinalityRoundOf
+// round is slot % k. With ValidatorCounts (the Dist seam) hosted ids are
 // contiguous by node: [Σ counts[:node], Σ counts[:node+1]); otherwise uniform V→N: the validators v
 // with v % N == node.
 func (a *Assignment) finalityAttestationDuties(node, slot int) []AttestDuty {
-	include := func(int) bool { return true }
-	if a.Segregated() {
-		round := slot % a.Params.AcSlotsPerFinalitySlot
-		include = func(val int) bool { return a.FinalityRoundOf[val] == round }
-	}
+	round := slot % a.Params.AcSlotsPerFinalitySlot
 	var out []AttestDuty
 	duty := func(val int) {
-		if include(val) {
+		if a.FinalityRoundOf[val] == round {
 			d := AttestDuty{Subnet: a.FinalitySubnetOf[val], Val: val,
 				Position: a.FinalityPosition(val)}
 			d.Bucket = a.finalityAttestationBucket(slot, d.Subnet, d.Position)
+			d.Committee, d.Index = d.Subnet, d.Position
+			if x := a.FinalityCommittees(); x > 1 {
+				d.Committee = d.Bucket*len(a.FinalitySubscribers) + d.Subnet
+				d.Index = a.committeeIndex(slot, d.Subnet, d.Position)
+			}
 			out = append(out, d)
 		}
 	}
@@ -539,8 +530,40 @@ func (a *Assignment) finalityAttestationDuties(node, slot int) []AttestDuty {
 	return out
 }
 
+// committeeIndexes caches, per (slot, subnet) cell, each position's rank among the cell positions
+// dealt to the same FC committee.
+type committeeIndexes struct {
+	mu    sync.Mutex
+	cells map[[2]int][]int
+}
+
+// committeeIndex returns cell position `position`'s index within its FC committee: its rank among
+// the positions of the (slot, subnet) cell that finality_attestation_buckets deals to the same
+// committee.
+func (a *Assignment) committeeIndex(slot, subnet, position int) int {
+	c := &a.indexes
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key := [2]int{slot, subnet}
+	idx, ok := c.cells[key]
+	if !ok {
+		buckets := a.Slots[slot].FinalityAttestationBuckets[subnet]
+		idx = make([]int, len(buckets))
+		seen := map[int]int{}
+		for p, b := range buckets {
+			idx[p] = seen[b]
+			seen[b]++
+		}
+		if c.cells == nil {
+			c.cells = map[[2]int][]int{}
+		}
+		c.cells[key] = idx
+	}
+	return idx[position]
+}
+
 func (a *Assignment) finalityAttestationBucket(slot, subnet, position int) int {
-	if !a.Segregated() || slot >= len(a.Slots) {
+	if slot >= len(a.Slots) {
 		return 0
 	}
 	buckets := a.Slots[slot].FinalityAttestationBuckets
@@ -553,24 +576,15 @@ func (a *Assignment) finalityAttestationBucket(slot, subnet, position int) int {
 // finalityAggregations returns the finality committees node aggregates in round `slot` — the
 // committees with an aggregator ref hosted here, deduped (two selected validators on one node
 // yield one aggregate). Aggregator validators are sampled from the ENTIRE set, so the node is
-// generally NOT a member of these subnets: it pre-joins their meshes one AC slot ahead. Base
-// mode: the round's draw is stored on the boundary AC slot (slot·k). Under segregation every
+// generally NOT a member of these subnets: it pre-joins their meshes one AC slot ahead. Every
 // AC slot is a round with its own draw. Nil if the node aggregates nothing or the round is out
 // of range.
 func (a *Assignment) finalityAggregations(node, slot int) []int {
-	k := a.Params.AcSlotsPerFinalitySlot
-	if k <= 0 {
-		return nil
-	}
-	idx := slot
-	if !a.Segregated() {
-		idx = slot * k
-	}
-	if idx < 0 || idx >= len(a.Slots) {
+	if a.Params.AcSlotsPerFinalitySlot <= 0 || slot < 0 || slot >= len(a.Slots) {
 		return nil
 	}
 	var out []int
-	for c, aggs := range a.Slots[idx].FinalityAggregators {
+	for c, aggs := range a.Slots[slot].FinalityAggregators {
 		for _, r := range aggs {
 			if r.Node == node {
 				out = append(out, c) // committees ascend, so out is sorted

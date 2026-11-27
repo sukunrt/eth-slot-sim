@@ -25,7 +25,6 @@ decoupled_consensus:
   ac_slots_per_finality_slot: 2
   fs_subnets: 4
   finality_attestation_aggregators: 2
-  validator_segregation: true
   round_aggregation_fraction: 50
   fc_committees_per_subnet_per_slot: 2
 epbs: {consensus_block_size: 4096, ptc_size: 8}
@@ -74,7 +73,8 @@ func TestPQFromConfig(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
 	}
-	yaml := pqFullRunYAML + "pq: {merge_mode: proof_aggregators, proof_size: 20000, " +
+	yaml := pqFullRunYAML + "pq: {merge_mode: proof_aggregators, inclusion_delay_slots: 2, " +
+		"proof_size: 20000, " +
 		"proof_aggregators: 2, merge_fan_in: 6, merge_due_ms: 11000}\n"
 	runPQConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
 		_ time.Time) {
@@ -107,6 +107,35 @@ func TestPQFromConfig(t *testing.T) {
 		if len(receivers) != 2*a.Params.NumSlots {
 			t.Fatalf("%d merged aggregates arrived, want %d", len(receivers), 2*a.Params.NumSlots)
 		}
+
+		// Block n + 2 includes, by its proposer, the merged aggregate of round n with the most
+		// bits: the bits of the FC aggregates its merge took.
+		mergedBits := map[metrics.MsgID]int{}
+		for _, m := range clock.Merges() {
+			n := 0
+			for _, in := range m.Inputs {
+				n += ones(clock.Bits(metrics.FinalityAggregateID(m.Round, in.Committee,
+					in.Aggregator)))
+			}
+			mergedBits[metrics.MergedAggregateID(m.Round, m.Node)] = n
+		}
+		incs := clock.Inclusions()
+		if len(incs) != a.Params.NumSlots-2 {
+			t.Fatalf("inclusions %+v, want one per block 2..%d", incs, a.Params.NumSlots-1)
+		}
+		for _, in := range incs {
+			if in.ID.Kind != node.KindMergedAggregate || in.Node != a.Slots[in.Slot].Proposer ||
+				in.ID.Slot != in.Slot-2 {
+				t.Fatalf("inclusion %+v: want a round %d merged aggregate by proposer %d",
+					in, in.Slot-2, a.Slots[in.Slot].Proposer)
+			}
+			for id, n := range mergedBits {
+				if id.Slot == in.ID.Slot && n > mergedBits[in.ID] {
+					t.Errorf("block %d includes %+v (%d bits), not %+v (%d bits)", in.Slot,
+						in.ID, mergedBits[in.ID], id, n)
+				}
+			}
+		}
 	})
 }
 
@@ -119,7 +148,8 @@ func TestPQProposerFromConfig(t *testing.T) {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
 	}
 	yaml := strings.Replace(pqFullRunYAML, "num_slots: 3", "num_slots: 4", 1) +
-		"pq: {merge_mode: proposer, proof_size: 20000, merge_fan_in: 16}\n"
+		"pq: {merge_mode: proposer, inclusion_delay_slots: 2, proof_size: 20000, " +
+		"merge_fan_in: 16}\n"
 	runPQConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
 		runStart time.Time) {
 		slotDur := time.Duration(a.Run.SlotDurationSeconds) * time.Second
@@ -145,6 +175,24 @@ func TestPQProposerFromConfig(t *testing.T) {
 					blockReceivers[ar.ID.Slot] = map[int]bool{}
 				}
 				blockReceivers[ar.ID.Slot][ar.Node] = true
+			}
+		}
+		// Block n + 2 includes, by its proposer, exactly the FC aggregates its merge of round n
+		// took.
+		want := map[metrics.Inclusion]bool{}
+		for _, m := range merges {
+			for _, in := range m.Inputs {
+				want[metrics.Inclusion{Node: m.Node, Slot: m.Round + 2,
+					ID: metrics.FinalityAggregateID(m.Round, in.Committee, in.Aggregator)}] = true
+			}
+		}
+		incs := clock.Inclusions()
+		if len(incs) != len(want) {
+			t.Fatalf("%d inclusions, want %d", len(incs), len(want))
+		}
+		for _, in := range incs {
+			if !want[in] {
+				t.Errorf("inclusion %+v not a merged input", in)
 			}
 		}
 		for slot := range a.Params.NumSlots {

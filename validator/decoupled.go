@@ -56,10 +56,7 @@ func FinalityAggregateSize(vps, proof int) int {
 // block's origin (proposer node) when >= 0, or the prior-head sentinel when < 0 (the AC vote is
 // data-availability gated, like an attestation). payload is non-zero filler sized to ≈ size B.
 func MakeACVote(slot, val, origin, votedOrigin, size int) Message {
-	voted := PriorHead
-	if votedOrigin >= 0 {
-		voted = uint32(votedOrigin)
-	}
+	voted := wireOrigin(votedOrigin)
 	v := &pb.ACVote{
 		Slot:        uint32(slot),
 		Val:         uint32(val),
@@ -75,43 +72,49 @@ func MakeACVote(slot, val, origin, votedOrigin, size int) Message {
 }
 
 // MakeFinalityAttestation builds one FinalityAttestation as a publish-ready Message on its subnet.
-// origin is the publishing member node (gossip origin for the loopback skip). The attestation is
-// dissemination-only this cut (un-gated, no fork-choice outcome), so it carries no voted_origin.
-// payload is non-zero filler sized to ≈ size B. finalitySlot rides Message.Slot for metrics
-// correlation.
-func MakeFinalityAttestation(finalitySlot, subnet, val, origin, size int) Message {
+// origin is the publishing node (gossip origin for the loopback skip). committee and position place
+// it in its committee's aggregate. votedOrigin is the voted block's origin when >= 0, or the
+// sentinel when < 0. payload is non-zero filler sized to ≈ size B. slot (the AC slot) rides
+// Message.Slot for metrics correlation.
+func MakeFinalityAttestation(slot, subnet, val, origin, committee, position, votedOrigin,
+	size int) Message {
 	fatt := &pb.FinalityAttestation{
-		FinalitySlot: uint32(finalitySlot),
-		Subnet:       uint32(subnet),
-		Val:          uint32(val),
-		Origin:       uint32(origin),
+		Slot:        uint32(slot),
+		Subnet:      uint32(subnet),
+		Val:         uint32(val),
+		Origin:      uint32(origin),
+		Committee:   uint32(committee),
+		Position:    uint32(position),
+		VotedOrigin: wireOrigin(votedOrigin),
 	}
 	fatt.Payload = sizedFiller(fatt, size)
 	buf, err := proto.Marshal(fatt)
 	if err != nil {
 		panic("MakeFinalityAttestation: marshal: " + err.Error())
 	}
-	return Message{Topic: FinalityAttestationTopic(subnet), Payload: buf, Slot: finalitySlot}
+	return Message{Topic: FinalityAttestationTopic(subnet), Payload: buf, Slot: slot}
 }
 
 // MakeFinalityAggregate builds one aggregator's aggregate as a publish-ready Message on the global
 // finality-aggregate topic. origin is the aggregator node — it stands in for the aggregator's
 // signature, making each aggregator's aggregate distinct (so gossipsub does not dedup them) and
 // serving as the gossip origin for the loopback skip. The payload is sized to scale with the
-// subnet's attesting population vps and to carry a proof-byte proof (FinalityAggregateSize).
-// finalitySlot rides Message.Slot.
-func MakeFinalityAggregate(finalitySlot, subnet, origin, vps, proof int) Message {
+// committee's attesting population vps and to carry a proof-byte proof (FinalityAggregateSize);
+// bits, the ceil(vps/8) aggregation bits, take their share of it from the filler. slot (the AC
+// slot) rides Message.Slot.
+func MakeFinalityAggregate(slot, subnet, origin, vps, proof int, bits []byte) Message {
 	fa := &pb.FinalityAggregate{
-		FinalitySlot: uint32(finalitySlot),
-		Subnet:       uint32(subnet),
-		Origin:       uint32(origin),
+		Slot:   uint32(slot),
+		Subnet: uint32(subnet),
+		Origin: uint32(origin),
+		Bits:   bits,
 	}
 	fa.Payload = sizedFiller(fa, FinalityAggregateSize(vps, proof))
 	buf, err := proto.Marshal(fa)
 	if err != nil {
 		panic("MakeFinalityAggregate: marshal: " + err.Error())
 	}
-	return Message{Topic: FinalityAggregateTopic, Payload: buf, Slot: finalitySlot}
+	return Message{Topic: FinalityAggregateTopic, Payload: buf, Slot: slot}
 }
 
 // MergedAggregateSize is the target marshaled size of one merged aggregate: the proof-byte STARK
@@ -127,9 +130,10 @@ func MergedAggregateSize(proof int, populations []int) int {
 
 // MakeMergedAggregate builds one proof aggregator's merged aggregate of committees as a
 // publish-ready Message on the global merged-aggregate topic, its payload sized to size bytes.
-// origin is the proof aggregator node: the identity and the gossip origin.
-func MakeMergedAggregate(slot, origin int, committees []int, size int) Message {
-	ma := &pb.MergedAggregate{Slot: uint32(slot), Origin: uint32(origin)}
+// origin is the proof aggregator node: the identity and the gossip origin. bits[i] is the
+// aggregation bits of committees[i].
+func MakeMergedAggregate(slot, origin int, committees []int, bits [][]byte, size int) Message {
+	ma := &pb.MergedAggregate{Slot: uint32(slot), Origin: uint32(origin), Bits: bits}
 	for _, c := range committees {
 		ma.Committees = append(ma.Committees, uint32(c))
 	}

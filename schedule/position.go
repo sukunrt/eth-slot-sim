@@ -4,14 +4,13 @@ import "sync"
 
 // The finality position space: a finality attestation's committee position is the rank of its
 // validator among the ascending validators of its cell (it deals the FC committees and the
-// stagger buckets). The cell is the subnet's whole per-validator draw in
-// base mode, the (subnet, round) intersection under segregation. Derived purely from
-// FinalitySubnetOf (+ FinalityRoundOf), so the planner and the nodes agree by construction
+// stagger buckets). The cell is the (subnet, round) intersection. Derived purely from
+// FinalitySubnetOf and FinalityRoundOf, so the planner and the nodes agree by construction
 // with no schedule.json change; cell sizes equal the carried ValidatorsPerSubnet /
 // ValidatorsPerRoundSubnet counts (pinned by position_test.go).
 type finalityRanks struct {
 	once  sync.Once
-	cells [][][]int // [subnet][round] → ascending validator ids (a single round in base mode)
+	cells [][][]int // [subnet][round] → ascending validator ids
 	pos   []int     // [val] → rank within its cell
 }
 
@@ -20,10 +19,7 @@ type finalityRanks struct {
 func (a *Assignment) finalityRanks() ([][][]int, []int) {
 	r := &a.ranks
 	r.once.Do(func() {
-		rounds := 1
-		if a.Segregated() {
-			rounds = a.Params.AcSlotsPerFinalitySlot
-		}
+		rounds := a.Params.AcSlotsPerFinalitySlot
 		subnets := 0
 		for _, s := range a.FinalitySubnetOf {
 			subnets = max(subnets, s+1)
@@ -34,10 +30,7 @@ func (a *Assignment) finalityRanks() ([][][]int, []int) {
 		}
 		r.pos = make([]int, len(a.FinalitySubnetOf))
 		for val, s := range a.FinalitySubnetOf {
-			round := 0
-			if a.Segregated() {
-				round = a.FinalityRoundOf[val]
-			}
+			round := a.FinalityRoundOf[val]
 			r.pos[val] = len(r.cells[s][round])
 			r.cells[s][round] = append(r.cells[s][round], val)
 		}
@@ -45,13 +38,9 @@ func (a *Assignment) finalityRanks() ([][][]int, []int) {
 	return r.cells, r.pos
 }
 
-// round reduces a finality group key to its rank-table round: group % k under segregation
-// (every AC slot is a round), the single row 0 in base mode (the key is the finality slot).
+// round reduces a finality group key (the AC slot) to its rank-table round.
 func (a *Assignment) round(group int) int {
-	if a.Segregated() {
-		return group % a.Params.AcSlotsPerFinalitySlot
-	}
-	return 0
+	return group % a.Params.AcSlotsPerFinalitySlot
 }
 
 // FinalityPosition returns val's finality-attestation committee position — its rank within its

@@ -114,10 +114,10 @@ func TestLoadFixtureContract(t *testing.T) {
 }
 
 // TestLoadDecoupledFixtureContract guards the Python→Go schema handoff for the decoupled-consensus
-// fields: a schedule.json that the Python planner actually produced (decoupled mode) unmarshals
-// into the new structs and the accessors agree. A renamed/missing json tag would leave a field zero.
+// fields: a schedule.json that the Python planner actually produced unmarshals into the structs and
+// the accessors agree. A renamed/missing json tag would leave a field zero.
 func TestLoadDecoupledFixtureContract(t *testing.T) {
-	a, err := Load(filepath.Join("testdata", "decoupled_schedule.json"))
+	a, err := Load(filepath.Join("testdata", "segregated_schedule.json"))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -168,24 +168,20 @@ func TestLoadDecoupledFixtureContract(t *testing.T) {
 				t.Fatalf("slot %d ac voter %+v: node != val%%N", sp.Slot, r)
 			}
 		}
-		if sp.Slot%p.AcSlotsPerFinalitySlot == 0 { // finality boundary
-			if len(sp.FinalityAggregators) != p.FsSubnets {
-				t.Fatalf("boundary slot %d aggregators = %d, want %d", sp.Slot, len(sp.FinalityAggregators), p.FsSubnets)
+		if len(sp.FinalityAggregators) != p.FsSubnets {
+			t.Fatalf("slot %d aggregators = %d, want %d", sp.Slot, len(sp.FinalityAggregators), p.FsSubnets)
+		}
+		// Aggregators are VALIDATOR refs from the entire set; the host node carries the duty.
+		for subnet, aggs := range sp.FinalityAggregators {
+			if len(aggs) != min(p.FinalityAttestationAggregators, p.V) {
+				t.Fatalf("slot %d subnet %d aggregators = %d, want %d",
+					sp.Slot, subnet, len(aggs), min(p.FinalityAttestationAggregators, p.V))
 			}
-			// Aggregators are VALIDATOR refs from the entire set; the host node carries the duty.
-			for subnet, aggs := range sp.FinalityAggregators {
-				if len(aggs) != min(p.FinalityAttestationAggregators, p.V) {
-					t.Fatalf("boundary slot %d subnet %d aggregators = %d, want %d",
-						sp.Slot, subnet, len(aggs), min(p.FinalityAttestationAggregators, p.V))
-				}
-				for _, r := range aggs {
-					if r.Node != r.Val%p.N || r.Subnet != subnet {
-						t.Fatalf("boundary slot %d subnet %d aggregator %+v inconsistent", sp.Slot, subnet, r)
-					}
+			for _, r := range aggs {
+				if r.Node != r.Val%p.N || r.Subnet != subnet {
+					t.Fatalf("slot %d subnet %d aggregator %+v inconsistent", sp.Slot, subnet, r)
 				}
 			}
-		} else if sp.FinalityAggregators != nil {
-			t.Fatalf("non-boundary slot %d carries finality_aggregators", sp.Slot)
 		}
 	}
 
@@ -201,21 +197,25 @@ func TestLoadDecoupledFixtureContract(t *testing.T) {
 					node, v.FinalitySubnets)
 			}
 		}
-		// One duty per hosted validator (uniform v%N here), on its drawn subnet, at its cell
-		// rank (the rank itself is pinned by position_test.go).
-		duties := a.Node(node).FinalityAttestationDuties[0] // base mode: every round is identical
+		// One duty per hosted round-0 validator (uniform v%N here), on its drawn subnet, at its
+		// cell rank (the rank itself is pinned by position_test.go).
+		duties := a.Node(node).FinalityAttestationDuties[0]
 		var wantDuties []AttestDuty
 		for val := node; val < p.V; val += p.N {
+			if a.FinalityRoundOf[val] != 0 {
+				continue
+			}
+			subnet, pos := a.FinalitySubnetOf[val], a.FinalityPosition(val)
 			wantDuties = append(wantDuties, AttestDuty{
-				Subnet: a.FinalitySubnetOf[val], Val: val, Position: a.FinalityPosition(val)})
+				Subnet: subnet, Val: val, Position: pos, Committee: subnet, Index: pos})
 		}
 		if !slices.Equal(duties, wantDuties) {
 			t.Fatalf("node %d FinalityAttestationDuties = %v, want %v", node, duties, wantDuties)
 		}
 	}
-	// FinalityAggregations agrees with the boundary slot's refs (deduped to subnets).
-	for n := 0; n*p.AcSlotsPerFinalitySlot < len(a.Slots); n++ {
-		refs := a.Slots[n*p.AcSlotsPerFinalitySlot].FinalityAggregators
+	// FinalityAggregations agrees with the slot's refs (deduped to subnets).
+	for n := range a.Slots {
+		refs := a.Slots[n].FinalityAggregators
 		for node := range p.N {
 			var want []int
 			for subnet, aggs := range refs {
@@ -246,11 +246,6 @@ func TestLoadSegregatedFixtureContract(t *testing.T) {
 		t.Fatalf("params = %+v, want n12 v24 k2 fs3 attAggs2", p)
 	}
 	k := p.AcSlotsPerFinalitySlot
-
-	// Presence of finality_round_of IS the variant detection.
-	if !a.Segregated() {
-		t.Fatal("Segregated() = false on a segregated schedule")
-	}
 
 	// FinalityRoundOf partitions the VALIDATOR set into k rounds, and
 	// ValidatorsPerRoundSubnet is exactly the two draws' (round, subnet) cell counts.
@@ -314,8 +309,9 @@ func TestLoadSegregatedFixtureContract(t *testing.T) {
 			var want []AttestDuty
 			for val := node; val < p.V; val += p.N {
 				if a.FinalityRoundOf[val] == slot%k {
-					want = append(want, AttestDuty{
-						Subnet: a.FinalitySubnetOf[val], Val: val, Position: a.FinalityPosition(val)})
+					subnet, pos := a.FinalitySubnetOf[val], a.FinalityPosition(val)
+					want = append(want, AttestDuty{Subnet: subnet, Val: val, Position: pos,
+						Committee: subnet, Index: pos})
 				}
 			}
 			if got := a.Node(node).FinalityAttestationDuties[slot]; !slices.Equal(got, want) {
@@ -464,14 +460,37 @@ func TestLoadCommitteesFixtureContract(t *testing.T) {
 	if got := a.Node(0).FinalityCommitteeSizes; len(got) != a.Params.NumSlots {
 		t.Fatalf("FinalityCommitteeSizes has %d rounds, want %d", len(got), a.Params.NumSlots)
 	}
+	// Each committee's duties carry c = bucket·S + subnet and the indices 0 .. size−1, once each.
+	for n := range a.Params.NumSlots {
+		indices := map[int][]int{}
+		for node := range a.Params.N {
+			for _, d := range a.Node(node).FinalityAttestationDuties[n] {
+				if d.Committee != d.Bucket*s+d.Subnet {
+					t.Fatalf("round %d duty %+v: committee, want %d", n, d, d.Bucket*s+d.Subnet)
+				}
+				indices[d.Committee] = append(indices[d.Committee], d.Index)
+			}
+		}
+		sizes := a.Node(0).FinalityCommitteeSizes[n]
+		for c, idx := range indices {
+			slices.Sort(idx)
+			for i, got := range idx {
+				if got != i {
+					t.Fatalf("round %d committee %d indices %v, want 0..%d", n, c, idx, sizes[c]-1)
+				}
+			}
+			if len(idx) != sizes[c] {
+				t.Fatalf("round %d committee %d: %d duties, want %d", n, c, len(idx), sizes[c])
+			}
+		}
+	}
 }
 
-// Under segregation finalityAttestationDuties (the derivation View materializes) filters the hosted validators by round (slot % k), in
-// both the uniform and the ValidatorCounts hosting models; a base (non-segregated) assignment
-// ignores the slot argument entirely. Duty positions are the (subnet[, round]) cell ranks
-// (pinned in position_test.go). Each section builds a fresh Assignment — the rank tables are
+// finalityAttestationDuties (the derivation View materializes) filters the hosted validators by
+// round (slot % k), in both the uniform and the ValidatorCounts hosting models. Duty positions are
+// the (subnet, round) cell ranks (pinned in position_test.go). Each section builds a fresh Assignment — the rank tables are
 // built once per Assignment, so the draws must not be mutated after first use.
-func TestSegregatedFinalityAttestationDuties(t *testing.T) {
+func TestFinalityAttestationDuties(t *testing.T) {
 	segregated := func() *Assignment {
 		return &Assignment{
 			Params:           Params{N: 3, V: 6, AcSlotsPerFinalitySlot: 2},
@@ -483,7 +502,8 @@ func TestSegregatedFinalityAttestationDuties(t *testing.T) {
 	// Uniform hosting (v % N): node 0 hosts vals 0 (round 0) and 3 (round 0).
 	a := segregated()
 	if got := a.finalityAttestationDuties(0, 0); !slices.Equal(got, []AttestDuty{
-		{Subnet: 1, Val: 0, Position: 0}, {Subnet: 1, Val: 3, Position: 1},
+		{Subnet: 1, Val: 0, Position: 0, Committee: 1, Index: 0},
+		{Subnet: 1, Val: 3, Position: 1, Committee: 1, Index: 1},
 	}) {
 		t.Fatalf("node0 FinalityAttestationDuties(0) = %v, want [(1,0,p0) (1,3,p1)]", got)
 	}
@@ -498,25 +518,15 @@ func TestSegregatedFinalityAttestationDuties(t *testing.T) {
 	a = segregated()
 	a.ValidatorCounts = []int{3, 1, 2}
 	if got := a.finalityAttestationDuties(0, 1); !slices.Equal(got, []AttestDuty{
-		{Subnet: 0, Val: 1, Position: 0},
+		{Subnet: 0, Val: 1, Position: 0, Committee: 0, Index: 0},
 	}) {
 		t.Fatalf("node0 counts FinalityAttestationDuties(1) = %v, want [(0,1,p0)]", got)
 	}
 	if got := a.finalityAttestationDuties(0, 0); !slices.Equal(got, []AttestDuty{
-		{Subnet: 1, Val: 0, Position: 0}, {Subnet: 0, Val: 2, Position: 0},
+		{Subnet: 1, Val: 0, Position: 0, Committee: 1, Index: 0},
+		{Subnet: 0, Val: 2, Position: 0, Committee: 0, Index: 0},
 	}) {
 		t.Fatalf("node0 counts FinalityAttestationDuties(0) = %v, want [(1,0,p0) (0,2,p0)]", got)
-	}
-	// Base mode (no FinalityRoundOf): the slot argument is ignored — all duties, any slot;
-	// positions are subnet-wide ranks (subnet 1 cell = {0,3,5}).
-	a = segregated()
-	a.FinalityRoundOf = nil
-	for _, slot := range []int{0, 1, 7} {
-		if got := a.finalityAttestationDuties(0, slot); !slices.Equal(got, []AttestDuty{
-			{Subnet: 1, Val: 0, Position: 0}, {Subnet: 1, Val: 3, Position: 1},
-		}) {
-			t.Fatalf("base node0 FinalityAttestationDuties(%d) = %v, want all duties", slot, got)
-		}
 	}
 }
 
@@ -627,13 +637,15 @@ func TestDecoupledMembership(t *testing.T) {
 		// Finality subscribe sets: subnet 0 = {0,2,4}, subnet 1 = {1,3,4,5} (node 4 on both).
 		FinalitySubscribers: [][]int{{0, 2, 4}, {1, 3, 4, 5}},
 		// The validator partition: val → subnet, independent of hosting.
-		FinalitySubnetOf:    []int{0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1},
-		ValidatorsPerSubnet: []int{6, 6},
+		FinalitySubnetOf:         []int{0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 1},
+		FinalityRoundOf:          make([]int, 12), // every validator attests in round 0
+		ValidatorsPerSubnet:      []int{6, 6},
+		ValidatorsPerRoundSubnet: [][]int{{6, 6}, {0, 0}},
 		Slots: []SlotPlan{
 			{
 				Slot:     0,
 				ACVoters: []AttesterRef{{Node: 0, Val: 0}, {Node: 1, Val: 7}, {Node: 0, Val: 6}},
-				// Boundary slot (0 % 2 == 0). Aggregator refs: node 0 aggregates subnet 0 and —
+				// Aggregator refs: node 0 aggregates subnet 0 and —
 				// via two of its validators (dedup) — subnet 1; node 3 aggregates subnet 1. Node 0
 				// is NOT a member of subnet 1: aggregators come from the whole validator set.
 				FinalityAggregators: [][]AttesterRef{
@@ -668,12 +680,14 @@ func TestDecoupledMembership(t *testing.T) {
 	// subnet from finality_subnet_of — a node's keys can land on several subnets. Positions are the
 	// subnet cells' ranks: subnet0 = {0,2,4,7,8,10}, subnet1 = {1,3,5,6,9,11}.
 	if got := a.Node(0).FinalityAttestationDuties[0]; !slices.Equal(got, []AttestDuty{
-		{Subnet: 0, Val: 0, Position: 0}, {Subnet: 1, Val: 6, Position: 3},
+		{Subnet: 0, Val: 0, Position: 0, Committee: 0, Index: 0},
+		{Subnet: 1, Val: 6, Position: 3, Committee: 1, Index: 3},
 	}) {
 		t.Fatalf("node0 FinalityAttestationDuties = %v, want [(0,0,p0) (1,6,p3)]", got)
 	}
 	if got := a.Node(5).FinalityAttestationDuties[0]; !slices.Equal(got, []AttestDuty{
-		{Subnet: 1, Val: 5, Position: 2}, {Subnet: 1, Val: 11, Position: 5},
+		{Subnet: 1, Val: 5, Position: 2, Committee: 1, Index: 2},
+		{Subnet: 1, Val: 11, Position: 5, Committee: 1, Index: 5},
 	}) {
 		t.Fatalf("node5 FinalityAttestationDuties = %v, want [(1,5,p2) (1,11,p5)]", got)
 	}
@@ -682,7 +696,7 @@ func TestDecoupledMembership(t *testing.T) {
 		t.Fatalf("FinalitySubscribers[1] = %v, want [1 3 4 5]", got)
 	}
 
-	// FinalityAggregations(0): the boundary slot is 0*k=0. Node 0 aggregates both subnets (its
+	// FinalityAggregations(0): node 0 aggregates both subnets (its
 	// two refs on subnet 1 dedup to one duty); node 3 only subnet 1; node 2 none.
 	if got := a.Node(0).FinalityAggregations[0]; !slices.Equal(got, []int{0, 1}) {
 		t.Fatalf("node0 FinalityAggregations(0) = %v, want [0 1]", got)
@@ -693,7 +707,10 @@ func TestDecoupledMembership(t *testing.T) {
 	if got := a.Node(2).FinalityAggregations[0]; got != nil {
 		t.Fatalf("node2 FinalityAggregations(0) = %v, want nil", got)
 	}
-	if got := len(a.Node(0).FinalityAggregations); got != 1 {
-		t.Fatalf("len(FinalityAggregations) = %d, want 1 round (2 slots / k=2)", got)
+	if got := a.Node(0).FinalityAggregations[1]; got != nil {
+		t.Fatalf("node0 FinalityAggregations(1) = %v, want nil (slot 1 draws none)", got)
+	}
+	if got := len(a.Node(0).FinalityAggregations); got != 2 {
+		t.Fatalf("len(FinalityAggregations) = %d, want 2 rounds (one per AC slot)", got)
 	}
 }

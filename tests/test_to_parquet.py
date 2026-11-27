@@ -14,7 +14,7 @@ def _pub(kind, slot, subnet, attester, origin, t_ms, voted=False):
     return json.dumps(
         {"time": "2026-01-01T00:00:00Z", "level": "INFO", "msg": "publish", "kind": kind,
          "slot": slot, "subnet": subnet, "attester": attester, "origin": origin,
-         "voted_block": voted, "t_ns": t_ms * MS}
+         "voted_origin": 0 if voted else -1, "t_ns": t_ms * MS}
     )
 
 
@@ -61,7 +61,12 @@ def _mini_run(tmp_path):
                 '{"msg":"peers connected","node":0}',  # JSON but neither event: no t_ns row
                 json.dumps({"msg": "merge", "node": 0, "slot": 3, "committees": 15, "total": 16,
                             "round_start_ns": 36_000 * MS, "start_ns": 46_000 * MS,
-                            "end_ns": 47_250 * MS, "due_ns": 0}),
+                            "end_ns": 47_250 * MS, "due_ns": 0, "inputs": [[0, 4], [2, 1]]}),
+                json.dumps({"msg": "publish", "kind": 9, "slot": 1, "subnet": 3, "attester": 5,
+                            "origin": -1, "voted_origin": -1, "t_ns": 9000 * MS,
+                            "bits": "BQ=="}),
+                json.dumps({"msg": "include", "node": 0, "slot": 2, "kind": 9, "agg_slot": 1,
+                            "subnet": 3, "attester": 5, "origin": -1}),
                 *_BANDWIDTH,
             ]
         )
@@ -79,11 +84,13 @@ def test_convert_writes_tables_and_meta(tmp_path):
     con = duckdb.connect()
     pubs = con.execute(f"SELECT * FROM '{out / 'publishes.parquet'}' ORDER BY ALL").fetchall()
     arrs = con.execute(f"SELECT * FROM '{out / 'arrivals.parquet'}' ORDER BY ALL").fetchall()
-    assert pubs == [(1, 0, -1, -1, 0, False, 0)]
+    assert pubs == [(1, 0, -1, -1, 0, -1, 0, None), (9, 1, 3, 5, -1, -1, 9000 * MS, "BQ==")]
     assert arrs == [(1, 1, 0, -1, -1, 0, 500 * MS), (1, 2, 0, 3, 7, 0, 600 * MS)]
     assert json.loads((out / "meta.json").read_text()) == {"nodes": [0, 1, 2]}
     merges = con.execute(f"SELECT * FROM '{out / 'merges.parquet'}'").fetchall()
-    assert merges == [(0, 3, 15, 16, 36_000 * MS, 46_000 * MS, 47_250 * MS, 0)]
+    assert merges == [(0, 3, 15, 16, 36_000 * MS, 46_000 * MS, 47_250 * MS, 0, [[0, 4], [2, 1]])]
+    incs = con.execute(f"SELECT * FROM '{out / 'inclusions.parquet'}'").fetchall()
+    assert incs == [(0, 2, 9, 1, 3, 5, -1)]
 
 
 def test_convert_is_idempotent_unless_forced(tmp_path):

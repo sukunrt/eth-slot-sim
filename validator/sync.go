@@ -35,10 +35,7 @@ func SyncMessageTopic(i int) string {
 // is the voted block's origin (proposer node) when >= 0, or the prior-head sentinel when < 0
 // (the vote is un-gated by data availability). payload is non-zero filler sized to ≈ 144 B.
 func MakeSyncMessage(slot, subnet, origin, votedOrigin int) Message {
-	voted := PriorHead
-	if votedOrigin >= 0 {
-		voted = uint32(votedOrigin)
-	}
+	voted := wireOrigin(votedOrigin)
 	sm := &pb.SyncMessage{
 		Slot:        uint32(slot),
 		Subnet:      uint32(subnet),

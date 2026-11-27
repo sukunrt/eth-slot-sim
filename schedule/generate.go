@@ -42,6 +42,7 @@ type DrawParams struct {
 	// Decoupled consensus (replaces committees and sync; needs data columns). AcVoteSize validators
 	// vote on the availability chain each slot; finality subnets partition the VALIDATOR set;
 	// FinalityAttestationAggregators validators per finality committee, drawn from the whole set.
+	// Round s % k's validators attest in AC slot s, aggregators drawn every slot.
 	Decoupled                      bool
 	AcVoteSize                     int
 	AcSlotsPerFinalitySlot         int
@@ -50,13 +51,11 @@ type DrawParams struct {
 
 	PTCSize int // Payload Timeliness Committee per slot (0 ⇒ off)
 
-	// Segregation: round s % k's validators attest in AC slot s, aggregators drawn every slot.
-	ValidatorSegregation bool
 	// Each (subnet, round) cell is dealt into this many publish buckets (stagger) or
-	// committees (FC committees, when > 1). Both need segregation; they exclude each other.
+	// committees (FC committees, when > 1). They exclude each other.
 	FCAttestationStaggerBuckets  int
 	FCCommitteesPerSubnetPerSlot int
-	// PQ: this many nodes per round merge FC aggregates (0 ⇒ none). Needs segregation.
+	// PQ: this many nodes per round merge FC aggregates (0 ⇒ none). Needs decoupled.
 	ProofAggregators int
 
 	// Validator→node distribution. "uniform": v on node v % N. "tiered": regular nodes draw
@@ -164,25 +163,22 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 		}
 	}
 
-	if p.ValidatorSegregation && !p.Decoupled {
-		return nil, errors.New("validator_segregation requires decoupled")
-	}
-	if p.FCAttestationStaggerBuckets > 0 && !p.ValidatorSegregation {
-		return nil, errors.New("fc_attestation_stagger_buckets requires validator_segregation")
+	if p.FCAttestationStaggerBuckets > 0 && !p.Decoupled {
+		return nil, errors.New("fc_attestation_stagger_buckets requires decoupled")
 	}
 	if p.FCCommitteesPerSubnetPerSlot < 1 {
 		return nil, errors.New("fc_committees_per_subnet_per_slot must be >= 1")
 	}
 	if p.FCCommitteesPerSubnetPerSlot > 1 {
-		if !p.ValidatorSegregation {
-			return nil, errors.New("fc_committees_per_subnet_per_slot > 1 requires validator_segregation")
+		if !p.Decoupled {
+			return nil, errors.New("fc_committees_per_subnet_per_slot > 1 requires decoupled")
 		}
 		if p.FCAttestationStaggerBuckets > 0 {
 			return nil, errors.New("fc_committees_per_subnet_per_slot > 1 excludes the stagger")
 		}
 	}
-	if p.ProofAggregators > 0 && !p.ValidatorSegregation {
-		return nil, errors.New("proof_aggregators requires validator_segregation")
+	if p.ProofAggregators > 0 && !p.Decoupled {
+		return nil, errors.New("proof_aggregators requires decoupled")
 	}
 	if p.ProofAggregators > p.N {
 		return nil, fmt.Errorf("proof_aggregators (%d) > N (%d)", p.ProofAggregators, p.N)
@@ -206,21 +202,19 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 			a.FinalitySubnetOf[v] = r.Below(p.FsSubnets)
 			a.ValidatorsPerSubnet[a.FinalitySubnetOf[v]]++
 		}
-		if p.ValidatorSegregation {
-			k := p.AcSlotsPerFinalitySlot
-			if k < 1 {
-				return nil, errors.New("validator_segregation needs ac_slots_per_finality_slot >= 1")
-			}
-			r := rng(p.Seed, 13)
-			a.FinalityRoundOf = make([]int, p.V)
-			a.ValidatorsPerRoundSubnet = make([][]int, k)
-			for i := range a.ValidatorsPerRoundSubnet {
-				a.ValidatorsPerRoundSubnet[i] = make([]int, p.FsSubnets)
-			}
-			for v := range a.FinalityRoundOf {
-				a.FinalityRoundOf[v] = r.Below(k)
-				a.ValidatorsPerRoundSubnet[a.FinalityRoundOf[v]][a.FinalitySubnetOf[v]]++
-			}
+		k := p.AcSlotsPerFinalitySlot
+		if k < 1 {
+			return nil, errors.New("decoupled needs ac_slots_per_finality_slot >= 1")
+		}
+		r = rng(p.Seed, 13)
+		a.FinalityRoundOf = make([]int, p.V)
+		a.ValidatorsPerRoundSubnet = make([][]int, k)
+		for i := range a.ValidatorsPerRoundSubnet {
+			a.ValidatorsPerRoundSubnet[i] = make([]int, p.FsSubnets)
+		}
+		for v := range a.FinalityRoundOf {
+			a.FinalityRoundOf[v] = r.Below(k)
+			a.ValidatorsPerRoundSubnet[a.FinalityRoundOf[v]][a.FinalitySubnetOf[v]]++
 		}
 	}
 
@@ -426,21 +420,12 @@ func slotPlan(p DrawParams, a *Assignment, slot, proposer int, nodeOf func(int) 
 	}
 	if p.Decoupled {
 		sp.ACVoters = refs(rng(p.Seed, 8, slot).Sample(p.V, p.AcVoteSize), global)
-		// Base: one draw per finality slot, on its boundary slot. Segregated: a fresh draw every
-		// slot. Same stream; the modes exclude each other.
-		var aggRng *pyrand.Rand
-		if p.ValidatorSegregation {
-			aggRng = rng(p.Seed, 10, slot)
-		} else if slot%p.AcSlotsPerFinalitySlot == 0 {
-			aggRng = rng(p.Seed, 10, slot/p.AcSlotsPerFinalitySlot)
-		}
-		if aggRng != nil {
-			committees := p.FCCommitteesPerSubnetPerSlot * p.FsSubnets
-			sp.FinalityAggregators = make([][]AttesterRef, committees)
-			for c := range committees {
-				vals := aggRng.Sample(p.V, min(p.FinalityAttestationAggregators, p.V))
-				sp.FinalityAggregators[c] = refs(vals, func(int) int { return c % p.FsSubnets })
-			}
+		aggRng := rng(p.Seed, 10, slot)
+		committees := p.FCCommitteesPerSubnetPerSlot * p.FsSubnets
+		sp.FinalityAggregators = make([][]AttesterRef, committees)
+		for c := range committees {
+			vals := aggRng.Sample(p.V, min(p.FinalityAttestationAggregators, p.V))
+			sp.FinalityAggregators[c] = refs(vals, func(int) int { return c % p.FsSubnets })
 		}
 	}
 	buckets := p.FCAttestationStaggerBuckets

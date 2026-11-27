@@ -14,10 +14,10 @@ import (
 	"github.com/ethp2p/slot-sim/schedule"
 )
 
-// sizedSegregatedAssignment is sizedDecoupledAssignment's segregation twin (same box: N=16, V=32,
-// ac_vote_size=8, k=2, fs_subnets=2, finality_attestation_aggregators=2, num_columns=8, 5 slots),
-// plus the per-validator round draw (so AC slot s carries only round-(s%k) attestations) and the
-// aggregator draw moved to EVERY slot. The test asserts the seed avoids the degenerate shapes
+// sizedSegregatedAssignment is the sized decoupled box (N=16, V=32, ac_vote_size=8, k=2,
+// fs_subnets=2, finality_attestation_aggregators=2, num_columns=8, 5 slots) with the per-validator
+// round draw (so AC slot s carries only round-(s%k) attestations) and an aggregator draw on EVERY
+// slot. The test asserts the seed avoids the degenerate shapes
 // (empty cells, no foreign aggregator).
 func sizedSegregatedAssignment(seed uint64) *schedule.Assignment {
 	const n, v, acVoteSize, k, fsSubnets, attAggs, numColumns, numSlots = 16, 32, 8, 2, 2, 2, 8, 5
@@ -122,7 +122,7 @@ func TestSegregatedFullRunOutputs(t *testing.T) {
 
 		rec := metrics.NewRecorder()
 		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
-			ValidatorSegregation: true, RoundAggregationFraction: 67}
+			RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
 
 		s.run(t, 5)
@@ -222,7 +222,7 @@ func TestSegregatedRunDeterministic(t *testing.T) {
 			a := sizedSegregatedAssignment(42)
 			rec := metrics.NewRecorder()
 			dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2,
-				FCAttestationOffset: time.Second, ValidatorSegregation: true,
+				FCAttestationOffset:      time.Second,
 				RoundAggregationFraction: 67}
 			s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 6, dc)
 			s.run(t, 5)

@@ -103,7 +103,7 @@ func TestFullRunDeterministic(t *testing.T) {
 func equalArrivals(a, b []metrics.Arrival) bool {
 	key := func(x metrics.Arrival) [6]int {
 		v := 0
-		if x.VotedBlock {
+		if x.VotedBlock() {
 			v = 1
 		}
 		return [6]int{x.Node, x.ID.Slot, x.ID.Subnet, x.ID.Attester, x.ID.Origin, v}

@@ -109,11 +109,11 @@ var registry = []descriptor{
 	{kind: KindFinalityAttestation, prefix: validator.FinalityAttestationTopicPrefix,
 		class: vcFCAttestation,
 		decode: decodeAs(func(v *pb.FinalityAttestation) Identity {
-			return Identity{int(v.FinalitySlot), int(v.Subnet), int(v.Val), int(v.Origin)}
+			return Identity{int(v.Slot), int(v.Subnet), int(v.Val), int(v.Origin)}
 		})},
 	{kind: KindFinalityAggregate, topic: validator.FinalityAggregateTopic, class: vcFCAgg,
 		decode: decodeAs(func(a *pb.FinalityAggregate) Identity {
-			return Identity{int(a.FinalitySlot), int(a.Subnet), int(a.Origin), -1}
+			return Identity{int(a.Slot), int(a.Subnet), int(a.Origin), -1}
 		})},
 	// The ePBS pair splits the block: both carry the block's identity policy and its fixed
 	// per-hop verify delay (the payload's heavier check still sleeps once per hop).

@@ -8,8 +8,7 @@ decoupled_consensus:
   ac_slots_per_finality_slot: 4
   fs_subnets: 16
   finality_attestation_aggregators: 4
-  validator_segregation: true
   fc_committees_per_subnet_per_slot: 2
-pq: {merge_mode: proof_aggregators, proof_aggregators: 5}
+pq: {merge_mode: proof_aggregators, inclusion_delay_slots: 2, proof_aggregators: 5}
 num_slots: 6
 seed: 19

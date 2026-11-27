@@ -52,9 +52,7 @@ decoupled_consensus:
   ac_slots_per_finality_slot: 2
   fs_subnets: 3
   finality_attestation_aggregators: 2
-  finality_slot_aggregation_fraction: 40
   fc_attestation_offset_ms: 1500
-  validator_segregation: true
   round_aggregation_fraction: 70
   fc_attestation_stagger: true
   fc_attestation_stagger_tail_ms: 1500
@@ -67,6 +65,7 @@ epbs:
   ptc_due_ms: 8500
 pq:
   merge_mode: proof_aggregators
+  inclusion_delay_slots: 2
   signature_size: 2000
   proof_size: 250000
   proof_aggregators: 3
@@ -102,9 +101,7 @@ const decoupledYAML = "topology:\n  num_nodes: 16\n  degree: 6\n  super_node_fra
 	"decoupled_consensus:\n  ac_vote_size: 8\n  ac_slots_per_finality_slot: 2\n" +
 	"  fs_subnets: 2\n  finality_attestation_aggregators: 2\n"
 
-const segregatedYAML = decoupledYAML + "  validator_segregation: true\n"
-
-const staggeredYAML = segregatedYAML +
+const staggeredYAML = decoupledYAML +
 	"  round_aggregation_fraction: 75\n  fc_attestation_stagger: true\n"
 
 func parse(t *testing.T, yaml string) *config.Config {
@@ -335,8 +332,7 @@ func TestRunSectionCarriesDecoupledKnobs(t *testing.T) {
 		{[]string{"enabled"}, true},
 		{[]string{"ac_slots_per_finality_slot"}, 2},
 		{[]string{"fc_attestation_offset_ms"}, 1000},
-		{[]string{"finality_slot_aggregation_fraction"}, 50},
-		{[]string{"validator_segregation"}, false},
+		{[]string{"round_aggregation_fraction"}, 67},
 	})
 }
 
@@ -368,24 +364,14 @@ func TestDrawCarriesDecoupledKnobs(t *testing.T) {
 	if len(s0.Committees) != 0 {
 		t.Errorf("slot 0 committees %v, want none: decoupled replaces them", s0.Committees)
 	}
-	if s0.FinalityAggregators == nil {
-		t.Error("slot 0 (a finality boundary) has no finality aggregators")
+	if s0.FinalityAggregators == nil || s1.FinalityAggregators == nil {
+		t.Error("a slot has no finality aggregators: every slot is a round")
 	}
-	if s1.FinalityAggregators != nil {
-		t.Error("slot 1 (not a boundary) has finality aggregators")
-	}
-}
-
-func TestDrawCarriesSegregation(t *testing.T) {
-	a := build(t, parse(t, segregatedYAML)).Assignment
 	if len(a.FinalityRoundOf) != 32 {
 		t.Errorf("finality_round_of len %d, want 32", len(a.FinalityRoundOf))
 	}
 	if a.ValidatorsPerRoundSubnet == nil {
 		t.Error("no validators_per_round_subnet")
-	}
-	if a.Slots[1].FinalityAggregators == nil {
-		t.Error("slot 1 has no finality aggregators: every slot is a round")
 	}
 }
 
@@ -426,7 +412,7 @@ func TestStaggerNotesExplicitOffset(t *testing.T) {
 }
 
 func TestDrawCarriesFCCommittees(t *testing.T) {
-	c := parse(t, segregatedYAML+
+	c := parse(t, decoupledYAML+
 		"  fc_committees_per_subnet_per_slot: 3\n  fc_attestation_offset_ms: 500\n")
 	p := build(t, c)
 	if got := p.Assignment.Params.FCCommitteesPerSubnetPerSlot; got != 3 {

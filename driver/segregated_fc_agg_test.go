@@ -91,7 +91,7 @@ func TestSegregatedRoundAggregateCoverageAndCellSize(t *testing.T) {
 			[][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, [][][]int{aggs, aggs, aggs, aggs, aggs}, 5)
 		rec, tr := metrics.NewRecorder(), &timeTracer{}
 		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
-			ValidatorSegregation: true, RoundAggregationFraction: 67}
+			RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, fanoutTracer{rec, tr}, 4, dc)
 
 		// Capture the wire size of each slot-2 aggregate at node 4 (a non-aggregator member that
@@ -100,7 +100,7 @@ func TestSegregatedRoundAggregateCoverageAndCellSize(t *testing.T) {
 		wireLen := map[aggKey]int{} // (subnet, aggregator origin) → marshaled bytes
 		orig := s.nodes[4].OnReceive
 		s.nodes[4].OnReceive = func(r node.Received) {
-			if fa, ok := r.Obj.(*pb.FinalityAggregate); ok && fa.FinalitySlot == 2 {
+			if fa, ok := r.Obj.(*pb.FinalityAggregate); ok && fa.Slot == 2 {
 				b, err := proto.Marshal(fa)
 				if err != nil {
 					t.Errorf("marshal received aggregate: %v", err)
@@ -137,7 +137,8 @@ func TestSegregatedRoundAggregateCoverageAndCellSize(t *testing.T) {
 				t.Fatalf("fixture drifted: cell %d == subnet total — size source indistinguishable", cell)
 			}
 			for _, agg := range aggHostNodes(refs) {
-				want := len(validator.MakeFinalityAggregate(2, subnet, agg, cell, 0).Payload)
+				want := len(validator.MakeFinalityAggregate(2, subnet, agg, cell, 0,
+					make([]byte, (cell+7)/8)).Payload)
 				if got := wireLen[aggKey{subnet, agg}]; got != want {
 					t.Fatalf("round aggregate subnet %d agg %d wire size = %d bytes, want %d (cell=%d)",
 						subnet, agg, got, want, cell)
@@ -180,7 +181,7 @@ func TestSegregatedRoundAggregatePreJoin(t *testing.T) {
 			[][][]int{nil, nil, {{1}, {2}}, nil, nil}, 5)
 		rec := metrics.NewRecorder()
 		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
-			ValidatorSegregation: true, RoundAggregationFraction: 67}
+			RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
 		recorders := make([]*dialRecorder, len(s.nodes))
 		for i, nd := range s.nodes {
@@ -239,7 +240,7 @@ func TestSegregatedConsecutiveRoundsSameSubnetKeepsSubscription(t *testing.T) {
 			[][][]int{nil, nil, {{1}, {2}}, {{1}, {4}}, nil}, 5)
 		rec := metrics.NewRecorder()
 		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
-			ValidatorSegregation: true, RoundAggregationFraction: 67}
+			RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
 
 		s.run(t, 5)

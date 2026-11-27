@@ -50,10 +50,6 @@ const (
 	cols8  = "data_columns:\n  num_columns: 8\n"
 	dcBody = "  ac_vote_size: 8\n  ac_slots_per_finality_slot: 2\n" +
 		"  fs_subnets: 2\n  finality_attestation_aggregators: 2\n"
-	segBody = dcBody + "  validator_segregation: true\n"
-	// 20 s > 50%·2·12 s = 12 s.
-	attestationOffsetBody = dcBody +
-		"  finality_slot_aggregation_fraction: 50\n  fc_attestation_offset_ms: 20000\n"
 	placement = "  placement:\n  - {country: ireland, supernode: true}\n"
 )
 
@@ -65,14 +61,22 @@ func decoupledYAML(attest, columns, dc string) string {
 
 func decoupled(dc string) string { return decoupledYAML("false", cols8, dc) }
 
-func segregated(extra string) string { return decoupled(segBody + extra) }
+func segregated(extra string) string { return decoupled(dcBody + extra) }
 
 func pq(body string) string {
-	return segregated("") + "pq:\n  merge_mode: proof_aggregators\n" + body
+	return segregated("") + "pq:\n  merge_mode: proof_aggregators\n" + withDelay(body)
 }
 
 func pqProposer(body string) string {
-	return segregated("") + "pq:\n  merge_mode: proposer\n" + body
+	return segregated("") + "pq:\n  merge_mode: proposer\n" + withDelay(body)
+}
+
+// withDelay sets inclusion_delay_slots: 2 unless body sets it.
+func withDelay(body string) string {
+	if strings.Contains(body, "inclusion_delay_slots") {
+		return body
+	}
+	return "  inclusion_delay_slots: 2\n" + body
 }
 
 func TestLoadMinimal(t *testing.T) {
@@ -129,16 +133,9 @@ func TestLoads(t *testing.T) {
 			"segregated", segregated(""),
 			func(c *Config) any {
 				dc := c.DecoupledConsensus
-				return [2]any{dc.ValidatorSegregation, dc.RoundAggregationFraction}
+				return dc.RoundAggregationFraction
 			},
-			[2]any{true, 67},
-		},
-		{
-			// A base fraction that would fail the base checks is ignored under segregation.
-			"base_fraction_ignored_when_segregated",
-			segregated("  finality_slot_aggregation_fraction: 0\n"),
-			func(c *Config) any { return c.DecoupledConsensus.ValidatorSegregation },
-			true,
+			67,
 		},
 		{
 			// The offset is ignored under FC committees, so it may exceed the deadline.
@@ -231,15 +228,14 @@ func TestDefaults(t *testing.T) {
 			"decoupled", DefaultDecoupledConsensus(),
 			DecoupledConsensus{Enabled: true, AcVoteSize: 512, AcSlotsPerFinalitySlot: 10,
 				FsSubnets: 40, FinalityAttestationAggregators: 16,
-				FinalitySlotAggregationFraction: 50,
-				FCAttestationOffsetMs:           1000, RoundAggregationFraction: 67,
+				FCAttestationOffsetMs: 1000, RoundAggregationFraction: 67,
 				FCAttestationStaggerTailMs: 2000, FCAttestationStaggerStepMs: 1000,
 				FCCommitteesPerSubnetPerSlot: 1},
 		},
 		{
 			"pq", DefaultPQ(),
 			PQ{Enabled: true, SignatureSize: 2404, ProofSize: 300_000, ProofAggregators: 4,
-				InclusionDelaySlots: 2, MergeFanIn: 16, MergeDueMs: 12000, ProveMsPerSignature: 0.8,
+				MergeFanIn: 16, MergeDueMs: 12000, ProveMsPerSignature: 0.8,
 				MergeMsPerProof: 83.125, XMSSVerifyMs: 0.01, AggregateVerifyMs: 6,
 				MergedVerifyMs: 9},
 		},
@@ -321,18 +317,15 @@ func TestInvalidConfig(t *testing.T) {
 			""},
 		{"decoupled_rejects_attestation_emit", decoupledYAML("true", cols8, dcBody), ""},
 		{"decoupled_rejects_sync", decoupled(dcBody) + "sync:\n" + syncBody, ""},
-		{"decoupled_attestation_offset_must_precede_aggregation",
-			decoupled(attestationOffsetBody), ""},
-		{"segregation_requires_enabled", decoupled("  enabled: false\n" + segBody), ""},
+		{"validator_segregation_is_gone", segregated("  validator_segregation: true\n"),
+			"unknown field"},
+		{"finality_slot_aggregation_fraction_is_gone",
+			segregated("  finality_slot_aggregation_fraction: 50\n"), "unknown field"},
 		{"round_fraction_bounds_0", segregated("  round_aggregation_fraction: 0\n"), ""},
 		{"round_fraction_bounds_100", segregated("  round_aggregation_fraction: 100\n"), ""},
 		// Per AC slot: 67%·12 s = 8040 ms.
 		{"attestation_offset_must_precede_round_deadline",
 			segregated("  fc_attestation_offset_ms: 9000\n"), ""},
-		{"stagger_requires_segregation",
-			decoupled(strings.Replace(attestationOffsetBody, "20000", "0", 1) +
-				"  fc_attestation_stagger: true\n"),
-			"requires validator_segregation"},
 		{"stagger_step_must_be_positive",
 			segregated("  fc_attestation_stagger: true\n  fc_attestation_stagger_step_ms: 0\n"),
 			"step_ms"},
@@ -342,10 +335,6 @@ func TestInvalidConfig(t *testing.T) {
 			"tail_ms"},
 		{"fc_committees_at_least_one", segregated("  fc_committees_per_subnet_per_slot: 0\n"),
 			">= 1"},
-		{"fc_committees_require_segregation",
-			decoupled(strings.Replace(attestationOffsetBody, "20000", "0", 1) +
-				"  fc_committees_per_subnet_per_slot: 2\n"),
-			"needs validator_segregation"},
 		{"fc_committees_exclude_stagger",
 			segregated("  fc_committees_per_subnet_per_slot: 2\n  fc_attestation_stagger: true\n"),
 			"excludes fc_attestation_stagger"},
@@ -363,9 +352,7 @@ func TestInvalidConfig(t *testing.T) {
 		{"transport_is_gone", "attestation:\n  validators: 16\n  transport: classic\n",
 			"unknown field"},
 		{"pq_requires_decoupled", "topology:\n  num_nodes: 16\npq:\n  enabled: true\n",
-			"validator_segregation"},
-		{"pq_requires_segregation", decoupled(dcBody) + "pq:\n  enabled: true\n",
-			"validator_segregation"},
+			"needs decoupled_consensus"},
 		{"pq_merge_mode_required", segregated("") + "pq:\n  enabled: true\n", "merge_mode"},
 		{"pq_merge_mode_known", segregated("") + "pq:\n  merge_mode: builder\n", "merge_mode"},
 		{"pq_proposer_rejects_proof_aggregators", pqProposer("  proof_aggregators: 2\n"),
@@ -374,8 +361,11 @@ func TestInvalidConfig(t *testing.T) {
 			"merge_due_ms is for"},
 		{"pq_proposer_inclusion_delay_positive", pqProposer("  inclusion_delay_slots: 0\n"),
 			">= 1"},
-		{"pq_proof_aggregators_rejects_inclusion_delay", pq("  inclusion_delay_slots: 2\n"),
-			"inclusion_delay_slots is for"},
+		{"pq_proof_aggregators_inclusion_delay_positive", pq("  inclusion_delay_slots: 0\n"),
+			"inclusion_delay_slots must be >= 1"},
+		// The latest merge ends at 12000 + 16·83.125 ms, after the block of slot n + 1.
+		{"pq_merge_must_precede_block", pq("  inclusion_delay_slots: 1\n"),
+			"not before the block"},
 		{"pq_sizes_positive", pq("  proof_size: 0\n"), "> 0"},
 		{"pq_proof_aggregators_at_most_n", pq("  proof_aggregators: 17\n"), "N (16)"},
 		{"pq_merge_fan_in_at_least_one", pq("  merge_fan_in: 0\n"), ">= 1"},

@@ -37,10 +37,6 @@ func decoupledParams() DrawParams {
 	})
 }
 
-func segregatedParams() DrawParams {
-	return with(decoupledParams(), func(p *DrawParams) { p.ValidatorSegregation = true })
-}
-
 func tieredParams() DrawParams {
 	return with(decoupledParams(), func(p *DrawParams) { p.Dist = "tiered" })
 }
@@ -224,7 +220,6 @@ func TestGenerateMatchesCommittedFixtures(t *testing.T) {
 		p.AcVoteSize, p.AcSlotsPerFinalitySlot = 4, 2
 		p.FsSubnets, p.FinalityAttestationAggregators = 3, 2
 	})
-	segregated := with(decoupled, func(p *DrawParams) { p.ValidatorSegregation = true })
 	cases := []struct {
 		fixture string
 		p       DrawParams
@@ -233,12 +228,11 @@ func TestGenerateMatchesCommittedFixtures(t *testing.T) {
 		{"schedule.json", with(pyParams(6, 12, 2, 3), func(p *DrawParams) {
 			p.SubnetsPerNode, p.SubscribeFloor = 1, 2
 		}), nil},
-		{"decoupled_schedule.json", decoupled, decoupledSupers},
-		{"segregated_schedule.json", segregated, decoupledSupers},
-		{"staggered_schedule.json", with(segregated, func(p *DrawParams) {
+		{"segregated_schedule.json", decoupled, decoupledSupers},
+		{"staggered_schedule.json", with(decoupled, func(p *DrawParams) {
 			p.FCAttestationStaggerBuckets = 3
 		}), decoupledSupers},
-		{"committees_schedule.json", with(segregated, func(p *DrawParams) {
+		{"committees_schedule.json", with(decoupled, func(p *DrawParams) {
 			p.FCCommitteesPerSubnetPerSlot = 2
 		}), decoupledSupers},
 	}
@@ -471,20 +465,17 @@ func TestGenerateErrors(t *testing.T) {
 		{"fs_subnets_exceeds_n", with(decoupledParams(), func(p *DrawParams) {
 			p.FsSubnets = 100
 		}), decoupledSupers, ""},
-		{"segregation_requires_decoupled", with(pyParams(8, 16, 2, 4), func(p *DrawParams) {
-			p.ValidatorSegregation = true
-		}), []int{0, 1}, ""},
 		{"tiered_requires_supers", tieredParams(), []int{}, "supernodes"},
-		{"stagger_requires_segregation", with(decoupledParams(), func(p *DrawParams) {
+		{"stagger_requires_decoupled", with(pyParams(8, 16, 2, 4), func(p *DrawParams) {
 			p.FCAttestationStaggerBuckets = 3
-		}), decoupledSupers, "validator_segregation"},
+		}), []int{0, 1}, "requires decoupled"},
 		{"fc_committees_at_least_one", with(decoupledParams(), func(p *DrawParams) {
 			p.FCCommitteesPerSubnetPerSlot = 0
 		}), decoupledSupers, ">= 1"},
-		{"fc_committees_require_segregation", with(decoupledParams(), func(p *DrawParams) {
+		{"fc_committees_require_decoupled", with(pyParams(8, 16, 2, 4), func(p *DrawParams) {
 			p.FCCommitteesPerSubnetPerSlot = 2
-		}), decoupledSupers, "validator_segregation"},
-		{"fc_committees_exclude_stagger", with(segregatedParams(), func(p *DrawParams) {
+		}), []int{0, 1}, "requires decoupled"},
+		{"fc_committees_exclude_stagger", with(decoupledParams(), func(p *DrawParams) {
 			p.FCAttestationStaggerBuckets, p.FCCommitteesPerSubnetPerSlot = 3, 2
 		}), decoupledSupers, "stagger"},
 	}
@@ -621,7 +612,7 @@ func TestGenerateDecoupledProposersAreFullCustody(t *testing.T) {
 }
 
 func TestGenerateFinalityRoundOfPartitionsValidators(t *testing.T) {
-	a := mustGenerate(t, segregatedParams(), decoupledSupers)
+	a := mustGenerate(t, decoupledParams(), decoupledSupers)
 	if len(a.FinalityRoundOf) != 32 {
 		t.Fatalf("finality_round_of len %d, want 32", len(a.FinalityRoundOf))
 	}
@@ -633,7 +624,7 @@ func TestGenerateFinalityRoundOfPartitionsValidators(t *testing.T) {
 }
 
 func TestGenerateFinalityRoundOfTieredCoversEmergentV(t *testing.T) {
-	p := with(segregatedParams(), func(p *DrawParams) { p.Dist = "tiered" })
+	p := with(decoupledParams(), func(p *DrawParams) { p.Dist = "tiered" })
 	a := mustGenerate(t, p, decoupledSupers)
 	if len(a.FinalityRoundOf) != a.Params.V {
 		t.Fatalf("finality_round_of len %d, want V=%d", len(a.FinalityRoundOf), a.Params.V)
@@ -646,7 +637,7 @@ func TestGenerateFinalityRoundOfTieredCoversEmergentV(t *testing.T) {
 }
 
 func TestGenerateValidatorsPerRoundSubnetCountsDraws(t *testing.T) {
-	a := mustGenerate(t, segregatedParams(), decoupledSupers)
+	a := mustGenerate(t, decoupledParams(), decoupledSupers)
 	want := [][]int{{0, 0}, {0, 0}}
 	for v, r := range a.FinalityRoundOf {
 		want[r][a.FinalitySubnetOf[v]]++
@@ -670,72 +661,42 @@ func TestGenerateValidatorsPerRoundSubnetCountsDraws(t *testing.T) {
 	}
 }
 
-// Base decoupled: aggregators ride only the finality-boundary slot (k=2). Segregated:
-// every AC slot is a round with a fresh draw.
+// Every AC slot is a round with a fresh aggregator draw.
 func TestGenerateFCAggregatorsPerSlotDraw(t *testing.T) {
-	for _, segregated := range []bool{false, true} {
-		t.Run(fmt.Sprintf("segregated=%v", segregated), func(t *testing.T) {
-			p := decoupledParams()
-			if segregated {
-				p = with(segregatedParams(), func(p *DrawParams) { p.NumSlots = 8 })
-			}
-			a := mustGenerate(t, p, decoupledSupers)
-			var seen [][]int
-			for _, sp := range a.Slots {
-				if !segregated && sp.Slot%2 != 0 {
-					if sp.FinalityAggregators != nil {
-						t.Fatalf("slot %d: aggregators off the boundary", sp.Slot)
-					}
-					continue
-				}
-				if len(sp.FinalityAggregators) != 2 {
-					t.Fatalf("slot %d: %d aggregator lists, want 2",
-						sp.Slot, len(sp.FinalityAggregators))
-				}
-				var vals []int
-				for subnet, aggs := range sp.FinalityAggregators {
-					if len(aggs) != 2 {
-						t.Fatalf("slot %d subnet %d: %d aggregators", sp.Slot, subnet, len(aggs))
-					}
-					var sv []int
-					for pos, r := range aggs {
-						if r.Val < 0 || r.Val >= 32 || r.Node != r.Val%16 ||
-							r.Subnet != subnet || r.Position != pos {
-							t.Fatalf("slot %d subnet %d: bad ref %+v", sp.Slot, subnet, r)
-						}
-						sv = append(sv, r.Val)
-					}
-					if countDistinct(sv) != len(sv) {
-						t.Fatalf("slot %d subnet %d: repeated validators %v", sp.Slot, subnet, sv)
-					}
-					vals = append(vals, sv...)
-				}
-				seen = append(seen, vals)
-			}
-			if segregated && countDistinct(seen) < 2 {
-				t.Fatal("round aggregators not re-drawn per AC slot")
-			}
-		})
-	}
-}
-
-func TestGenerateSegregationOffOmitsKeys(t *testing.T) {
-	a := mustGenerate(t, decoupledParams(), decoupledSupers)
-	d := jsonMap(t, a)
-	for _, k := range []string{"finality_round_of", "validators_per_round_subnet"} {
-		if _, ok := d[k]; ok {
-			t.Errorf("key %q present without segregation", k)
+	a := mustGenerate(t, with(decoupledParams(), func(p *DrawParams) { p.NumSlots = 8 }),
+		decoupledSupers)
+	var seen [][]int
+	for _, sp := range a.Slots {
+		if len(sp.FinalityAggregators) != 2 {
+			t.Fatalf("slot %d: %d aggregator lists, want 2", sp.Slot, len(sp.FinalityAggregators))
 		}
-	}
-	for i, s := range jsonSlots(t, a) {
-		if _, ok := s["finality_aggregators"]; ok != (i%2 == 0) {
-			t.Errorf("slot %d: finality_aggregators present = %v", i, ok)
+		var vals []int
+		for subnet, aggs := range sp.FinalityAggregators {
+			if len(aggs) != 2 {
+				t.Fatalf("slot %d subnet %d: %d aggregators", sp.Slot, subnet, len(aggs))
+			}
+			var sv []int
+			for pos, r := range aggs {
+				if r.Val < 0 || r.Val >= 32 || r.Node != r.Val%16 ||
+					r.Subnet != subnet || r.Position != pos {
+					t.Fatalf("slot %d subnet %d: bad ref %+v", sp.Slot, subnet, r)
+				}
+				sv = append(sv, r.Val)
+			}
+			if countDistinct(sv) != len(sv) {
+				t.Fatalf("slot %d subnet %d: repeated validators %v", sp.Slot, subnet, sv)
+			}
+			vals = append(vals, sv...)
 		}
+		seen = append(seen, vals)
+	}
+	if countDistinct(seen) < 2 {
+		t.Fatal("round aggregators not re-drawn per AC slot")
 	}
 }
 
 func TestGenerateFCAttestationBucketsDealtPerCell(t *testing.T) {
-	p := with(segregatedParams(), func(p *DrawParams) {
+	p := with(decoupledParams(), func(p *DrawParams) {
 		p.V, p.NumSlots, p.FCAttestationStaggerBuckets = 64, 6, 3
 	})
 	a := mustGenerate(t, p, decoupledSupers)
@@ -772,7 +733,7 @@ func TestGenerateFCAttestationBucketsDealtPerCell(t *testing.T) {
 }
 
 func TestGenerateFCAttestationBucketsAbsentWithoutStagger(t *testing.T) {
-	for _, s := range jsonSlots(t, mustGenerate(t, segregatedParams(), decoupledSupers)) {
+	for _, s := range jsonSlots(t, mustGenerate(t, decoupledParams(), decoupledSupers)) {
 		if _, ok := s["finality_attestation_buckets"]; ok {
 			t.Fatalf("slot %v: finality_attestation_buckets without the stagger", s["slot"])
 		}
@@ -782,7 +743,7 @@ func TestGenerateFCAttestationBucketsAbsentWithoutStagger(t *testing.T) {
 // X = 3, S = 2: six aggregator lists per slot, committee c on subnet c % 2. The first S lists
 // are the one-committee draw, and the committee deal is the 3-bucket stagger deal.
 func TestGenerateFCCommitteesDraw(t *testing.T) {
-	base := with(segregatedParams(), func(p *DrawParams) { p.V, p.NumSlots = 64, 4 })
+	base := with(decoupledParams(), func(p *DrawParams) { p.V, p.NumSlots = 64, 4 })
 	a := mustGenerate(t, with(base, func(p *DrawParams) {
 		p.FCCommitteesPerSubnetPerSlot = 3
 	}), decoupledSupers)
@@ -957,10 +918,10 @@ func TestGenerateUniformOmitsValidatorCounts(t *testing.T) {
 }
 
 // PQ: P distinct nodes per round from their own stream, so the other draws do not move; none
-// at P = 0, and segregation is required.
+// at P = 0, and decoupled is required.
 func TestGenerateProofAggregators(t *testing.T) {
-	base := mustGenerate(t, segregatedParams(), decoupledSupers)
-	a := mustGenerate(t, with(segregatedParams(), func(p *DrawParams) { p.ProofAggregators = 3 }),
+	base := mustGenerate(t, decoupledParams(), decoupledSupers)
+	a := mustGenerate(t, with(decoupledParams(), func(p *DrawParams) { p.ProofAggregators = 3 }),
 		decoupledSupers)
 	if a.Params.ProofAggregators != 3 || base.Params.ProofAggregators != 0 {
 		t.Fatalf("params proof_aggregators = %d, base %d", a.Params.ProofAggregators,
@@ -990,8 +951,8 @@ func TestGenerateProofAggregators(t *testing.T) {
 		t.Fatal("same proof aggregators every round; want a fresh draw per round")
 	}
 	for name, p := range map[string]DrawParams{
-		"base mode": with(decoupledParams(), func(p *DrawParams) { p.ProofAggregators = 1 }),
-		"above N":   with(segregatedParams(), func(p *DrawParams) { p.ProofAggregators = 17 }),
+		"not decoupled": with(pyParams(8, 16, 2, 4), func(p *DrawParams) { p.ProofAggregators = 1 }),
+		"above N":       with(decoupledParams(), func(p *DrawParams) { p.ProofAggregators = 17 }),
 	} {
 		if _, err := Generate(p, decoupledSupers); err == nil {
 			t.Errorf("%s: Generate succeeded, want an error", name)

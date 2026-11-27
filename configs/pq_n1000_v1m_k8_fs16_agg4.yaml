@@ -2,9 +2,11 @@
 # harness (home 1-3 each, supernodes share the rest evenly).
 # Finality: 8 rounds per finality slot (~125k FC attestations a slot), 16 finality subnets
 # (~7,800 attestations per subnet per slot), 4 aggregators per subnet. An
-# aggregator proves its ~7,800 XMSS signatures for ~6.25 s after the 9 s deadline; 4 proof
-# aggregators per slot merge the 16 aggregates (16 → 1, 1.33 s), or what they hold at 18 s.
-# Sizes: XMSS signatures 2,404 B, STARK proofs 300 KB, consensus block and payload 300 KB.
+# aggregator proves the XMSS signatures it collected (~7,800, ~6.25 s) after the 9 s deadline;
+# 4 proof aggregators per slot merge the 16 aggregates (16 → 1, 1.33 s), or what they hold at
+# 18 s. The proposer of slot n + 2 includes round n's merged aggregate with the most bits.
+# Sizes: XMSS signatures 2,404 B, STARK proofs 300 KB, payload 300 KB; the consensus block is a
+# 6.5 KB base plus the merged aggregate it includes.
 # ePBS: 3 blobs, PTC votes on payload arrival. 1,024 AC voters a slot. 5 slots.
 topology:
   num_nodes: 1000
@@ -1050,16 +1052,16 @@ decoupled_consensus:
   ac_slots_per_finality_slot: 8
   fs_subnets: 16
   finality_attestation_aggregators: 4
-  validator_segregation: true
   fc_attestation_offset_ms: 0
   round_aggregation_fraction: 75
 pq:
   enabled: true
   merge_mode: proof_aggregators
+  inclusion_delay_slots: 2
   merge_due_ms: 18000
 epbs:
   enabled: true
-  consensus_block_size: 300000
+  consensus_block_size: 6500
   payload_offset_ms: 0
   payload_jitter_ms: 0
   ptc_size: 512

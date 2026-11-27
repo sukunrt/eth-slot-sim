@@ -18,12 +18,14 @@ const AggregateSize = 505
 // MakeAggregate builds one aggregator's aggregate for committee subnet as a publish-ready
 // Message on the global aggregate topic. origin is the aggregator node — it stands in for the
 // aggregator's signature, making each aggregator's aggregate distinct (so gossipsub does not
-// dedup them) and serving as the gossip origin for the loopback skip.
-func MakeAggregate(slot, subnet, origin int) Message {
+// dedup them) and serving as the gossip origin for the loopback skip. bits are its aggregation
+// bits; they take their share of AggregateSize from the filler.
+func MakeAggregate(slot, subnet, origin int, bits []byte) Message {
 	agg := &pb.Aggregate{
 		Slot:   uint32(slot),
 		Subnet: uint32(subnet),
 		Origin: uint32(origin),
+		Bits:   bits,
 	}
 	agg.Payload = sizedFiller(agg, AggregateSize)
 	buf, err := proto.Marshal(agg)

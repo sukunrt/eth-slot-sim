@@ -1,6 +1,8 @@
 package driver_test
 
 import (
+	"bytes"
+	"math/bits"
 	"slices"
 	"sync"
 	"testing"
@@ -68,23 +70,26 @@ func TestPQProveAndMerge(t *testing.T) {
 				clock := &pubClock{Recorder: metrics.NewRecorder(),
 					at: map[metrics.MsgID]time.Time{}}
 				dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2,
-					ValidatorSegregation: true, RoundAggregationFraction: 75, FCCommittees: 2}
+					RoundAggregationFraction: 75, FCCommittees: 2}
 				sizes := validator.PQSizes(2404, 20_000)
 				s := buildScenarioCfg(t, a, 4*time.Second, nil, clock, 4, false, false, dc, nil,
 					nil, func(c *driver.RunnerConfig) {
 						c.Sizes = &sizes
-						c.PQ = &driver.PQParams{ProvePerSignature: prove / 2,
-							MergePerProof: mergeEach, MergeFanIn: 3, MergeDue: tc.mergeDue}
+						c.PQ = &driver.PQParams{MergeMode: driver.MergeProofAggregators,
+							ProvePerSignature: prove / 2, MergePerProof: mergeEach, MergeFanIn: 3,
+							MergeDue: tc.mergeDue, InclusionDelay: 2}
 					})
 
 				var mu sync.Mutex
 				merged := map[[2]int][]uint32{} // (slot, aggregator) → committees
+				mergedBits := map[[2]int][][]byte{}
 				wire := map[node.Kind]int{}
 				orig := s.nodes[4].OnReceive
 				s.nodes[4].OnReceive = func(r node.Received) {
 					mu.Lock()
 					if m, ok := r.Obj.(*pb.MergedAggregate); ok {
 						merged[[2]int{int(m.Slot), int(m.Origin)}] = m.Committees
+						mergedBits[[2]int{int(m.Slot), int(m.Origin)}] = m.Bits
 					}
 					if b, err := proto.Marshal(r.Obj.(proto.Message)); err == nil {
 						wire[r.Kind] = len(b)
@@ -132,6 +137,26 @@ func TestPQProveAndMerge(t *testing.T) {
 						m.End.Sub(m.Start) != time.Duration(wantN)*mergeEach || !m.Due.IsZero() {
 						t.Errorf("merge %+v: want %d of 4 committees, ending at the publish %v",
 							m, wantN, published)
+					}
+					// The merged aggregate carries each input's committee and bits, both on
+					// the wire and in the merge trace.
+					mu.Lock()
+					wireCommittees := merged[[2]int{m.Round, m.Node}]
+					wireBits := mergedBits[[2]int{m.Round, m.Node}]
+					mu.Unlock()
+					if len(m.Inputs) != m.Committees || len(wireBits) != len(m.Inputs) ||
+						len(wireCommittees) != len(m.Inputs) {
+						t.Fatalf("merge %+v: %d inputs, %d wire committees, %d wire bits",
+							m, len(m.Inputs), len(wireCommittees), len(wireBits))
+					}
+					for i, in := range m.Inputs {
+						want := clock.Bits(metrics.FinalityAggregateID(m.Round, in.Committee,
+							in.Aggregator))
+						if int(wireCommittees[i]) != in.Committee ||
+							!bytes.Equal(wireBits[i], want) || ones(want) == 0 {
+							t.Errorf("merge %+v input %+v: wire committee %d bits %08b, want "+
+								"%08b", m, in, wireCommittees[i], wireBits[i], want)
+						}
 					}
 				}
 
@@ -241,13 +266,14 @@ func TestPQProposerMerge(t *testing.T) {
 				clock := &pubClock{Recorder: metrics.NewRecorder(),
 					at: map[metrics.MsgID]time.Time{}}
 				dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2,
-					ValidatorSegregation: true, RoundAggregationFraction: 75, FCCommittees: 2}
+					RoundAggregationFraction: 75, FCCommittees: 2}
 				sizes := validator.PQSizes(2404, 20_000)
 				s := buildScenarioCfg(t, a, 4*time.Second, nil, clock, 4, false, false, dc, nil,
 					nil, func(c *driver.RunnerConfig) {
 						c.Sizes = &sizes
-						c.PQ = &driver.PQParams{ProvePerSignature: tc.prove,
-							MergePerProof: mergeEach, MergeFanIn: 4, InclusionDelay: 2}
+						c.PQ = &driver.PQParams{MergeMode: driver.MergeProposer,
+							ProvePerSignature: tc.prove, MergePerProof: mergeEach, MergeFanIn: 4,
+							InclusionDelay: 2}
 					})
 
 				var mu sync.Mutex
@@ -302,4 +328,12 @@ func TestPQProposerMerge(t *testing.T) {
 			})
 		})
 	}
+}
+
+func ones(b []byte) int {
+	n := 0
+	for _, x := range b {
+		n += bits.OnesCount8(x)
+	}
+	return n
 }

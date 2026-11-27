@@ -9,6 +9,7 @@ package simnetrun
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"sync"
 	"testing"
@@ -22,12 +23,15 @@ import (
 	"github.com/ethp2p/slot-sim/topology"
 )
 
-// params is only the three per-run paths: the scenario itself lives in schedule.json,
-// which both backends read. simctl writes it as JSON and points SIMRUN_PARAMS at it.
+// params is only the per-run paths: the scenario itself lives in schedule.json, which both
+// backends read. CSV takes the arrivals, Publishes and Inclusions the other two event tables.
+// simctl writes it as JSON and points SIMRUN_PARAMS at it.
 type params struct {
-	Topology string `json:"topology"`
-	Schedule string `json:"schedule"`
-	CSV      string `json:"csv"`
+	Topology   string `json:"topology"`
+	Schedule   string `json:"schedule"`
+	CSV        string `json:"csv"`
+	Publishes  string `json:"publishes"`
+	Inclusions string `json:"inclusions"`
 }
 
 // TestRun is the simnet backend: it runs the scenario over a simctl topology.json +
@@ -76,6 +80,20 @@ func TestRun(t *testing.T) {
 	})
 
 	writeCSV(t, p.CSV, rec)
+	writeFile(t, p.Publishes, rec.WritePublishCSV)
+	writeFile(t, p.Inclusions, rec.WriteInclusionCSV)
+}
+
+func writeFile(t *testing.T, path string, write func(io.Writer) error) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create %s: %v", path, err)
+	}
+	defer f.Close()
+	if err := write(f); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
 }
 
 func loadParams(t *testing.T, path string) params {

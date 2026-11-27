@@ -14,7 +14,7 @@ MS = 1_000_000  # ns per ms
 def _pub(slot, origin, t_ms):
     return (
         f'{{"msg":"publish","kind":1,"slot":{slot},"subnet":-1,"attester":-1,'
-        f'"origin":{origin},"voted_block":false,"t_ns":{t_ms * MS}}}'
+        f'"origin":{origin},"voted_origin":-1,"t_ns":{t_ms * MS}}}'
     )
 
 
@@ -28,7 +28,7 @@ def _arr(node, slot, origin, t_ms):
 def _apub(slot, subnet, attester, origin, t_ms, voted):
     return (
         f'{{"msg":"publish","kind":2,"slot":{slot},"subnet":{subnet},"attester":{attester},'
-        f'"origin":{origin},"voted_block":{"true" if voted else "false"},"t_ns":{t_ms * MS}}}'
+        f'"origin":{origin},"voted_origin":{0 if voted else -1},"t_ns":{t_ms * MS}}}'
     )
 
 
@@ -82,13 +82,13 @@ def test_cdf_summary():
 
 
 def test_delays_from_csv_filters_by_kind(tmp_path):
-    # Matches Recorder.WriteCSV: node,slot,kind,subnet,attester,delay_ms,voted_block.
+    # Matches Recorder.WriteCSV: node,slot,kind,subnet,attester,delay_ms,voted_origin.
     csv_path = tmp_path / "simnet_arrivals.csv"
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "1,0,1,-1,-1,500,false\n"  # block
-        "2,0,1,-1,-1,1000,false\n"  # block
-        "3,0,2,4,7,40,true\n"  # attestation — excluded from the block CDF
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "1,0,1,-1,-1,500,-1\n"  # block
+        "2,0,1,-1,-1,1000,-1\n"  # block
+        "3,0,2,4,7,40,0\n"  # attestation — excluded from the block CDF
     )
     assert ca.delays_from_csv(csv_path) == [500.0, 1000.0]
     assert ca.delays_from_csv(csv_path, kind=ca.ATTEST_KIND) == [40.0]
@@ -107,9 +107,9 @@ def test_analyze_attestations_csv_coverage_ok(tmp_path):
     data = _committee([[1, 2]], [[{"node": 0, "val": 5, "subnet": 0, "position": 0}]])
     csv_path = tmp_path / "simnet_arrivals.csv"
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "1,0,2,0,5,40,true\n"
-        "2,0,2,0,5,55,true\n"
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "1,0,2,0,5,40,0\n"
+        "2,0,2,0,5,55,0\n"
     )
     res = ca.analyze_attestations_csv(csv_path, data)
     assert res.expected == 2 and res.arrivals == 2
@@ -173,9 +173,9 @@ def test_analyze_attestations_csv_detects_missing_and_leak(tmp_path):
     data = _committee([[1, 2]], [[{"node": 0, "val": 5, "subnet": 0, "position": 0}]])
     csv_path = tmp_path / "a.csv"
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "1,0,2,0,5,40,true\n"  # node 2 (a subscriber) never receives -> missing
-        "9,0,2,0,5,40,true\n"  # node 9 is not a subscriber -> leak
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "1,0,2,0,5,40,0\n"  # node 2 (a subscriber) never receives -> missing
+        "9,0,2,0,5,40,0\n"  # node 9 is not a subscriber -> leak
     )
     res = ca.analyze_attestations_csv(csv_path, data)
     assert res.missing == [(2, 0, 0, 5, 0)]
@@ -224,10 +224,10 @@ def test_analyze_aggregates_csv_coverage_ok(tmp_path):
     # simnet CSV path (kind=3, attester column carries the aggregator, no origin column).
     data = _committee_agg(4, [[0, 1]])
     csv_path = tmp_path / "simnet_arrivals.csv"
-    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_block"]
+    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_origin"]
     for agg in (0, 1):
         for node in sorted(set(range(4)) - {agg}):
-            rows.append(f"{node},0,3,0,{agg},90,false")
+            rows.append(f"{node},0,3,0,{agg},90,-1")
     csv_path.write_text("\n".join(rows) + "\n")
     res = ca.analyze_aggregates_csv(csv_path, data)
     assert res.expected == 6 and res.arrivals == 6
@@ -238,7 +238,7 @@ def test_analyze_aggregates_csv_coverage_ok(tmp_path):
 def _cpub(slot, col, origin, t_ms):
     return (
         f'{{"msg":"publish","kind":4,"slot":{slot},"subnet":{col},"attester":-1,'
-        f'"origin":{origin},"voted_block":false,"t_ns":{t_ms * MS}}}'
+        f'"origin":{origin},"voted_origin":-1,"t_ns":{t_ms * MS}}}'
     )
 
 
@@ -274,9 +274,9 @@ def test_analyze_columns_csv_coverage_ok(tmp_path):
     data = _committee_col([[0, 1, 2]], proposer=0)
     csv_path = tmp_path / "simnet_arrivals.csv"
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "1,0,4,0,-1,40,false\n"
-        "2,0,4,0,-1,55,false\n"
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "1,0,4,0,-1,40,-1\n"
+        "2,0,4,0,-1,55,-1\n"
     )
     res = ca.analyze_columns_csv(csv_path, data)
     assert res.expected == 2 and res.arrivals == 2 and res.published == 1
@@ -288,9 +288,9 @@ def test_analyze_columns_csv_detects_missing_and_leak(tmp_path):
     data = _committee_col([[0, 1, 2]], proposer=0)
     csv_path = tmp_path / "a.csv"
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "1,0,4,0,-1,40,false\n"  # node 2 (a custodier) never receives -> missing
-        "9,0,4,0,-1,40,false\n"  # node 9 not a custodier -> leak
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "1,0,4,0,-1,40,-1\n"  # node 2 (a custodier) never receives -> missing
+        "9,0,4,0,-1,40,-1\n"  # node 9 not a custodier -> leak
     )
     res = ca.analyze_columns_csv(csv_path, data)
     assert res.missing == [(2, 0, 0, 0)]
@@ -309,7 +309,7 @@ def test_analyze_columns_csv_detects_missing_and_leak(tmp_path):
 def _spub(slot, subnet, member, t_ms, voted):
     return (
         f'{{"msg":"publish","kind":5,"slot":{slot},"subnet":{subnet},"attester":{member},'
-        f'"origin":-1,"voted_block":{"true" if voted else "false"},"t_ns":{t_ms * MS}}}'
+        f'"origin":-1,"voted_origin":{0 if voted else -1},"t_ns":{t_ms * MS}}}'
     )
 
 
@@ -371,10 +371,10 @@ def _sync_committee(sync_subscribers, slots=1):
 def test_analyze_sync_messages_csv_coverage_ok(tmp_path):
     data = _sync_committee([[1, 2, 3]])  # subnet 0 members {1,2,3}
     csv_path = tmp_path / "simnet_arrivals.csv"
-    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_block"]
+    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_origin"]
     for member in (1, 2, 3):  # each member's message reaches the other two
         for node in sorted({1, 2, 3} - {member}):
-            rows.append(f"{node},0,5,0,{member},40,true")
+            rows.append(f"{node},0,5,0,{member},40,0")
     csv_path.write_text("\n".join(rows) + "\n")
     res = ca.analyze_sync_messages_csv(csv_path, data)
     assert res.expected == 6 and res.arrivals == 6  # 3 members × 2
@@ -386,9 +386,9 @@ def test_analyze_sync_messages_csv_detects_missing_and_leak(tmp_path):
     data = _sync_committee([[1, 2, 3]])
     csv_path = tmp_path / "a.csv"
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "2,0,5,0,1,40,true\n"  # member 1's message reaches only 2 (member 3 missing)
-        "9,0,5,0,1,40,true\n"  # node 9 not a member -> leak
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "2,0,5,0,1,40,0\n"  # member 1's message reaches only 2 (member 3 missing)
+        "9,0,5,0,1,40,0\n"  # node 9 not a member -> leak
     )
     res = ca.analyze_sync_messages_csv(csv_path, data)
     assert (3, 0, 0, 1) in res.missing  # member 1 -> 3 missing
@@ -437,10 +437,10 @@ def test_sync_contribution_two_subnets():
 def test_analyze_sync_contributions_csv_coverage_ok(tmp_path):
     data = _sync_committee_agg(4, [[0, 1]])
     csv_path = tmp_path / "simnet_arrivals.csv"
-    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_block"]
+    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_origin"]
     for agg in (0, 1):
         for node in sorted(set(range(4)) - {agg}):
-            rows.append(f"{node},0,6,0,{agg},90,false")
+            rows.append(f"{node},0,6,0,{agg},90,-1")
     csv_path.write_text("\n".join(rows) + "\n")
     res = ca.analyze_sync_contributions_csv(csv_path, data)
     assert res.expected == 6 and res.arrivals == 6 and res.ok
@@ -458,7 +458,7 @@ def test_analyze_sync_contributions_csv_coverage_ok(tmp_path):
 def _avpub(slot, val, origin, t_ms, voted):
     return (
         f'{{"msg":"publish","kind":7,"slot":{slot},"subnet":-1,"attester":{val},'
-        f'"origin":{origin},"voted_block":{"true" if voted else "false"},"t_ns":{t_ms * MS}}}'
+        f'"origin":{origin},"voted_origin":{0 if voted else -1},"t_ns":{t_ms * MS}}}'
     )
 
 
@@ -509,10 +509,10 @@ def test_analyze_ac_votes_csv_coverage_ok(tmp_path):
     voters = [(0, 0), (1, 1)]
     data = _decoupled_ac(4, voters)
     csv_path = tmp_path / "simnet_arrivals.csv"
-    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_block"]
+    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_origin"]
     for val, nd in voters:
         for node in sorted(set(range(4)) - {nd}):
-            rows.append(f"{node},0,7,-1,{val},90,true")
+            rows.append(f"{node},0,7,-1,{val},90,0")
     csv_path.write_text("\n".join(rows) + "\n")
     res = ca.analyze_ac_votes_csv(csv_path, data)
     assert res.expected == 6 and res.arrivals == 6
@@ -525,9 +525,9 @@ def test_analyze_ac_votes_csv_detects_missing_and_leak(tmp_path):
     data = _decoupled_ac(4, voters)
     csv_path = tmp_path / "a.csv"
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "1,0,7,-1,0,90,true\n"  # nodes 2,3 never receive -> missing
-        "0,0,7,-1,0,90,true\n"  # node 0 is the publisher -> leak (loopback not skipped)
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "1,0,7,-1,0,90,0\n"  # nodes 2,3 never receive -> missing
+        "0,0,7,-1,0,90,0\n"  # node 0 is the publisher -> leak (loopback not skipped)
     )
     res = ca.analyze_ac_votes_csv(csv_path, data)
     assert res.missing == [(2, 0, -1, 0, 0), (3, 0, -1, 0, 0)]
@@ -561,10 +561,10 @@ def test_analyze_ptc_votes_csv(tmp_path):
     voters = [(0, 0), (1, 1)]
     data = _epbs_ptc(4, voters)
     csv_path = tmp_path / "simnet_arrivals.csv"
-    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_block"]
+    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_origin"]
     for val, nd in voters:
         for node in sorted(set(range(4)) - {nd}):
-            rows.append(f"{node},0,12,-1,{val},90,{'true' if val == 0 else 'false'}")
+            rows.append(f"{node},0,12,-1,{val},90,{0 if val == 0 else -1}")
     csv_path.write_text("\n".join(rows) + "\n")
     res = ca.analyze_ptc_votes_csv(csv_path, data)
     assert res.expected == 6 and res.arrivals == 6
@@ -585,7 +585,7 @@ def test_analyze_ptc_votes_csv(tmp_path):
 def _fattpub(fslot, subnet, val, origin, t_ms):
     return (
         f'{{"msg":"publish","kind":8,"slot":{fslot},"subnet":{subnet},"attester":{val},'
-        f'"origin":{origin},"voted_block":false,"t_ns":{t_ms * MS}}}'
+        f'"origin":{origin},"voted_origin":-1,"t_ns":{t_ms * MS}}}'
     )
 
 
@@ -597,11 +597,12 @@ def _fattarr(node, fslot, subnet, val, origin, t_ms):
 
 
 def _decoupled_fc(n, v, finality_subscribers, finality_subnet_of, k=1, num_slots=1, fc_aggs=None):
-    """fc_aggs (indexed by subnet, VALIDATOR ids, hosts val % n) ride every boundary slot."""
+    """Every validator in round 0. fc_aggs (indexed by subnet, VALIDATOR ids, hosts val % n) ride
+    every slot."""
     slots = []
     for s in range(num_slots):
         sp = {"slot": s, "committees": [], "subnet_of": [], "proposer": 0}
-        if fc_aggs is not None and s % k == 0:
+        if fc_aggs is not None:
             sp["finality_aggregators"] = [
                 [{"node": val % n, "val": val, "subnet": sub, "position": p}
                  for p, val in enumerate(vals)]
@@ -613,6 +614,7 @@ def _decoupled_fc(n, v, finality_subscribers, finality_subnet_of, k=1, num_slots
         "subnet_subscribers": [],
         "finality_subscribers": finality_subscribers,
         "finality_subnet_of": finality_subnet_of,
+        "finality_round_of": [0] * len(finality_subnet_of),
         "slots": slots,
     }
 
@@ -635,11 +637,11 @@ def test_analyze_finality_attestations_csv_coverage_ok(tmp_path):
     data = _decoupled_fc(4, 4, [[0, 2], [1, 3]], [0, 1, 0, 1])
     csv_path = tmp_path / "simnet_arrivals.csv"
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "2,0,8,0,0,40,false\n"  # val 0 (host 0) reaches mate 2
-        "0,0,8,0,2,40,false\n"  # val 2 (host 2) reaches mate 0
-        "3,0,8,1,1,40,false\n"  # val 1 (host 1) reaches mate 3
-        "1,0,8,1,3,40,false\n"  # val 3 (host 3) reaches mate 1
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "2,0,8,0,0,40,-1\n"  # val 0 (host 0) reaches mate 2
+        "0,0,8,0,2,40,-1\n"  # val 2 (host 2) reaches mate 0
+        "3,0,8,1,1,40,-1\n"  # val 1 (host 1) reaches mate 3
+        "1,0,8,1,3,40,-1\n"  # val 3 (host 3) reaches mate 1
     )
     res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert res.expected == 4 and res.arrivals == 4 and res.published == 4
@@ -655,10 +657,10 @@ def test_analyze_finality_attestations_csv_with_validator_counts(tmp_path):
     data["validator_counts"] = [2, 1, 1]
     csv_path = tmp_path / "simnet_arrivals.csv"
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "1,0,8,0,0,40,false\n"  # val 0 (host 0) reaches mate 1
-        "1,0,8,0,1,40,false\n"  # val 1 (ALSO host 0 under counts) reaches mate 1
-        "0,0,8,0,2,40,false\n"  # val 2 (host 1) reaches mate 0
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "1,0,8,0,0,40,-1\n"  # val 0 (host 0) reaches mate 1
+        "1,0,8,0,1,40,-1\n"  # val 1 (ALSO host 0 under counts) reaches mate 1
+        "0,0,8,0,2,40,-1\n"  # val 2 (host 1) reaches mate 0
     )
     res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert res.expected == 3 and res.arrivals == 3 and res.published == 4
@@ -679,15 +681,15 @@ def test_analyze_finality_attestations_csv_fanout_and_aggregator_host(tmp_path):
     data = _decoupled_fc(4, 4, [[0, 2], [1, 3]], [0, 0, 0, 1], fc_aggs=[[3], []])
     csv_path = tmp_path / "simnet_arrivals.csv"
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "2,0,8,0,0,40,false\n"  # val 0 (host 0, member): mate 2
-        "3,0,8,0,0,45,false\n"  # ... and aggregator host 3 (not a member; required, not a leak)
-        "0,0,8,0,1,40,false\n"  # val 1's fan-out attestation: member 0
-        "2,0,8,0,1,40,false\n"  # ... member 2
-        "3,0,8,0,1,45,false\n"  # ... aggregator host 3
-        "0,0,8,0,2,40,false\n"  # val 2 (host 2, member): mate 0
-        "3,0,8,0,2,45,false\n"  # ... and aggregator host 3
-        "1,0,8,1,3,40,false\n"  # val 3 (host 3): member 1
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "2,0,8,0,0,40,-1\n"  # val 0 (host 0, member): mate 2
+        "3,0,8,0,0,45,-1\n"  # ... and aggregator host 3 (not a member; required, not a leak)
+        "0,0,8,0,1,40,-1\n"  # val 1's fan-out attestation: member 0
+        "2,0,8,0,1,40,-1\n"  # ... member 2
+        "3,0,8,0,1,45,-1\n"  # ... aggregator host 3
+        "0,0,8,0,2,40,-1\n"  # val 2 (host 2, member): mate 0
+        "3,0,8,0,2,45,-1\n"  # ... and aggregator host 3
+        "1,0,8,1,3,40,-1\n"  # val 3 (host 3): member 1
     )
     res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert res.expected == 8 and res.arrivals == 8 and res.published == 4
@@ -695,12 +697,12 @@ def test_analyze_finality_attestations_csv_fanout_and_aggregator_host(tmp_path):
     assert res.ok
     # Without the aggregator-host arrivals, each subnet-0 attestation is missing at node 3.
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "2,0,8,0,0,40,false\n"
-        "0,0,8,0,1,40,false\n"
-        "2,0,8,0,1,40,false\n"
-        "0,0,8,0,2,40,false\n"
-        "1,0,8,1,3,40,false\n"
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "2,0,8,0,0,40,-1\n"
+        "0,0,8,0,1,40,-1\n"
+        "2,0,8,0,1,40,-1\n"
+        "0,0,8,0,2,40,-1\n"
+        "1,0,8,1,3,40,-1\n"
     )
     res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert res.missing == [(3, 0, 0, 0), (3, 0, 0, 1), (3, 0, 0, 2)]
@@ -712,9 +714,9 @@ def test_analyze_finality_attestations_csv_detects_missing_and_leak(tmp_path):
     data = _decoupled_fc(4, 4, [[1, 2, 3], [0]], [1, 0, 0, 0])
     csv_path = tmp_path / "a.csv"
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "2,0,8,0,1,40,false\n"  # val 1 (host 1) reaches only 2 (member 3 missing)
-        "9,0,8,0,1,40,false\n"  # node 9 not a member -> leak
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "2,0,8,0,1,40,-1\n"  # val 1 (host 1) reaches only 2 (member 3 missing)
+        "9,0,8,0,1,40,-1\n"  # node 9 not a member -> leak
     )
     res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert (3, 0, 0, 1) in res.missing  # val 1 -> member 3 missing
@@ -722,9 +724,9 @@ def test_analyze_finality_attestations_csv_detects_missing_and_leak(tmp_path):
     assert not res.ok
 
 
-# --- validator segregation (per-AC-slot rounds; finality_round_of in schedule.json) ----
+# --- per-AC-slot rounds (finality_round_of in schedule.json) ----
 #
-# Under segregation the slot field carries the AC slot: expected attesters of slot s are the
+# The slot field carries the AC slot: expected attesters of slot s are the
 # validators whose round is s % k, aggregators ride EVERY slot (keyed by it), and the NEXT slot's
 # aggregator hosts — pre-joined before slot s's attestations publish — are allowed (not leaks) but
 # not required receivers.
@@ -760,11 +762,11 @@ def test_segregated_attestation_expected_round_filtered_csv(tmp_path):
     data = _segregated_fc(4, 4, [[0, 2], [1, 3]], [0, 1, 0, 1], [0, 0, 1, 1])
     csv_path = tmp_path / "simnet_arrivals.csv"
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "2,0,8,0,0,40,false\n"  # slot 0: val 0 (round 0) reaches mate 2
-        "3,0,8,1,1,40,false\n"  # slot 0: val 1 (round 0) reaches mate 3
-        "0,1,8,0,2,40,false\n"  # slot 1: val 2 (round 1) reaches mate 0
-        "1,1,8,1,3,40,false\n"  # slot 1: val 3 (round 1) reaches mate 1
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "2,0,8,0,0,40,-1\n"  # slot 0: val 0 (round 0) reaches mate 2
+        "3,0,8,1,1,40,-1\n"  # slot 0: val 1 (round 0) reaches mate 3
+        "0,1,8,0,2,40,-1\n"  # slot 1: val 2 (round 1) reaches mate 0
+        "1,1,8,1,3,40,-1\n"  # slot 1: val 3 (round 1) reaches mate 1
     )
     res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert res.expected == 4 and res.arrivals == 4 and res.published == 4
@@ -776,10 +778,10 @@ def test_segregated_attestation_missing_detected_per_slot(tmp_path):
     data = _segregated_fc(4, 4, [[0, 2], [1, 3]], [0, 1, 0, 1], [0, 0, 1, 1])
     csv_path = tmp_path / "simnet_arrivals.csv"
     csv_path.write_text(
-        "node,slot,kind,subnet,attester,delay_ms,voted_block\n"
-        "2,0,8,0,0,40,false\n"
-        "3,0,8,1,1,40,false\n"
-        "1,1,8,1,3,40,false\n"  # val 2's slot-1 attestation never reached member 0
+        "node,slot,kind,subnet,attester,delay_ms,voted_origin\n"
+        "2,0,8,0,0,40,-1\n"
+        "3,0,8,1,1,40,-1\n"
+        "1,1,8,1,3,40,-1\n"  # val 2's slot-1 attestation never reached member 0
     )
     res = ca.analyze_finality_attestations_csv(csv_path, data)
     assert res.missing == [(0, 1, 0, 2)]
@@ -867,13 +869,13 @@ def _faarr(node, fslot, subnet, aggregator, t_ms):
 def _fapub(fslot, subnet, aggregator, t_ms):
     return (
         f'{{"msg":"publish","kind":9,"slot":{fslot},"subnet":{subnet},"attester":{aggregator},'
-        f'"origin":-1,"voted_block":false,"t_ns":{t_ms * MS}}}'
+        f'"origin":-1,"voted_origin":-1,"t_ns":{t_ms * MS}}}'
     )
 
 
 def _decoupled_fc_agg(n, finality_aggregators, k=2, num_slots=None):
-    # finality_aggregators (indexed by subnet, VALIDATOR ids; v=n so val==host) rides boundary
-    # slot 0 (k·0) as refs; finality slot 0.
+    # finality_aggregators (indexed by subnet, VALIDATOR ids; v=n so val==host) rides every k-th
+    # slot as refs.
     num_slots = num_slots if num_slots is not None else k
     slots = []
     for s in range(num_slots):
@@ -886,6 +888,7 @@ def _decoupled_fc_agg(n, finality_aggregators, k=2, num_slots=None):
         "subnet_subscribers": [],
         "finality_subscribers": [list(range(n))],
         "finality_subnet_of": [0] * n,
+        "finality_round_of": [0] * n,
         "slots": slots,
     }
 
@@ -907,25 +910,13 @@ def test_finality_aggregate_dedupes_shared_host():
     assert res.ok
 
 
-def test_finality_aggregate_finality_slot_from_boundary():
-    # Boundary slot 2 (k=2) carries the aggregators ⇒ finality slot 1; the arrival's slot is 1.
-    data = _decoupled_fc_agg(4, [[0]], k=2, num_slots=3)
-    data["slots"][0].pop("finality_aggregators")  # only the slot-2 boundary has them
-    data["slots"][2]["finality_aggregators"] = _fc_agg_refs(4, [[0]])
-    lines = [_faarr(node, 1, 0, 0, 900) for node in (1, 2, 3)]
-    pubs, arrs = ca.parse_events(lines)
-    res = ca.analyze_finality_aggregates(pubs, arrs, data)
-    assert res.published == 1 and res.expected == 3 and res.arrivals == 3
-    assert res.ok
-
-
 def test_analyze_finality_aggregates_csv_coverage_ok(tmp_path):
     data = _decoupled_fc_agg(4, [[0, 1]], k=2)
     csv_path = tmp_path / "simnet_arrivals.csv"
-    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_block"]
+    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_origin"]
     for agg in (0, 1):
         for node in sorted(set(range(4)) - {agg}):
-            rows.append(f"{node},0,9,0,{agg},90,false")
+            rows.append(f"{node},0,9,0,{agg},90,-1")
     csv_path.write_text("\n".join(rows) + "\n")
     res = ca.analyze_finality_aggregates_csv(csv_path, data)
     assert res.expected == 6 and res.arrivals == 6 and res.ok
@@ -934,7 +925,7 @@ def test_analyze_finality_aggregates_csv_coverage_ok(tmp_path):
 def _mapub(slot, aggregator, t_ms):
     return (
         f'{{"msg":"publish","kind":13,"slot":{slot},"subnet":-1,"attester":{aggregator},'
-        f'"origin":-1,"voted_block":false,"t_ns":{t_ms * MS}}}'
+        f'"origin":-1,"voted_origin":-1,"t_ns":{t_ms * MS}}}'
     )
 
 
@@ -971,10 +962,10 @@ def test_merged_aggregate_coverage():
 def test_analyze_merged_aggregates_csv_coverage_ok(tmp_path):
     data = _pq_schedule(4, [[0, 3]])
     csv_path = tmp_path / "simnet_arrivals.csv"
-    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_block"]
+    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_origin"]
     for agg in (0, 3):
         for node in sorted(set(range(4)) - {agg}):
-            rows.append(f"{node},0,13,-1,{agg},300,false")
+            rows.append(f"{node},0,13,-1,{agg},300,-1")
     csv_path.write_text("\n".join(rows) + "\n")
     res = ca.analyze_merged_aggregates_csv(csv_path, data)
     assert res.expected == 6 and res.arrivals == 6 and res.ok
@@ -1072,3 +1063,28 @@ def test_build_report_writes_json(tmp_path, capsys):
     assert blocks["percentiles_ms"]["p99.9"] == 700.0
     text = capsys.readouterr().out
     assert "per-slot" in text and "RESULT: FAIL" in text
+
+
+def test_inclusion_report_legacy():
+    """Slot 0's two committees (seats = positions): committee 0's aggregate holds vals 10 and 11,
+    committee 1's only val 12. Block 1 includes committee 0's best aggregate (aggregator 4, both
+    bits) but no aggregate of committee 1. Slot 1's block is past the run: not covered."""
+    def seat(val, subnet, pos):
+        return {"node": val % 4, "val": val, "subnet": subnet, "position": pos}
+
+    schedule = {
+        "params": {"n": 4, "num_slots": 2},
+        "slots": [
+            {"slot": 0, "committees": [[seat(10, 0, 0), seat(11, 0, 1)],
+                                       [seat(12, 1, 0), seat(13, 1, 1)]]},
+            {"slot": 1, "committees": [[seat(10, 0, 0)]]},
+        ],
+    }
+    votes = {(2, 0, 0, 10): 0, (2, 0, 0, 11): -1, (2, 0, 1, 12): 0, (2, 0, 1, 13): 0,
+             (2, 1, 0, 10): 0}
+    bits = {(3, 0, 0, 4): b"\x03", (3, 0, 0, 5): b"\x01", (3, 0, 1, 6): b"\x01"}
+    rep = ca.inclusion_report(schedule, votes, bits, [(1, 3, 0, 0, 4)], {})
+    att = rep["attestations"]
+    assert att["not_covered"] == [1]
+    assert (att["published"], att["aggregated"], att["included"],
+            att["included_voted_block"]) == (4, 3, 2, 1)

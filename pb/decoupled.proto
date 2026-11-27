@@ -18,43 +18,47 @@ message ACVote {
   bytes  payload      = 5; // random filler so the marshaled message ≈ 240 B
 }
 
-// FinalityAttestation is the finality-chain attestation (~226 B), one per validator a node hosts,
-// published on the node's stable finality subnet at a fixed offset into the finality slot. It is
-// dissemination-only this cut (no fork-choice outcome measured): un-gated by data availability and
-// not block-coupled, so it carries no voted_origin. val is the identity (one vote per validator); a
-// node hosting m selected validators publishes m attestations (k-multiplicity, like standard
-// attestations). Under validator segregation finality_slot carries the AC SLOT instead (round = s %
-// k and fslot = s / k are derivable) — a doc-level reinterpretation, no wire change.
+// FinalityAttestation is the finality-chain attestation (~226 B), one per round validator a node
+// hosts, published on the validator's finality subnet at a fixed offset into its AC slot. slot is
+// the AC slot (round = slot % k, finality slot f = slot / k). It is un-gated by data
+// availability. Every attestation of finality slot f votes for the block of slot f·k − 1:
+// voted_origin is that block's origin, or a sentinel (max uint32) when f = 0 or the node did
+// not receive it. val is the identity (one vote per validator); a node hosting m selected
+// validators publishes m attestations (k-multiplicity, like standard attestations).
 message FinalityAttestation {
-  uint32 finality_slot = 1;
-  uint32 subnet        = 2; // this node's stable finality subnet, 0 .. fs_subnets-1
-  uint32 val           = 3; // global validator index — the identity (one per validator)
-  uint32 origin        = 4; // publishing member node (gossip origin; for the loopback skip)
-  bytes  payload       = 5; // random filler so the marshaled message ≈ 226 B
+  uint32 slot         = 1;
+  uint32 subnet       = 2; // the validator's finality subnet, 0 .. fs_subnets-1
+  uint32 val          = 3; // global validator index — the identity (one per validator)
+  uint32 origin       = 4; // publishing node (gossip origin; for the loopback skip)
+  bytes  payload      = 5; // random filler so the marshaled message ≈ 226 B
+  uint32 committee    = 6; // FC committee c (subnet c % S), the subnet with one per subnet
+  uint32 position     = 7; // the validator's bit in its committee's aggregate
+  uint32 voted_origin = 8;
 }
 
 // FinalityAggregate is the finality-chain aggregate, published on the single global
-// finality_aggregate_and_proof topic at the aggregation deadline. Each subnet has
-// finality_attestation_aggregators aggregators per finality slot; every aggregator publishes one
-// distinct aggregate. Its size scales with the subnet's attesting population: base 328 B + a
-// ceil(validators_per_subnet/8) aggregation bitfield. origin carries the aggregator node, which
-// both makes the aggregate distinct (so gossipsub does not dedup them) and is the gossip origin for
-// the loopback skip. Under validator segregation finality_slot carries the AC SLOT (per-round
-// aggregates, drawn every slot, bitfield sized to the (round, subnet) cell) — no wire change.
+// finality_aggregate_and_proof topic at the aggregation deadline. Each committee has
+// finality_attestation_aggregators aggregators per round (AC slot); every aggregator publishes one
+// distinct aggregate. Its size scales with the committee's attesting population: base 328 B + a
+// ceil(n/8) aggregation bitfield. origin carries the aggregator node, which both makes the
+// aggregate distinct (so gossipsub does not dedup them) and is the gossip origin for the loopback
+// skip.
 message FinalityAggregate {
-  uint32 finality_slot = 1;
-  uint32 subnet        = 2; // subcommittee (for distinctness; the topic is global)
-  uint32 origin        = 3; // aggregator node (its key makes the aggregate distinct; gossip origin)
-  bytes  payload       = 4; // random filler sized to base + the scaled aggregation bitfield
+  uint32 slot    = 1; // the AC slot (round)
+  uint32 subnet  = 2; // committee (for distinctness; the topic is global)
+  uint32 origin  = 3; // aggregator node (its key makes the aggregate distinct; gossip origin)
+  bytes  payload = 4; // random filler sized to base + the scaled aggregation bitfield
+  bytes  bits    = 5; // aggregation bits, one per committee position (SSZ bit order)
 }
 
 // MergedAggregate is one proof aggregator's merge of up to merge_fan_in finality aggregates of
 // different committees (PQ only), published on the global merged_aggregate topic. A proof
 // aggregator publishes one per round, so origin is the identity. slot is the round key (the AC
-// slot).
+// slot). bits[i] is the aggregation bits of committees[i] (consensus-specs pq).
 message MergedAggregate {
   uint32          slot       = 1;
   uint32          origin     = 2; // proof aggregator node (identity; gossip origin)
   repeated uint32 committees = 3; // the merged finality committees
   bytes           payload    = 4; // filler sized to the proof + one claim per merged aggregate
+  repeated bytes  bits       = 5;
 }

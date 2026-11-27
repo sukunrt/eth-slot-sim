@@ -33,20 +33,18 @@ func AttestationTopic(subnet int) string {
 // head sentinel).
 func VotedBlock(att *pb.Attestation) bool { return att.VotedOrigin != PriorHead }
 
-// MakeAttestation builds one SingleAttestation as a publish-ready Message. votedOrigin
-// is the voted block's origin (proposer node) when >= 0, or the prior-head sentinel
-// when < 0. payload is non-zero filler sized so the marshaled message ≈ AttestationSize.
-func MakeAttestation(slot, subnet, val, origin, votedOrigin int) Message {
-	voted := PriorHead
-	if votedOrigin >= 0 {
-		voted = uint32(votedOrigin)
-	}
+// MakeAttestation builds one SingleAttestation as a publish-ready Message. position is the
+// validator's committee seat. votedOrigin is the voted block's origin (proposer node) when >= 0,
+// or the prior-head sentinel when < 0. payload is non-zero filler sized so the marshaled message
+// ≈ AttestationSize.
+func MakeAttestation(slot, subnet, val, origin, position, votedOrigin int) Message {
 	att := &pb.Attestation{
 		Slot:        uint32(slot),
 		Subnet:      uint32(subnet),
 		Val:         uint32(val),
 		Origin:      uint32(origin),
-		VotedOrigin: voted,
+		Position:    uint32(position),
+		VotedOrigin: wireOrigin(votedOrigin),
 	}
 	att.Payload = sizedFiller(att, AttestationSize)
 	buf, err := proto.Marshal(att)
@@ -54,6 +52,22 @@ func MakeAttestation(slot, subnet, val, origin, votedOrigin int) Message {
 		panic("MakeAttestation: marshal: " + err.Error())
 	}
 	return Message{Topic: AttestationTopic(subnet), Payload: buf, Slot: slot}
+}
+
+// wireOrigin maps a voted origin to the wire: the origin when >= 0, else PriorHead.
+func wireOrigin(votedOrigin int) uint32 {
+	if votedOrigin < 0 {
+		return PriorHead
+	}
+	return uint32(votedOrigin)
+}
+
+// TraceOrigin maps a wire voted origin back: PriorHead to -1.
+func TraceOrigin(voted uint32) int {
+	if voted == PriorHead {
+		return -1
+	}
+	return int(voted)
 }
 
 // sizedFiller returns all-ones filler so proto.Marshal(msg) lands near target bytes. msg

@@ -30,7 +30,7 @@ func TestSyncCouplingForcedFlip(t *testing.T) {
 		voted := map[int]bool{}
 		for _, ar := range rec.Arrivals() {
 			if ar.ID.Kind == node.KindSyncMessage {
-				voted[ar.ID.Attester] = ar.VotedBlock
+				voted[ar.ID.Attester] = ar.VotedBlock()
 			}
 		}
 		if voted[1] {
@@ -76,9 +76,9 @@ func TestSyncUngatedByColumns(t *testing.T) {
 		for _, ar := range rec.Arrivals() {
 			switch ar.ID.Kind {
 			case node.KindAttestation:
-				att[ar.ID.Attester] = ar.VotedBlock
+				att[ar.ID.Attester] = ar.VotedBlock()
 			case node.KindSyncMessage:
-				sync[ar.ID.Attester] = ar.VotedBlock
+				sync[ar.ID.Attester] = ar.VotedBlock()
 			}
 		}
 		if att[1] {

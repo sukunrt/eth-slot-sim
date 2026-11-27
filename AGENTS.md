@@ -43,7 +43,7 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
 - `shadow/` — `shadow.yaml` and its inline GML network, plus a GML parser (`ParseGML`,
   `ParseGMLGraph`): the round-trip test reads the graph in `shadow.yaml` back and checks it
   equals the topology.
-- `metrics/` — `Tracer` (publish/receive events), `MsgID` = Kind + `node.Identity`
+- `metrics/` — `Tracer` (publish/receive/merge/include events), `MsgID` = Kind + `node.Identity`
   (identity policy lives on the registry entries; `roundtrip_test.go` pins publish vs
   receive sides), in-memory `Recorder` for tests, `SlogTracer` for Shadow runs, CSV dump.
 - `driver/` — orchestration: slot clock, `NodeRunner` per node (block→vote coupling, DA
@@ -82,6 +82,9 @@ mirror + its use in `fromschedule.go`.
   both together.
 - `analysis/compare.py <run>` — `simctl compare`'s Shadow-vs-simnet table and
   `compare.json`.
+- Inclusion report (`analysis.json` `inclusion`): per vote chain and slot, published →
+  aggregated → included attestations. `check_arrivals.inclusion_report` is shared; each path
+  only extracts its inputs (votes, aggregate bits, `include` lines, merge inputs).
 - `analysis/plot_bandwidth.py <run> --slot S` — one slot's GossipSub rate per node (median
   home + median supernode by default), stacked by topic and by kind. Reads
   `parquet/bandwidth.parquet`, which `to_parquet.py` writes only when the run set
@@ -122,11 +125,17 @@ go generate ./pb     # after editing .proto files
   phase: ON by default, it splits the block into consensus block + execution payload
   (columns ride the payload; votes gate on the consensus block alone) and composes with
   every phase.
-- PQ (`pq:` block) is a mode on segregated decoupled consensus: XMSS-sized signed
+- PQ (`pq:` block) is a mode on decoupled consensus: XMSS-sized signed
   messages and STARK-proof FC aggregates proved after their deadline. `merge_mode`
   (no default) picks who merges them: per-round proof aggregators that gossip a merged
   aggregate (kind 13), or the proposer of slot n + `inclusion_delay_slots` into its
-  block (consensus-specs pq). Each node has one prover; every merge is traced.
+  block (consensus-specs pq). Either way, the block of slot n + `inclusion_delay_slots`
+  (no default) includes round n. Each node has one prover; every merge is traced.
+- Votes reach blocks through aggregates with real bits: an aggregator collects the
+  attestations it holds before its deadline (all votes, its own validators included); a
+  block includes the aggregate with the most bits per committee (legacy: slot n − 1; BLS FC:
+  round n − 1; PQ as above). Every inclusion is traced (`include`, `inclusions.parquet`).
+  FC attestations of finality slot f vote for the block of slot f·k − 1.
 
 The design/results markdowns (`*-spec.md`, `improvements.md`, `run.md`) were removed once
 their content was implemented or superseded; see the repo history.

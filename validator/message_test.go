@@ -19,13 +19,14 @@ func TestMessageSizesAndFiller(t *testing.T) {
 		lo, hi int
 		filler func([]byte) ([]byte, error)
 	}{
-		{"attestation", MakeAttestation(1, 0, 1, 1, 1), 230, 250, // SingleAttestation ~240 B
+		{"attestation", MakeAttestation(1, 0, 1, 1, 0, 1), 230, 250, // SingleAttestation ~240 B
 			func(b []byte) ([]byte, error) {
 				var m pb.Attestation
 				err := proto.Unmarshal(b, &m)
 				return m.Payload, err
 			}},
-		{"aggregate", MakeAggregate(1, 0, 0), 490, 520, // SignedAggregateAndProof ~505 B
+		// SignedAggregateAndProof ~505 B
+		{"aggregate", MakeAggregate(1, 0, 0, make([]byte, 64)), 490, 520,
 			func(b []byte) ([]byte, error) {
 				var m pb.Aggregate
 				err := proto.Unmarshal(b, &m)
@@ -45,7 +46,8 @@ func TestMessageSizesAndFiller(t *testing.T) {
 			}},
 		{"ac vote", MakeACVote(1, 1, 1, 1, ACVoteSize), ACVoteSize - 10, ACVoteSize + 10,
 			func(b []byte) ([]byte, error) { var m pb.ACVote; err := proto.Unmarshal(b, &m); return m.Payload, err }},
-		{"finality attestation", MakeFinalityAttestation(1, 0, 1, 1, FinalityAttestationSize),
+		{"finality attestation",
+			MakeFinalityAttestation(1, 0, 1, 1, 0, 0, 1, FinalityAttestationSize),
 			FinalityAttestationSize - 10, FinalityAttestationSize + 10,
 			func(b []byte) ([]byte, error) {
 				var m pb.FinalityAttestation
@@ -77,7 +79,7 @@ func TestVoteOriginSentinel(t *testing.T) {
 		block, prior Message
 		origin       func(t *testing.T, b []byte) uint32
 	}{
-		{"attestation", MakeAttestation(1, 0, 1, 2, 4), MakeAttestation(1, 0, 1, 2, -1),
+		{"attestation", MakeAttestation(1, 0, 1, 2, 0, 4), MakeAttestation(1, 0, 1, 2, 0, -1),
 			func(t *testing.T, b []byte) uint32 {
 				var m pb.Attestation
 				if err := proto.Unmarshal(b, &m); err != nil {
@@ -114,7 +116,7 @@ func TestVoteOriginSentinel(t *testing.T) {
 	}
 	// The predicate the runner branches on.
 	var att pb.Attestation
-	if err := proto.Unmarshal(MakeAttestation(1, 0, 1, 2, 4).Payload, &att); err != nil {
+	if err := proto.Unmarshal(MakeAttestation(1, 0, 1, 2, 0, 4).Payload, &att); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	if !VotedBlock(&att) {

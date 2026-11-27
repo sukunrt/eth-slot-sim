@@ -15,6 +15,7 @@ check_arrivals and only the per-event heavy lifting moves to SQL. Extend both pa
 together, and extend the equivalence test with them.
 """
 
+import base64
 import json
 from pathlib import Path
 
@@ -206,7 +207,7 @@ def _arr_count(con, kind: int) -> int:
 
 def _voted_fraction(con, kind: int) -> float:
     n, v = con.execute(
-        f"SELECT count(*), coalesce(sum(CASE WHEN voted_block THEN 1 ELSE 0 END), 0) "
+        f"SELECT count(*), coalesce(sum(CASE WHEN voted_origin >= 0 THEN 1 ELSE 0 END), 0) "
         f"FROM publishes WHERE kind = {kind}"
     ).fetchone()
     return v / n if n else 0.0
@@ -365,7 +366,7 @@ def _ac_votes(
         con,
         f"SELECT count(*) FROM sched_k{kind} s JOIN publishes p ON p.kind = {kind} "
         f"AND p.slot = s.slot AND p.attester = s.val AND p.origin = s.origin "
-        f"AND p.voted_block",
+        f"AND p.voted_origin >= 0",
     )
     fraction = n_voted / len(voters) if voters else 0.0
     con.execute(
@@ -502,6 +503,39 @@ def _coverage_at_deadline(con, schedule_data: dict) -> dict[tuple[int, int], flo
         GROUP BY v.slot, v.committee"""
     ).fetchall()
     return {(s, c): covered / total for s, c, total, covered in rows}
+
+
+def _inclusion(con, parquet_dir: Path, schedule_data: dict) -> dict | None:
+    """The inputs of check_arrivals.inclusion_report, read from the parquet tables."""
+    votes = {
+        (k, s, sub, a): vo for k, s, sub, a, vo in con.execute(
+            "SELECT kind, slot, subnet, attester, voted_origin FROM publishes "
+            f"WHERE kind IN ({ca.ATTEST_KIND}, {ca.FINALITY_ATTESTATION_KIND})"
+        ).fetchall()
+    }
+    bits = {
+        (k, s, sub, a): base64.b64decode(b) for k, s, sub, a, b in con.execute(
+            "SELECT kind, slot, subnet, attester, bits FROM publishes "
+            f"WHERE kind IN ({ca.AGGREGATE_KIND}, {ca.FINALITY_AGGREGATE_KIND}) "
+            "AND bits IS NOT NULL"
+        ).fetchall()
+    }
+    inclusions = []
+    path = parquet_dir / "inclusions.parquet"
+    if path.exists():
+        inclusions = con.execute(
+            "SELECT slot, kind, agg_slot, subnet, attester FROM read_parquet(?)", [str(path)]
+        ).fetchall()
+    if not bits and not inclusions:
+        return None
+    merge_inputs = {}
+    path = parquet_dir / "merges.parquet"
+    if path.exists():
+        for rnd, nd, inputs in con.execute(
+            "SELECT slot, node, inputs FROM read_parquet(?)", [str(path)]
+        ).fetchall():
+            merge_inputs[(rnd, nd)] = [(c, a) for c, a in inputs or []]
+    return ca.inclusion_report(schedule_data, votes, bits, inclusions, merge_inputs)
 
 
 def build_report(run_dir: Path, parquet_dir: Path) -> dict:
@@ -679,6 +713,11 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
         ).fetchall()
     if merges or mode:
         report["merges"] = ca.merge_report(merges, mode)
+
+    if schedule_path.exists():
+        inclusion = _inclusion(con, parquet_dir, json.loads(schedule_path.read_text()))
+        if inclusion is not None:
+            report["inclusion"] = inclusion
 
     proposers = ca.load_proposers(run_dir)
     supernodes = ca.load_supernodes(run_dir)

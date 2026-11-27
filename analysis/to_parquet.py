@@ -5,9 +5,14 @@ schema). Re-parsing tens of GB of JSON on every analysis pass is the bottleneck,
 converts a run dir ONCE into <run-dir>/parquet/:
 
   arrivals.parquet   node, kind, slot, subnet, attester, origin, t_ns
-  publishes.parquet  kind, slot, subnet, attester, origin, voted_block, t_ns
-  merges.parquet     node, slot, committees, total, round_start_ns, start_ns, end_ns, due_ns —
-                     one row per pq merge (slot = the round); empty without pq
+  publishes.parquet  kind, slot, subnet, attester, origin, voted_origin, t_ns, bits — voted_origin
+                     is the voted block's origin, -1 for the prior head or a kind without a
+                     vote; bits is an aggregate's aggregation bits (base64), NULL otherwise
+  merges.parquet     node, slot, committees, total, round_start_ns, start_ns, end_ns, due_ns,
+                     inputs — one row per pq merge (slot = the round; inputs the merged
+                     [committee, aggregator] pairs); empty without pq
+  inclusions.parquet node, slot, kind, agg_slot, subnet, attester, origin — one row per aggregate
+                     a block includes: the block's proposer and slot, the aggregate's identity
   meta.json          {"nodes": [...]} — every host dir, so a node that received NOTHING
                      still counts in coverage checks (it appears in no parquet row)
   bandwidth.parquet  node, t_ns, interval_ms, topic, event, kind, bytes — only when
@@ -32,13 +37,14 @@ from pathlib import Path
 
 import duckdb
 
-# Every field either event carries; absent fields read as NULL (e.g. voted_block on
+# Every field either event carries; absent fields read as NULL (e.g. voted_origin on
 # arrivals). slog's own time/level fields are simply not extracted.
 _COLUMNS = (
     "{msg: 'VARCHAR', node: 'BIGINT', kind: 'BIGINT', slot: 'BIGINT', subnet: 'BIGINT', "
-    "attester: 'BIGINT', origin: 'BIGINT', voted_block: 'BOOLEAN', t_ns: 'BIGINT', "
+    "attester: 'BIGINT', origin: 'BIGINT', voted_origin: 'BIGINT', t_ns: 'BIGINT', "
     "committees: 'BIGINT', total: 'BIGINT', round_start_ns: 'BIGINT', start_ns: 'BIGINT', "
-    "end_ns: 'BIGINT', due_ns: 'BIGINT'}"
+    "end_ns: 'BIGINT', due_ns: 'BIGINT', agg_slot: 'BIGINT', bits: 'VARCHAR', "
+    "inputs: 'BIGINT[][]'}"
 )
 
 # go-gossipsub-trace's per-kind byte fields (<kind>_bytes); a topic line carries only the
@@ -73,7 +79,7 @@ def convert(run_dir: Path, force: bool = False) -> Path:
     out_dir = run_dir / "parquet"
     outputs = [
         out_dir / "arrivals.parquet", out_dir / "publishes.parquet", out_dir / "merges.parquet",
-        out_dir / "meta.json",
+        out_dir / "inclusions.parquet", out_dir / "meta.json",
     ]
     events = force or not all(p.exists() for p in outputs)
     bandwidth = out_dir / "bandwidth.parquet"
@@ -113,18 +119,26 @@ def _convert_events(con: duckdb.DuckDBPyConnection, glob: str, out_dir: Path) ->
     )
     con.execute(
         f"""COPY (SELECT kind, slot, subnet, attester, origin,
-                         coalesce(voted_block, false) AS voted_block, t_ns
+                         voted_origin, t_ns, bits
                   FROM {src}
                   WHERE msg = 'publish' AND t_ns IS NOT NULL
                   ORDER BY kind, slot, subnet, attester)
             TO '{out_dir / "publishes.parquet"}' (FORMAT parquet, COMPRESSION zstd)"""
     )
     con.execute(
-        f"""COPY (SELECT node, slot, committees, total, round_start_ns, start_ns, end_ns, due_ns
+        f"""COPY (SELECT node, slot, committees, total, round_start_ns, start_ns, end_ns, due_ns,
+                         inputs
                   FROM {src}
                   WHERE msg = 'merge' AND end_ns IS NOT NULL
                   ORDER BY slot, node)
             TO '{out_dir / "merges.parquet"}' (FORMAT parquet, COMPRESSION zstd)"""
+    )
+    con.execute(
+        f"""COPY (SELECT node, slot, kind, agg_slot, subnet, attester, origin
+                  FROM {src}
+                  WHERE msg = 'include' AND agg_slot IS NOT NULL
+                  ORDER BY slot, kind, agg_slot, subnet, attester)
+            TO '{out_dir / "inclusions.parquet"}' (FORMAT parquet, COMPRESSION zstd)"""
     )
 
 

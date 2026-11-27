@@ -138,9 +138,11 @@ func TestRunSimnetPassesTheThreeRunPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"topology": filepath.Join(dir, "topology.json"),
-		"schedule": filepath.Join(dir, "schedule.json"),
-		"csv":      filepath.Join(dir, "simnet_arrivals.csv"),
+		"topology":   filepath.Join(dir, "topology.json"),
+		"schedule":   filepath.Join(dir, "schedule.json"),
+		"csv":        filepath.Join(dir, "simnet_arrivals.csv"),
+		"publishes":  filepath.Join(dir, "simnet_publishes.csv"),
+		"inclusions": filepath.Join(dir, "simnet_inclusions.csv"),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("params = %v, want %v", got, want)

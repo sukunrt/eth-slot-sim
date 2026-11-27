@@ -27,35 +27,11 @@ func TestAttestDutiesCarryPosition(t *testing.T) {
 	}
 }
 
-// The finality rank: position(val) = rank of val among the ascending validators of its subnet
-// cell; cell sizes equal the carried ValidatorsPerSubnet.
-func TestFinalityRankBase(t *testing.T) {
-	a := &Assignment{
-		Params:              Params{N: 3, V: 6},
-		FinalitySubnetOf:    []int{1, 0, 0, 1, 0, 1}, // subnet0: {1,2,4}, subnet1: {0,3,5}
-		ValidatorsPerSubnet: []int{3, 3},
-	}
-	wantPos := []int{0, 0, 1, 1, 2, 2} // val → rank within its subnet cell
-	for val, want := range wantPos {
-		if got := a.FinalityPosition(val); got != want {
-			t.Fatalf("FinalityPosition(%d) = %d, want %d", val, got, want)
-		}
-	}
-	for s := range 2 {
-		if got := a.FinalityCellSize(s, 0); got != a.ValidatorsPerSubnet[s] {
-			t.Fatalf("FinalityCellSize(%d, 0) = %d, want %d", s, got, a.ValidatorsPerSubnet[s])
-		}
-	}
-	if got := a.FinalityPosition(99); got != -1 {
-		t.Fatalf("FinalityPosition(99) = %d, want -1", got)
-	}
-}
-
-// Under segregation the cell is (subnet, round): position(val) = rank of val among the
+// The cell is (subnet, round): position(val) = rank of val among the
 // ascending validators with its (FinalitySubnetOf, FinalityRoundOf) pair; the group key
 // selects the round as group % k. Cell sizes equal the carried ValidatorsPerRoundSubnet
 // counts; per-subnet sums equal ValidatorsPerSubnet; the grand total is V.
-func TestFinalityRankSegregated(t *testing.T) {
+func TestFinalityRank(t *testing.T) {
 	a := &Assignment{
 		Params:                   Params{N: 3, V: 6, AcSlotsPerFinalitySlot: 2},
 		FinalitySubnetOf:         []int{1, 0, 0, 1, 0, 1},

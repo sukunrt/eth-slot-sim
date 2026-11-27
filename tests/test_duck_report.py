@@ -16,7 +16,7 @@ MS = 1_000_000  # ns per ms
 def _pub(kind, slot, subnet, attester, origin, t_ms, voted=False):
     return json.dumps(
         {"msg": "publish", "kind": kind, "slot": slot, "subnet": subnet, "attester": attester,
-         "origin": origin, "voted_block": voted, "t_ns": t_ms * MS}
+         "origin": origin, "voted_origin": 0 if voted else -1, "t_ns": t_ms * MS}
     )
 
 
@@ -372,3 +372,96 @@ def test_equivalence_fc_committees(tmp_path, capsys):
     assert kinds["finality_attestations"]["missing"] == 0
     assert kinds["finality_attestations"]["coverage_at_deadline"] == {"0": {"0": 1.0, "1": 0.5}}
     assert kinds["finality_aggregates"]["missing"] == 0
+
+
+def _fc_vote(slot, val, voted_origin, t_ms):
+    return json.dumps(
+        {"msg": "publish", "kind": 8, "slot": slot, "subnet": 0, "attester": val, "origin": val,
+         "voted_origin": voted_origin, "t_ns": t_ms * MS}
+    )
+
+
+def _fc_agg(slot, committee, aggregator, bits, t_ms):
+    return json.dumps(
+        {"msg": "publish", "kind": 9, "slot": slot, "subnet": committee, "attester": aggregator,
+         "origin": -1, "voted_origin": -1, "t_ns": t_ms * MS, "bits": bits}
+    )
+
+
+def _include(node, slot, kind, agg_slot, subnet, attester):
+    return json.dumps(
+        {"msg": "include", "node": node, "slot": slot, "kind": kind, "agg_slot": agg_slot,
+         "subnet": subnet, "attester": attester, "origin": -1}
+    )
+
+
+def _inclusion_schedule(pq=None):
+    """n=4, k=1, one subnet, X = 2, three slots: committee 0 = vals 0, 2 (bits 0, 1), committee
+    1 = vals 1, 3 (bits 0, 1)."""
+    aggs = [[{"node": 1, "val": 1, "subnet": 0, "position": 0},
+             {"node": 3, "val": 3, "subnet": 0, "position": 1}],
+            [{"node": 2, "val": 2, "subnet": 0, "position": 0}]]
+    sched = {
+        "params": {"n": 4, "v": 4, "ac_slots_per_finality_slot": 1, "num_slots": 3,
+                   "fc_committees_per_subnet_per_slot": 2},
+        "subnet_subscribers": [],
+        "finality_subscribers": [[0, 1, 2, 3]],
+        "finality_subnet_of": [0, 0, 0, 0],
+        "finality_round_of": [0, 0, 0, 0],
+        "validator_counts": [1, 1, 1, 1],
+        "slots": [
+            {"slot": s, "proposer": 0, "committees": [], "subnet_of": [],
+             "finality_attestation_buckets": [[0, 1, 0, 1]], "finality_aggregators": aggs}
+            for s in range(3)
+        ],
+    }
+    if pq is not None:
+        sched["run"] = {"pq": pq}
+    return sched
+
+
+def test_equivalence_inclusion(tmp_path, capsys):
+    """Slot 0: val 3 is in no aggregate; block 1 includes both committees. Slot 1 votes slot 0's
+    block (origin 0); block 2 includes host 3's full committee-0 aggregate, not host 1's. Slot 2's
+    block would be slot 3: not covered."""
+    lines = [
+        *[_fc_vote(0, v, -1, 1000) for v in range(4)],
+        _fc_agg(0, 0, 1, "Aw==", 9000),  # vals 0, 2
+        _fc_agg(0, 1, 2, "AQ==", 9000),  # val 1
+        _include(0, 1, 9, 0, 0, 1),
+        _include(0, 1, 9, 0, 1, 2),
+        *[_fc_vote(1, v, 0, 13_000) for v in range(4)],
+        _fc_agg(1, 0, 1, "AQ==", 21_000),
+        _fc_agg(1, 0, 3, "Aw==", 21_000),
+        _fc_agg(1, 1, 2, "Aw==", 21_000),
+        _include(0, 2, 9, 1, 0, 3),
+        _include(0, 2, 9, 1, 1, 2),
+        *[_fc_vote(2, v, 0, 25_000) for v in range(4)],
+    ]
+    run = _write_run(tmp_path, 4, lines, schedule=_inclusion_schedule(), supernodes={0})
+    raw = _assert_equivalent(run, capsys)
+    fc = raw["inclusion"]["finality_attestations"]
+    assert fc["delay"] == 1 and fc["not_covered"] == [2]
+    assert [(r["slot"], r["block"], r["published"], r["aggregated"], r["included"],
+             r["included_voted_block"]) for r in fc["slots"]] == [(0, 1, 4, 3, 3, 0),
+                                                                    (1, 2, 4, 4, 4, 4)]
+    assert (fc["published"], fc["aggregated"], fc["included"]) == (8, 7, 7)
+
+
+def test_equivalence_inclusion_merged(tmp_path, capsys):
+    """pq proof_aggregators, d = 1: block 1 includes node 2's merged aggregate of round 0, which
+    merged host 1's committee-0 aggregate (vals 0, 2) and host 2's committee-1 one (val 1)."""
+    lines = [
+        *[_fc_vote(0, v, -1, 1000) for v in range(4)],
+        _fc_agg(0, 0, 1, "Aw==", 9000),
+        _fc_agg(0, 1, 2, "AQ==", 9000),
+        json.dumps({"msg": "merge", "node": 2, "slot": 0, "committees": 2, "total": 2,
+                    "round_start_ns": 0, "start_ns": 9500 * MS, "end_ns": 9700 * MS,
+                    "due_ns": 0, "inputs": [[0, 1], [1, 2]]}),
+        _include(0, 1, 13, 0, -1, 2),
+    ]
+    pq = {"enabled": True, "merge_mode": "proof_aggregators", "inclusion_delay_slots": 1}
+    run = _write_run(tmp_path, 4, lines, schedule=_inclusion_schedule(pq), supernodes={0})
+    raw = _assert_equivalent(run, capsys)
+    fc = raw["inclusion"]["finality_attestations"]
+    assert [(r["slot"], r["aggregated"], r["included"]) for r in fc["slots"]] == [(0, 3, 3)]

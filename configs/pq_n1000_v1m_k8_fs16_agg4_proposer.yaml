@@ -1053,12 +1053,12 @@ decoupled_consensus:
   ac_slots_per_finality_slot: 8
   fs_subnets: 16
   finality_attestation_aggregators: 4
-  validator_segregation: true
   fc_attestation_offset_ms: 0
   round_aggregation_fraction: 75
 pq:
   enabled: true
   merge_mode: proposer
+  inclusion_delay_slots: 2
 epbs:
   enabled: true
   consensus_block_size: 6500

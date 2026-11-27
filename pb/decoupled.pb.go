@@ -103,20 +103,23 @@ func (x *ACVote) GetPayload() []byte {
 	return nil
 }
 
-// FinalityAttestation is the finality-chain attestation (~226 B), one per validator a node hosts,
-// published on the node's stable finality subnet at a fixed offset into the finality slot. It is
-// dissemination-only this cut (no fork-choice outcome measured): un-gated by data availability and
-// not block-coupled, so it carries no voted_origin. val is the identity (one vote per validator); a
-// node hosting m selected validators publishes m attestations (k-multiplicity, like standard
-// attestations). Under validator segregation finality_slot carries the AC SLOT instead (round = s %
-// k and fslot = s / k are derivable) — a doc-level reinterpretation, no wire change.
+// FinalityAttestation is the finality-chain attestation (~226 B), one per round validator a node
+// hosts, published on the validator's finality subnet at a fixed offset into its AC slot. slot is
+// the AC slot (round = slot % k, finality slot f = slot / k). It is un-gated by data
+// availability. Every attestation of finality slot f votes for the block of slot f·k − 1:
+// voted_origin is that block's origin, or a sentinel (max uint32) when f = 0 or the node did
+// not receive it. val is the identity (one vote per validator); a node hosting m selected
+// validators publishes m attestations (k-multiplicity, like standard attestations).
 type FinalityAttestation struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	FinalitySlot  uint32                 `protobuf:"varint,1,opt,name=finality_slot,json=finalitySlot,proto3" json:"finality_slot,omitempty"`
-	Subnet        uint32                 `protobuf:"varint,2,opt,name=subnet,proto3" json:"subnet,omitempty"`  // this node's stable finality subnet, 0 .. fs_subnets-1
-	Val           uint32                 `protobuf:"varint,3,opt,name=val,proto3" json:"val,omitempty"`        // global validator index — the identity (one per validator)
-	Origin        uint32                 `protobuf:"varint,4,opt,name=origin,proto3" json:"origin,omitempty"`  // publishing member node (gossip origin; for the loopback skip)
-	Payload       []byte                 `protobuf:"bytes,5,opt,name=payload,proto3" json:"payload,omitempty"` // random filler so the marshaled message ≈ 226 B
+	Slot          uint32                 `protobuf:"varint,1,opt,name=slot,proto3" json:"slot,omitempty"`
+	Subnet        uint32                 `protobuf:"varint,2,opt,name=subnet,proto3" json:"subnet,omitempty"`       // the validator's finality subnet, 0 .. fs_subnets-1
+	Val           uint32                 `protobuf:"varint,3,opt,name=val,proto3" json:"val,omitempty"`             // global validator index — the identity (one per validator)
+	Origin        uint32                 `protobuf:"varint,4,opt,name=origin,proto3" json:"origin,omitempty"`       // publishing node (gossip origin; for the loopback skip)
+	Payload       []byte                 `protobuf:"bytes,5,opt,name=payload,proto3" json:"payload,omitempty"`      // random filler so the marshaled message ≈ 226 B
+	Committee     uint32                 `protobuf:"varint,6,opt,name=committee,proto3" json:"committee,omitempty"` // FC committee c (subnet c % S), the subnet with one per subnet
+	Position      uint32                 `protobuf:"varint,7,opt,name=position,proto3" json:"position,omitempty"`   // the validator's bit in its committee's aggregate
+	VotedOrigin   uint32                 `protobuf:"varint,8,opt,name=voted_origin,json=votedOrigin,proto3" json:"voted_origin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -151,9 +154,9 @@ func (*FinalityAttestation) Descriptor() ([]byte, []int) {
 	return file_decoupled_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *FinalityAttestation) GetFinalitySlot() uint32 {
+func (x *FinalityAttestation) GetSlot() uint32 {
 	if x != nil {
-		return x.FinalitySlot
+		return x.Slot
 	}
 	return 0
 }
@@ -186,20 +189,41 @@ func (x *FinalityAttestation) GetPayload() []byte {
 	return nil
 }
 
+func (x *FinalityAttestation) GetCommittee() uint32 {
+	if x != nil {
+		return x.Committee
+	}
+	return 0
+}
+
+func (x *FinalityAttestation) GetPosition() uint32 {
+	if x != nil {
+		return x.Position
+	}
+	return 0
+}
+
+func (x *FinalityAttestation) GetVotedOrigin() uint32 {
+	if x != nil {
+		return x.VotedOrigin
+	}
+	return 0
+}
+
 // FinalityAggregate is the finality-chain aggregate, published on the single global
-// finality_aggregate_and_proof topic at the aggregation deadline. Each subnet has
-// finality_attestation_aggregators aggregators per finality slot; every aggregator publishes one
-// distinct aggregate. Its size scales with the subnet's attesting population: base 328 B + a
-// ceil(validators_per_subnet/8) aggregation bitfield. origin carries the aggregator node, which
-// both makes the aggregate distinct (so gossipsub does not dedup them) and is the gossip origin for
-// the loopback skip. Under validator segregation finality_slot carries the AC SLOT (per-round
-// aggregates, drawn every slot, bitfield sized to the (round, subnet) cell) — no wire change.
+// finality_aggregate_and_proof topic at the aggregation deadline. Each committee has
+// finality_attestation_aggregators aggregators per round (AC slot); every aggregator publishes one
+// distinct aggregate. Its size scales with the committee's attesting population: base 328 B + a
+// ceil(n/8) aggregation bitfield. origin carries the aggregator node, which both makes the
+// aggregate distinct (so gossipsub does not dedup them) and is the gossip origin for the loopback
+// skip.
 type FinalityAggregate struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	FinalitySlot  uint32                 `protobuf:"varint,1,opt,name=finality_slot,json=finalitySlot,proto3" json:"finality_slot,omitempty"`
-	Subnet        uint32                 `protobuf:"varint,2,opt,name=subnet,proto3" json:"subnet,omitempty"`  // subcommittee (for distinctness; the topic is global)
+	Slot          uint32                 `protobuf:"varint,1,opt,name=slot,proto3" json:"slot,omitempty"`      // the AC slot (round)
+	Subnet        uint32                 `protobuf:"varint,2,opt,name=subnet,proto3" json:"subnet,omitempty"`  // committee (for distinctness; the topic is global)
 	Origin        uint32                 `protobuf:"varint,3,opt,name=origin,proto3" json:"origin,omitempty"`  // aggregator node (its key makes the aggregate distinct; gossip origin)
 	Payload       []byte                 `protobuf:"bytes,4,opt,name=payload,proto3" json:"payload,omitempty"` // random filler sized to base + the scaled aggregation bitfield
+	Bits          []byte                 `protobuf:"bytes,5,opt,name=bits,proto3" json:"bits,omitempty"`       // aggregation bits, one per committee position (SSZ bit order)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -234,9 +258,9 @@ func (*FinalityAggregate) Descriptor() ([]byte, []int) {
 	return file_decoupled_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *FinalityAggregate) GetFinalitySlot() uint32 {
+func (x *FinalityAggregate) GetSlot() uint32 {
 	if x != nil {
-		return x.FinalitySlot
+		return x.Slot
 	}
 	return 0
 }
@@ -262,16 +286,24 @@ func (x *FinalityAggregate) GetPayload() []byte {
 	return nil
 }
 
+func (x *FinalityAggregate) GetBits() []byte {
+	if x != nil {
+		return x.Bits
+	}
+	return nil
+}
+
 // MergedAggregate is one proof aggregator's merge of up to merge_fan_in finality aggregates of
 // different committees (PQ only), published on the global merged_aggregate topic. A proof
 // aggregator publishes one per round, so origin is the identity. slot is the round key (the AC
-// slot).
+// slot). bits[i] is the aggregation bits of committees[i] (consensus-specs pq).
 type MergedAggregate struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Slot          uint32                 `protobuf:"varint,1,opt,name=slot,proto3" json:"slot,omitempty"`
 	Origin        uint32                 `protobuf:"varint,2,opt,name=origin,proto3" json:"origin,omitempty"`                // proof aggregator node (identity; gossip origin)
 	Committees    []uint32               `protobuf:"varint,3,rep,packed,name=committees,proto3" json:"committees,omitempty"` // the merged finality committees
 	Payload       []byte                 `protobuf:"bytes,4,opt,name=payload,proto3" json:"payload,omitempty"`               // filler sized to the proof + one claim per merged aggregate
+	Bits          [][]byte               `protobuf:"bytes,5,rep,name=bits,proto3" json:"bits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -334,6 +366,13 @@ func (x *MergedAggregate) GetPayload() []byte {
 	return nil
 }
 
+func (x *MergedAggregate) GetBits() [][]byte {
+	if x != nil {
+		return x.Bits
+	}
+	return nil
+}
+
 var File_decoupled_proto protoreflect.FileDescriptor
 
 const file_decoupled_proto_rawDesc = "" +
@@ -344,25 +383,30 @@ const file_decoupled_proto_rawDesc = "" +
 	"\x03val\x18\x02 \x01(\rR\x03val\x12\x16\n" +
 	"\x06origin\x18\x03 \x01(\rR\x06origin\x12!\n" +
 	"\fvoted_origin\x18\x04 \x01(\rR\vvotedOrigin\x12\x18\n" +
-	"\apayload\x18\x05 \x01(\fR\apayload\"\x96\x01\n" +
-	"\x13FinalityAttestation\x12#\n" +
-	"\rfinality_slot\x18\x01 \x01(\rR\ffinalitySlot\x12\x16\n" +
+	"\apayload\x18\x05 \x01(\fR\apayload\"\xe2\x01\n" +
+	"\x13FinalityAttestation\x12\x12\n" +
+	"\x04slot\x18\x01 \x01(\rR\x04slot\x12\x16\n" +
 	"\x06subnet\x18\x02 \x01(\rR\x06subnet\x12\x10\n" +
 	"\x03val\x18\x03 \x01(\rR\x03val\x12\x16\n" +
 	"\x06origin\x18\x04 \x01(\rR\x06origin\x12\x18\n" +
-	"\apayload\x18\x05 \x01(\fR\apayload\"\x82\x01\n" +
-	"\x11FinalityAggregate\x12#\n" +
-	"\rfinality_slot\x18\x01 \x01(\rR\ffinalitySlot\x12\x16\n" +
+	"\apayload\x18\x05 \x01(\fR\apayload\x12\x1c\n" +
+	"\tcommittee\x18\x06 \x01(\rR\tcommittee\x12\x1a\n" +
+	"\bposition\x18\a \x01(\rR\bposition\x12!\n" +
+	"\fvoted_origin\x18\b \x01(\rR\vvotedOrigin\"\x85\x01\n" +
+	"\x11FinalityAggregate\x12\x12\n" +
+	"\x04slot\x18\x01 \x01(\rR\x04slot\x12\x16\n" +
 	"\x06subnet\x18\x02 \x01(\rR\x06subnet\x12\x16\n" +
 	"\x06origin\x18\x03 \x01(\rR\x06origin\x12\x18\n" +
-	"\apayload\x18\x04 \x01(\fR\apayload\"w\n" +
+	"\apayload\x18\x04 \x01(\fR\apayload\x12\x12\n" +
+	"\x04bits\x18\x05 \x01(\fR\x04bits\"\x8b\x01\n" +
 	"\x0fMergedAggregate\x12\x12\n" +
 	"\x04slot\x18\x01 \x01(\rR\x04slot\x12\x16\n" +
 	"\x06origin\x18\x02 \x01(\rR\x06origin\x12\x1e\n" +
 	"\n" +
 	"committees\x18\x03 \x03(\rR\n" +
 	"committees\x12\x18\n" +
-	"\apayload\x18\x04 \x01(\fR\apayloadB\x1fZ\x1dgithub.com/ethp2p/slot-sim/pbb\x06proto3"
+	"\apayload\x18\x04 \x01(\fR\apayload\x12\x12\n" +
+	"\x04bits\x18\x05 \x03(\fR\x04bitsB\x1fZ\x1dgithub.com/ethp2p/slot-sim/pbb\x06proto3"
 
 var (
 	file_decoupled_proto_rawDescOnce sync.Once

@@ -8,10 +8,13 @@ option go_package = "github.com/ethp2p/slot-sim/pb";
 // beacon_aggregate_and_proof topic at the aggregate deadline. Each committee has ~16
 // aggregators; every aggregator publishes exactly one aggregate. The aggregates are distinct
 // because each is signed by its aggregator — origin carries the aggregator node, which both
-// makes the message distinct (no dedup) and is the gossip origin for the loopback skip.
+// makes the message distinct (no dedup) and is the gossip origin for the loopback skip. bits
+// holds one bit per committee seat (SSZ order: seat i is bit i % 8 of byte i / 8): the seats
+// whose attestation the aggregator held at its deadline.
 message Aggregate {
   uint32 slot    = 1;
   uint32 subnet  = 2; // committee → subnet
   uint32 origin  = 3; // aggregator node (its key makes the aggregate distinct; gossip origin)
   bytes  payload = 4; // random filler so the marshaled message hits ~505 B
+  bytes  bits    = 5; // aggregation bits
 }

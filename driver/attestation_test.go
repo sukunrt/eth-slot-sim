@@ -24,13 +24,15 @@ type timeTracer struct {
 	arrs []metrics.MsgID
 }
 
-func (t *timeTracer) OnPublish(id metrics.MsgID, voted bool, at time.Time) {
+func (t *timeTracer) OnPublish(p metrics.Publish) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.pubs = append(t.pubs, pubEntry{id, voted, at})
+	t.pubs = append(t.pubs, pubEntry{p.ID, p.VotedOrigin >= 0, p.At})
 }
 
 func (t *timeTracer) OnMerge(metrics.Merge) {}
+
+func (t *timeTracer) OnInclude(metrics.Inclusion) {}
 
 func (t *timeTracer) OnReceive(_ int, id metrics.MsgID, _ time.Time) {
 	t.mu.Lock()

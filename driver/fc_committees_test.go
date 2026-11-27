@@ -1,6 +1,7 @@
 package driver_test
 
 import (
+	"bytes"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -111,7 +112,7 @@ func TestFCCommitteesTiming(t *testing.T) {
 		clock := &pubClock{Recorder: metrics.NewRecorder(),
 			at: map[metrics.MsgID]time.Time{}}
 		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2,
-			FCAttestationOffset: 5 * time.Second, ValidatorSegregation: true,
+			FCAttestationOffset:      5 * time.Second,
 			RoundAggregationFraction: 75, FCCommittees: 2}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, clock, 4, dc)
 
@@ -119,7 +120,7 @@ func TestFCCommitteesTiming(t *testing.T) {
 		wireLen := map[aggKey]int{}
 		orig := s.nodes[4].OnReceive
 		s.nodes[4].OnReceive = func(r node.Received) {
-			if fa, ok := r.Obj.(*pb.FinalityAggregate); ok && fa.FinalitySlot == 2 {
+			if fa, ok := r.Obj.(*pb.FinalityAggregate); ok && fa.Slot == 2 {
 				b, err := proto.Marshal(fa)
 				if err != nil {
 					t.Errorf("marshal received aggregate: %v", err)
@@ -148,7 +149,7 @@ func TestFCCommitteesTiming(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		for c, v := range aggVals {
-			want := len(validator.MakeFinalityAggregate(2, c, v%8, 2, 0).Payload)
+			want := len(validator.MakeFinalityAggregate(2, c, v%8, 2, 0, []byte{0}).Payload)
 			if got := wireLen[aggKey{c, v % 8}]; got != want {
 				t.Fatalf("committee %d aggregate wire size = %d, want %d (2 members)",
 					c, got, want)
@@ -200,5 +201,53 @@ func TestFCCommitteesFromSchedule(t *testing.T) {
 			assertRoundAggregateCoverage(t, a, clock.Recorder, slot)
 			assertFCCommitteeCoverage(t, a, clock.Recorder, slot, due)
 		}
+		assertFCVotes(t, a, clock.Recorder)
+		assertFullFCAggregates(t, a, clock.Recorder)
 	})
+}
+
+// assertFCVotes: every FC attestation of finality slot f votes for the block of slot f·k − 1 (its
+// proposer), and finality slot 0 votes the sentinel; every block arrives in time here.
+func assertFCVotes(t *testing.T, a *schedule.Assignment, rec *metrics.Recorder) {
+	t.Helper()
+	k := a.Params.AcSlotsPerFinalitySlot
+	n := 0
+	for _, ar := range rec.Arrivals() {
+		if ar.ID.Kind != node.KindFinalityAttestation {
+			continue
+		}
+		n++
+		want := -1
+		if f := ar.ID.Slot / k; f > 0 {
+			want = a.Slots[f*k-1].Proposer
+		}
+		if ar.VotedOrigin != want {
+			t.Fatalf("FC attestation %+v votes %d, want %d", ar.ID, ar.VotedOrigin, want)
+		}
+	}
+	if n == 0 {
+		t.Fatal("no FC attestation arrivals")
+	}
+}
+
+// assertFullFCAggregates: every attestation reaches its aggregators in time here, so every FC
+// aggregate sets each bit of its committee, and no bit past it.
+func assertFullFCAggregates(t *testing.T, a *schedule.Assignment, rec *metrics.Recorder) {
+	t.Helper()
+	sizes := a.Node(0).FinalityCommitteeSizes
+	for n, sp := range a.Slots {
+		for c, refs := range sp.FinalityAggregators {
+			want := make([]byte, (sizes[n][c]+7)/8)
+			for i := range sizes[n][c] {
+				want[i/8] |= 1 << (i % 8)
+			}
+			for _, host := range aggHostNodes(refs) {
+				got := rec.Bits(metrics.FinalityAggregateID(n, c, host))
+				if !bytes.Equal(got, want) {
+					t.Fatalf("round %d committee %d aggregator %d bits = %08b, want %08b",
+						n, c, host, got, want)
+				}
+			}
+		}
+	}
 }

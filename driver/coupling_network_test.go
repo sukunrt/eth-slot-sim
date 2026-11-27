@@ -29,7 +29,7 @@ func TestCouplingForcedFlip(t *testing.T) {
 		voted := map[int]bool{}
 		for _, ar := range rec.Arrivals() {
 			if ar.ID.Kind == node.KindAttestation {
-				voted[ar.ID.Attester] = ar.VotedBlock
+				voted[ar.ID.Attester] = ar.VotedBlock()
 			}
 		}
 		if voted[1] {

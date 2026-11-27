@@ -15,4 +15,5 @@ message Attestation {
   uint32 origin       = 4; // publishing node number (gossip origin; for the loopback skip)
   uint32 voted_origin = 5; // voted block's origin, or a sentinel (max uint32) for prior head
   bytes  payload      = 6; // random filler so the marshaled message hits ~240 B
+  uint32 position     = 7; // committee seat: the validator's bit in the committee's aggregate
 }

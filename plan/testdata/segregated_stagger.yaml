@@ -6,7 +6,6 @@ decoupled_consensus:
   ac_slots_per_finality_slot: 4
   fs_subnets: 6
   finality_attestation_aggregators: 3
-  validator_segregation: true
   fc_attestation_stagger: true
 epbs: {enabled: false}
 num_slots: 6

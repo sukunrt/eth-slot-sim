@@ -36,7 +36,8 @@ func staggerRun() schedule.DecoupledConsensusConfig {
 
 func pqRun() schedule.PQConfig {
 	return schedule.PQConfig{Enabled: true, SignatureSize: 2404, ProofSize: 300_000,
-		MergeMode: "proof_aggregators", XMSSVerifyMs: 0.5, AggregateVerifyMs: 6, MergedVerifyMs: 9}
+		MergeMode: "proof_aggregators", InclusionDelaySlots: 2, XMSSVerifyMs: 0.5,
+		AggregateVerifyMs: 6, MergedVerifyMs: 9}
 }
 
 // committeesPlan makes decoupledPlan an FC-committees plan: X = 2 over its one subnet.
@@ -75,7 +76,7 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 		}},
 		{"decoupled without a plan", "no finality chain", func(a *schedule.Assignment) {
 			a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
-				FCAttestationOffsetMs: 100, FinalitySlotAggregationFraction: 50}
+				FCAttestationOffsetMs: 100, RoundAggregationFraction: 50}
 			a.FinalitySubscribers, a.FinalitySubnetOf = nil, nil
 		}},
 		{"epbs without a block size", "consensus_block_size", func(a *schedule.Assignment) {
@@ -88,10 +89,6 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 		{"draw without the stagger", "finality_attestation_buckets", func(a *schedule.Assignment) {
 			a.Run.DecoupledConsensus.Enabled = true
 			a.Run.DecoupledConsensus.RoundAggregationFraction = 75
-		}},
-		{"stagger on a base plan", "segregated", func(a *schedule.Assignment) {
-			a.Run.DecoupledConsensus = staggerRun()
-			a.FinalityRoundOf = nil
 		}},
 		{"stagger without a step", "step_ms", func(a *schedule.Assignment) {
 			a.Run.DecoupledConsensus = staggerRun()
@@ -111,10 +108,6 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 				committeesPlan(a)
 				a.Slots[0].FinalityAttestationBuckets = nil
 			}},
-		{"committees on a base plan", "segregated", func(a *schedule.Assignment) {
-			committeesPlan(a)
-			a.FinalityRoundOf = nil
-		}},
 		{"committees with the stagger", "excludes fc_attestation_stagger",
 			func(a *schedule.Assignment) {
 				committeesPlan(a)
@@ -128,16 +121,7 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 			committeesPlan(a)
 			a.Slots[0].FinalityAggregators = a.Slots[0].FinalityAggregators[:1]
 		}},
-		{"pq without decoupled", "not segregated decoupled", func(a *schedule.Assignment) {
-			a.Run.PQ = pqRun()
-		}},
-		{"pq on a base plan", "not segregated decoupled", func(a *schedule.Assignment) {
-			committeesPlan(a)
-			a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
-				FCAttestationOffsetMs: 100, FinalitySlotAggregationFraction: 50}
-			a.Params.FCCommitteesPerSubnetPerSlot = 0
-			a.Slots[0].FinalityAttestationBuckets = nil
-			a.FinalityRoundOf = nil
+		{"pq without decoupled", "not decoupled", func(a *schedule.Assignment) {
 			a.Run.PQ = pqRun()
 		}},
 		{"proof aggregators without pq", "pq is off", func(a *schedule.Assignment) {
@@ -166,7 +150,20 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 			committeesPlan(a)
 			a.Run.PQ = pqRun()
 			a.Run.PQ.MergeMode, a.Run.PQ.MergeFanIn = "proposer", 16
+			a.Run.PQ.InclusionDelaySlots = 0
 		}},
+		{"aggregator merge without a delay", "inclusion_delay_slots",
+			func(a *schedule.Assignment) {
+				committeesPlan(a)
+				a.Run.PQ = pqRun()
+				a.Run.PQ.InclusionDelaySlots = 0
+			}},
+		{"aggregator merge after the block", "not before the block",
+			func(a *schedule.Assignment) {
+				committeesPlan(a)
+				a.Run.PQ = pqRun()
+				a.Run.PQ.MergeDueMs = 100_000
+			}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

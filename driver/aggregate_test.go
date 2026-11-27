@@ -1,6 +1,7 @@
 package driver_test
 
 import (
+	"bytes"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -130,6 +131,19 @@ func TestAggregatesDistinctAndCover(t *testing.T) {
 		}
 		if want := 2 + 2; aggPubs != want { // |A_0| + |A_1|, one aggregate each
 			t.Fatalf("aggregate publishes = %d, want %d", aggPubs, want)
+		}
+		// A committee's one seat is in its aggregate when the aggregator received it (aggregator 1
+		// of committee 0) or hosts it (0 of committee 0, 3 of committee 1). Node 0 is not on
+		// committee 1's subnet, so its aggregate of it is empty.
+		for _, c := range []struct {
+			committee, aggregator int
+			want                  byte
+		}{{0, 0, 1}, {0, 1, 1}, {1, 3, 1}, {1, 0, 0}} {
+			got := rec.Bits(metrics.AggregateID(0, c.committee, c.aggregator))
+			if !bytes.Equal(got, []byte{c.want}) {
+				t.Errorf("committee %d aggregator %d bits = %08b, want %08b", c.committee,
+					c.aggregator, got, c.want)
+			}
 		}
 	})
 }

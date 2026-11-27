@@ -147,7 +147,6 @@ decoupled_consensus:
   ac_slots_per_finality_slot: 8
   fs_subnets: 2
   finality_attestation_aggregators: 64
-  validator_segregation: true
   fc_attestation_stagger: true
   fc_attestation_stagger_tail_ms: 2000
   fc_attestation_stagger_step_ms: 1000

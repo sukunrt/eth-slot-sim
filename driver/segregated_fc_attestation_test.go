@@ -15,11 +15,11 @@ import (
 	"github.com/ethp2p/slot-sim/schedule"
 )
 
-// segregatedFCAssignment is decoupledFCAssignment's segregation twin: the per-validator round
-// draw roundOf joins subnetOf (V = len = len(subnetOf); v's host is v % N), the (round, subnet)
-// cell counts are accumulated from the two, and aggregators — slotAggs[slot][subnet] = validator
-// ids — ride EVERY slot (each AC slot is a round). slotAggs may be nil (no aggregation phase:
-// isolates the attestation, like the base fixture).
+// segregatedFCAssignment builds an N-node decoupled assignment focused on the finality chain:
+// the given finality-subnet member partition, and the per-validator draws: roundOf joins subnetOf
+// (V = len(subnetOf); v's host is v % N), the (round, subnet) cell counts are accumulated from the
+// two, and aggregators — slotAggs[slot][subnet] = validator ids — ride EVERY slot (each AC slot is
+// a round). slotAggs may be nil (no aggregation phase: isolates the attestation).
 func segregatedFCAssignment(
 	n, k int, subnets [][]int, subnetOf, roundOf []int, slotAggs [][][]int, proposer, numSlots int,
 ) *schedule.Assignment {
@@ -65,10 +65,9 @@ func segregatedFCAssignment(
 // slot `slot`: the stable members of its drawn subnet ∪ THAT SLOT's aggregator host nodes for the
 // subnet ∪ the NEXT slot's aggregator hosts — those pre-join (Subscribe) at beginSlot(slot), before
 // the attestation publishes at +fc_attestation_offset, so they hear the current round's tail by
-// construction (the per-slot cadence's inherent overlap; in base mode the next pre-join always
-// lands after the attestations). Minus the publishing host when it is in the set. With FC
-// committees the hosts of every committee on the subnet count: each holds the subnet until the
-// deadline.
+// construction (the per-slot cadence's inherent overlap). Minus the publishing host when it is in
+// the set. With FC committees the hosts of every committee on the subnet count: each holds the
+// subnet until the deadline.
 func segFattExpectedReceivers(a *schedule.Assignment, slot, val int) map[int]bool {
 	subnet := a.FinalitySubnetOf[val]
 	want := map[int]bool{}
@@ -154,7 +153,7 @@ func TestSegregatedRoundAttestationCoverage(t *testing.T) {
 			8, 2, [][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, subnetOf, roundOf, nil, 0, 2)
 		rec := metrics.NewRecorder()
 		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2, FCAttestationOffset: time.Second,
-			ValidatorSegregation: true, RoundAggregationFraction: 67}
+			RoundAggregationFraction: 67}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, rec, 4, dc)
 
 		s.run(t, 2) // one full finality slot = rounds 0 and 1
@@ -212,10 +211,10 @@ type pubClock struct {
 	at map[metrics.MsgID]time.Time
 }
 
-func (c *pubClock) OnPublish(id metrics.MsgID, votedBlock bool, at time.Time) {
-	c.Recorder.OnPublish(id, votedBlock, at)
+func (c *pubClock) OnPublish(p metrics.Publish) {
+	c.Recorder.OnPublish(p)
 	c.mu.Lock()
-	c.at[id] = at
+	c.at[p.ID] = p.At
 	c.mu.Unlock()
 }
 
@@ -243,7 +242,7 @@ func TestSegregatedStaggeredFCAttestations(t *testing.T) {
 		clock := &pubClock{Recorder: metrics.NewRecorder(),
 			at: map[metrics.MsgID]time.Time{}}
 		dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2,
-			FCAttestationOffset: 5 * time.Second, ValidatorSegregation: true,
+			FCAttestationOffset:      5 * time.Second,
 			RoundAggregationFraction: 67, FCAttestationStaggerStep: step}
 		s := buildDecoupledScenario(t, a, 4*time.Second, nil, clock, 4, dc)
 		runStart := s.run(t, 2)

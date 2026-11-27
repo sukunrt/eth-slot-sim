@@ -116,7 +116,6 @@ func draw(c *config.Config) (*schedule.Assignment, error) {
 		if c.PQOn() && c.PQ.MergeMode == config.PQMergeProofAggregators {
 			p.ProofAggregators = c.PQ.ProofAggregators
 		}
-		p.ValidatorSegregation = dc.ValidatorSegregation
 		p.FCAttestationStaggerBuckets = c.FCAttestationStaggerBuckets()
 		p.FCCommitteesPerSubnetPerSlot = dc.FCCommitteesPerSubnetPerSlot
 	}

@@ -21,7 +21,7 @@ func TestPQSizes(t *testing.T) {
 func TestSizedFillerAnySize(t *testing.T) {
 	for _, target := range []int{100, 127, 128, 129, 130, 2509, 16383, 16384, 16385, 16386,
 		300_000, 2_097_152, 2_097_155} {
-		if n := len(MakeFinalityAttestation(1, 0, 1, 1, target).Payload); n < target-1 ||
+		if n := len(MakeFinalityAttestation(1, 0, 1, 1, 0, 0, -1, target).Payload); n < target-1 ||
 			n > target {
 			t.Errorf("target %d: marshaled %d bytes", target, n)
 		}
@@ -30,7 +30,8 @@ func TestSizedFillerAnySize(t *testing.T) {
 	if want != FinalityAggregateBase+300_000+163 {
 		t.Fatalf("FinalityAggregateSize(1300, 300000) = %d", want)
 	}
-	if n := len(MakeFinalityAggregate(2, 3, 5, 1300, 300_000).Payload); n < want-1 || n > want {
+	agg := MakeFinalityAggregate(2, 3, 5, 1300, 300_000, make([]byte, 163))
+	if n := len(agg.Payload); n < want-1 || n > want {
 		t.Fatalf("PQ aggregate = %d bytes, want %d", n, want)
 	}
 }
@@ -40,7 +41,7 @@ func TestMakeMergedAggregate(t *testing.T) {
 	if want != 300_000+81+163+81+1 {
 		t.Fatalf("MergedAggregateSize = %d", want)
 	}
-	msg := MakeMergedAggregate(4, 9, []int{2, 17}, want)
+	msg := MakeMergedAggregate(4, 9, []int{2, 17}, [][]byte{{1}, {2, 3}}, want)
 	if msg.Topic != MergedAggregateTopic || msg.Slot != 4 {
 		t.Fatalf("topic %q slot %d", msg.Topic, msg.Slot)
 	}
@@ -59,8 +60,16 @@ func TestMakeMergedAggregate(t *testing.T) {
 // One on-chain attestation per merge: the proof, its data (81 B), committee bits (2 B) and the
 // bits of each merged committee.
 func TestBlockAttestationsSize(t *testing.T) {
-	got, want := BlockAttestationsSize(300_000, []int{7800, 7801}), 300_000+81+2+975+976
+	got, want := BlockAttestationsSize(300_000, []int{7800, 7801}), 300_000+81+2+(15601+1+7)/8
 	if got != want {
 		t.Fatalf("BlockAttestationsSize = %d, want %d", got, want)
+	}
+}
+
+// One Electra Attestation: offset 4, data 128, signature 96, committee_bits ceil(64/8) and one
+// Bitlist over both committees' 5000 seats plus its delimiter bit.
+func TestOnChainAttestationSize(t *testing.T) {
+	if got, want := OnChainAttestationSize(64, []int{2500, 2500}), 4+128+96+8+626; got != want {
+		t.Fatalf("OnChainAttestationSize = %d, want %d", got, want)
 	}
 }

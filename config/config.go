@@ -131,19 +131,15 @@ type DecoupledConsensus struct {
 	FsSubnets              int  `json:"fs_subnets"`
 	// Per finality committee per round.
 	FinalityAttestationAggregators int `json:"finality_attestation_aggregators"`
-	// Ignored under segregation (RoundAggregationFraction replaces it).
-	FinalitySlotAggregationFraction int `json:"finality_slot_aggregation_fraction"`
-	// Offset into the finality slot (segregated: the AC slot); ignored under the stagger and
-	// FC committees.
-	FCAttestationOffsetMs    int  `json:"fc_attestation_offset_ms"`
-	ValidatorSegregation     bool `json:"validator_segregation"`
-	RoundAggregationFraction int  `json:"round_aggregation_fraction"`
-	// Segregated only: each validator attests at round start + b·step, its bucket b drawn per
-	// round, the buckets filling [0, aggregation deadline − tail).
+	// Offset into the AC slot; ignored under the stagger and FC committees.
+	FCAttestationOffsetMs    int `json:"fc_attestation_offset_ms"`
+	RoundAggregationFraction int `json:"round_aggregation_fraction"`
+	// Each validator attests at round start + b·step, its bucket b drawn per round, the buckets
+	// filling [0, aggregation deadline − tail).
 	FCAttestationStagger       bool `json:"fc_attestation_stagger"`
 	FCAttestationStaggerTailMs int  `json:"fc_attestation_stagger_tail_ms"`
 	FCAttestationStaggerStepMs int  `json:"fc_attestation_stagger_step_ms"`
-	// Segregated only: X > 1 deals each (subnet, round) cell into X committees; committee i
+	// X > 1 deals each (subnet, round) cell into X committees; committee i
 	// attests at floor(i·D/X) ms and aggregates at floor((i+1)·D/X) ms, D the aggregation
 	// deadline.
 	FCCommitteesPerSubnetPerSlot int `json:"fc_committees_per_subnet_per_slot"`
@@ -162,13 +158,14 @@ type EPBS struct {
 	PTCDueMs           int  `json:"ptc_due_ms"`
 }
 
-// PQ is the post-quantum mode, segregated decoupled only. Every signed message carries an
+// PQ is the post-quantum mode, decoupled only. Every signed message carries an
 // XMSS signature of SignatureSize bytes, and every aggregate a STARK proof of ProofSize bytes.
 // MergeMode (no default) says who merges the FC aggregates of different committees, up to
-// MergeFanIn of them. proof_aggregators: each round, ProofAggregators drawn nodes merge when
-// that many arrive, or at MergeDueMs into the round, and gossip the merged aggregate. proposer:
-// the proposer of slot n + InclusionDelaySlots merges round n's into its block, the merge ending
-// by its block instant (consensus-specs pq: MIN_ATTESTATION_INCLUSION_DELAY_PQ). Compute is a
+// MergeFanIn of them. InclusionDelaySlots (no default) says which block includes round n: the
+// block of slot n + InclusionDelaySlots (consensus-specs pq: MIN_ATTESTATION_INCLUSION_DELAY_PQ).
+// proof_aggregators: each round, ProofAggregators drawn nodes merge when that many arrive, or at
+// MergeDueMs into the round, and gossip the merged aggregate. proposer: that block's proposer
+// merges round n's into its block, the merge ending by its block instant. Compute is a
 // sleep. An aggregator proves ProveMsPerSignature per attester after its
 // deadline, a merge takes MergeMsPerProof per input, and each hop verifies XMSSVerifyMs per
 // signature, AggregateVerifyMs per FC aggregate and MergedVerifyMs per merged proof. Defaults:
@@ -258,8 +255,7 @@ func DefaultSync() Sync {
 func DefaultDecoupledConsensus() DecoupledConsensus {
 	return DecoupledConsensus{
 		Enabled: true, AcVoteSize: 512, AcSlotsPerFinalitySlot: 10, FsSubnets: 40,
-		FinalityAttestationAggregators: 16, FinalitySlotAggregationFraction: 50,
-		FCAttestationOffsetMs:    1000,
+		FinalityAttestationAggregators: 16, FCAttestationOffsetMs: 1000,
 		RoundAggregationFraction: 67, FCAttestationStaggerTailMs: 2000,
 		FCAttestationStaggerStepMs: 1000, FCCommitteesPerSubnetPerSlot: 1,
 	}
@@ -279,11 +275,11 @@ const (
 )
 
 // DefaultPQ: a 16 → 1 merge takes 1.33 s, aggregating 1,400 signatures 1.12 s (AX42). MergeMode
-// has no default: a pq config must name it.
+// and InclusionDelaySlots have no default: a pq config must name them.
 func DefaultPQ() PQ {
 	return PQ{
 		Enabled: true, SignatureSize: 2404, ProofSize: 300_000, ProofAggregators: 4,
-		InclusionDelaySlots: 2, MergeFanIn: 16, MergeDueMs: 12000, ProveMsPerSignature: 0.8,
+		MergeFanIn: 16, MergeDueMs: 12000, ProveMsPerSignature: 0.8,
 		MergeMsPerProof: 83.125, XMSSVerifyMs: 0.01, AggregateVerifyMs: 6, MergedVerifyMs: 9,
 	}
 }
@@ -448,16 +444,10 @@ func (c *Config) distUniform() bool {
 	return c.ValidatorDistribution == nil || c.ValidatorDistribution.Type == "uniform"
 }
 
-// FinalityAggregationDueMs is the finality aggregation deadline, offset into the round:
-// RoundAggregationFraction% of the AC slot when segregated, else
-// FinalitySlotAggregationFraction% of the finality slot.
+// FinalityAggregationDueMs is the finality aggregation deadline, offset into the round (the AC
+// slot): RoundAggregationFraction% of it.
 func (c *Config) FinalityAggregationDueMs() int {
-	dc := c.DecoupledConsensus
-	slotMs := c.SlotDurationSeconds * 1000
-	if dc.ValidatorSegregation {
-		return dc.RoundAggregationFraction * slotMs / 100
-	}
-	return dc.FinalitySlotAggregationFraction * dc.AcSlotsPerFinalitySlot * slotMs / 100
+	return c.DecoupledConsensus.RoundAggregationFraction * c.SlotDurationSeconds * 1000 / 100
 }
 
 // FCAttestationStaggerBuckets is ceil((deadline − tail) / step): bucket b attests at b·step and the
@@ -559,9 +549,6 @@ func (c *Config) checkDecoupled() error {
 	if dc == nil {
 		return nil
 	}
-	if dc.ValidatorSegregation && !dc.Enabled {
-		return errors.New("validator_segregation requires decoupled_consensus.enabled")
-	}
 	if !dc.Enabled {
 		return nil
 	}
@@ -584,12 +571,8 @@ func (c *Config) checkDecoupled() error {
 	if dc.FsSubnets > n {
 		return fmt.Errorf("fs_subnets (%d) > N (%d)", dc.FsSubnets, n)
 	}
-	if dc.ValidatorSegregation {
-		if dc.RoundAggregationFraction <= 0 || dc.RoundAggregationFraction >= 100 {
-			return errors.New("round_aggregation_fraction must be in (0, 100)")
-		}
-	} else if dc.FinalitySlotAggregationFraction <= 0 || dc.FinalitySlotAggregationFraction >= 100 {
-		return errors.New("finality_slot_aggregation_fraction must be in (0, 100)")
+	if dc.RoundAggregationFraction <= 0 || dc.RoundAggregationFraction >= 100 {
+		return errors.New("round_aggregation_fraction must be in (0, 100)")
 	}
 	aggMs := c.FinalityAggregationDueMs()
 	x := dc.FCCommitteesPerSubnetPerSlot
@@ -598,9 +581,6 @@ func (c *Config) checkDecoupled() error {
 	case x < 1:
 		return fmt.Errorf("%s must be >= 1", knob)
 	case x > 1:
-		if !dc.ValidatorSegregation {
-			return fmt.Errorf("%s > 1 needs validator_segregation", knob)
-		}
 		if dc.FCAttestationStagger {
 			return fmt.Errorf("%s > 1 excludes fc_attestation_stagger", knob)
 		}
@@ -608,9 +588,6 @@ func (c *Config) checkDecoupled() error {
 			return fmt.Errorf("%s (%d) > the aggregation deadline (%d ms)", knob, x, aggMs)
 		}
 	case dc.FCAttestationStagger:
-		if !dc.ValidatorSegregation {
-			return errors.New("fc_attestation_stagger requires validator_segregation")
-		}
 		if dc.FCAttestationStaggerStepMs <= 0 {
 			return errors.New("fc_attestation_stagger_step_ms must be > 0")
 		}
@@ -629,8 +606,8 @@ func (c *Config) checkPQ() error {
 	if !c.PQOn() {
 		return nil
 	}
-	if !c.DecoupledOn() || !c.DecoupledConsensus.ValidatorSegregation {
-		return errors.New("pq needs decoupled_consensus with validator_segregation")
+	if !c.DecoupledOn() {
+		return errors.New("pq needs decoupled_consensus")
 	}
 	q := c.PQ
 	if q.SignatureSize <= 0 || q.ProofSize <= 0 {
@@ -639,11 +616,11 @@ func (c *Config) checkPQ() error {
 	if q.MergeFanIn < 1 {
 		return errors.New("pq.merge_fan_in must be >= 1")
 	}
+	if q.InclusionDelaySlots < 1 {
+		return errors.New("pq.inclusion_delay_slots must be >= 1")
+	}
 	switch q.MergeMode {
 	case PQMergeProofAggregators:
-		if c.set["pq.inclusion_delay_slots"] {
-			return errors.New("pq.inclusion_delay_slots is for merge_mode: proposer")
-		}
 		if q.ProofAggregators < 0 || q.ProofAggregators > c.Topology.NumNodes {
 			return fmt.Errorf("pq.proof_aggregators (%d) must be in [0, N (%d)]",
 				q.ProofAggregators, c.Topology.NumNodes)
@@ -652,14 +629,19 @@ func (c *Config) checkPQ() error {
 			return fmt.Errorf("pq.merge_due_ms (%d) must be > the aggregation deadline (%d ms)",
 				q.MergeDueMs, aggMs)
 		}
+		// The latest merge (at merge_due_ms, merge_fan_in inputs) must end before the block of
+		// slot n + inclusion_delay_slots, or that block can never include it.
+		end := float64(q.MergeDueMs) + float64(q.MergeFanIn)*q.MergeMsPerProof
+		block := q.InclusionDelaySlots*c.SlotDurationSeconds*1000 + c.OffsetMs
+		if end >= float64(block) {
+			return fmt.Errorf("pq: the merge can end at %.0f ms into the round, not before the "+
+				"block of slot n + inclusion_delay_slots (%d ms)", end, block)
+		}
 	case PQMergeProposer:
 		for _, k := range []string{"proof_aggregators", "merge_due_ms"} {
 			if c.set["pq."+k] {
 				return fmt.Errorf("pq.%s is for merge_mode: proof_aggregators", k)
 			}
-		}
-		if q.InclusionDelaySlots < 1 {
-			return errors.New("pq.inclusion_delay_slots must be >= 1")
 		}
 	default:
 		return fmt.Errorf("pq.merge_mode %q: set proof_aggregators or proposer", q.MergeMode)

@@ -9,8 +9,11 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/node"
+	"github.com/ethp2p/slot-sim/pb"
 	"github.com/ethp2p/slot-sim/schedule"
 	"github.com/ethp2p/slot-sim/validator"
 )
@@ -18,23 +21,20 @@ import (
 // DecoupledParams turns on the decoupled-consensus phase (nil ⇒ off). When set, the runner emits
 // AC votes (column-gated, on one global topic) in place of attestations, and finality
 // attestations plus a population-scaled aggregate per finality round; attestation and sync emit
-// are off. The AC-vote deadline and Δ_prep reuse the attestation ones. Under
-// ValidatorSegregation a round is one AC slot: round s % AcSlotsPerFinalitySlot attests in slot
-// s, FCAttestationOffset offsets into the AC slot, and aggregates publish at
-// RoundAggregationFraction% of it (the finality-slot fraction is ignored). Both the round size
-// and the variant come from the plan. FCAttestationStaggerStep > 0 replaces the single burst:
-// each attestation publishes at round start + its duty's Bucket × step. FCCommittees X > 1
-// (segregated only) splits each (subnet, round) cell into X committees: with D the aggregation
+// are off. The AC-vote deadline and Δ_prep reuse the attestation ones. A round is one AC slot:
+// round s % AcSlotsPerFinalitySlot attests in slot s, FCAttestationOffset offsets into the AC
+// slot, and aggregates publish at RoundAggregationFraction% of it. The round size comes from the
+// plan. FCAttestationStaggerStep > 0 replaces the single burst: each attestation publishes at
+// round start + its duty's Bucket × step. FCCommittees X > 1 splits each (subnet, round) cell
+// into X committees: with D the aggregation
 // deadline and B[i] = floor(i·D/X) ms, committee position i (the duty's Bucket) attests at B[i]
 // and its aggregators publish at B[i+1].
 type DecoupledParams struct {
-	AcSlotsPerFinalitySlot          int           // a finality slot spans this many AC slots
-	FCAttestationOffset             time.Duration // offset into the round for the burst
-	FinalitySlotAggregationFraction int           // % of the finality slot (base mode)
-	ValidatorSegregation            bool          // per-AC-slot finality rounds
-	RoundAggregationFraction        int           // % of the AC slot (segregated mode)
-	FCAttestationStaggerStep        time.Duration // 0 ⇒ off
-	FCCommittees                    int           // committees per subnet per round; ≤ 1 ⇒ one
+	AcSlotsPerFinalitySlot   int           // a finality slot spans this many AC slots
+	FCAttestationOffset      time.Duration // offset into the round for the burst
+	RoundAggregationFraction int           // % of the AC slot
+	FCAttestationStaggerStep time.Duration // 0 ⇒ off
+	FCCommittees             int           // committees per subnet per round; ≤ 1 ⇒ one
 }
 
 // EPBSParams turns on the ePBS two-phase block send (nil ⇒ the legacy single Block). The
@@ -87,8 +87,6 @@ type NodeRunner struct {
 	fcAttestationOffset      time.Duration // offset into the round for the FC attestation burst
 	fcAttestationStaggerStep time.Duration // > 0 ⇒ FC attestations publish at bucket × step
 	fcCommittees             int           // X committees per subnet per round (1 ⇒ one)
-	validatorSegregation     bool          // per-AC-slot finality rounds (validator segregation)
-	roundSlots               int           // AC slots per finality round: k, or 1 when segregated
 	finalityAggDue           time.Duration // offset into the round of the aggregation deadline
 
 	runCtx context.Context // set at Run; used by emit/publish
@@ -105,21 +103,28 @@ type NodeRunner struct {
 	round0Ready chan struct{}
 	mu          sync.Mutex
 	slots       map[int]*slotState
-	// finals holds the decoupled finality state: keyed by finality slot in base mode (spans k
-	// AC slots), by AC slot under segregation (a round spans 2: pre-join at s−1, the rest in s).
+	// finals holds the decoupled finality state, keyed by AC slot (a round spans 2: pre-join at
+	// s−1, the rest in s).
 	finals map[int]*finalityState
-	// PQ: when the node's prover frees up, and each round's proof-aggregator collection.
-	proverFree time.Time
-	merges     map[int]*mergeState
+	// PQ: when the node's prover frees up, and each round's merge collection; rounds below
+	// mergesFloor are pruned.
+	proverFree  time.Time
+	merges      map[int]*mergeState
+	mergesFloor int
+	// The attestations each aggregate this node owes collects, by bit; slots below votesFloor are
+	// pruned. blockOrigin is each recent slot's processed block, for the finality vote.
+	votes       map[voteKey]map[int]time.Time
+	votesFloor  int
+	blockOrigin map[int]int
+	// The aggregates this node's blocks may include, best per committee; slots below inclFloor
+	// are pruned.
+	candidates map[inclKey]map[int]candidate
+	inclFloor  int
 }
 
-// finalityState is the per-(node, round) state of the finality chain. In base mode a round IS a
-// finality slot: unlike slotState (per AC slot), it spans k AC slots — set up at the pre-join
-// slot n·k−1 (the boundary itself for n=0), drained by its one-shot attestation and aggregation
-// timers, and reaped at the finality slot's last AC slot — keyed in r.finals by the finality
-// slot index, so the per-AC-slot endSlot pruning of r.slots leaves it untouched. Under
-// segregation every AC slot is a round: set up at the previous slot, drained inside its own,
-// reaped at its endSlot, keyed by the AC slot.
+// finalityState is the per-(node, round) state of the finality chain. Every AC slot is a round:
+// set up at the previous slot, drained inside its own, reaped at its endSlot, keyed by the AC
+// slot.
 type finalityState struct {
 	duties            []schedule.AttestDuty // hosted validators × their drawn subnets (one each)
 	attestationDialed []int                 // fan-out dials into non-member duty subnets (pre-join)
@@ -240,8 +245,8 @@ type RunnerConfig struct {
 	// the consensus block alone. Orthogonal to every phase — no mutual exclusions.
 	EPBS *EPBSParams
 
-	// PQ (nil ⇒ off) adds the post-quantum compute and the proof-aggregation stage; segregated
-	// decoupled only.
+	// PQ (nil ⇒ off) adds the post-quantum compute and the proof-aggregation stage; decoupled
+	// only.
 	PQ *PQParams
 }
 
@@ -286,6 +291,9 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 		epbs:           cfg.EPBS,
 		pq:             cfg.PQ,
 		merges:         map[int]*mergeState{},
+		votes:          map[voteKey]map[int]time.Time{},
+		blockOrigin:    map[int]int{},
+		candidates:     map[inclKey]map[int]candidate{},
 	}
 	// The consensus block is the vote trigger under ePBS; a zero size would publish an
 	// empty-payload message and silently distort the timing it exists to measure.
@@ -302,15 +310,23 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 			panic("driver: the plan draws PTC voters but PTCDue is unset")
 		}
 	}
-	if view.HasProofAggregators && (cfg.PQ == nil || cfg.PQ.InclusionDelay > 0) {
+	if view.HasProofAggregators &&
+		(cfg.PQ == nil || cfg.PQ.MergeMode != MergeProofAggregators) {
 		panic("driver: the plan draws proof aggregators but pq is off or merges at the proposer")
 	}
-	if cfg.PQ != nil && (cfg.Decoupled == nil || !cfg.Decoupled.ValidatorSegregation) {
-		panic("driver: pq needs segregated decoupled consensus")
-	}
-	if cfg.PQ != nil && (view.HasProofAggregators || cfg.PQ.InclusionDelay > 0) &&
-		cfg.PQ.MergeFanIn < 1 {
-		panic("driver: pq merges but MergeFanIn < 1")
+	if q := cfg.PQ; q != nil {
+		if cfg.Decoupled == nil {
+			panic("driver: pq needs decoupled consensus")
+		}
+		if q.MergeMode != MergeProofAggregators && q.MergeMode != MergeProposer {
+			panic("driver: pq without a merge mode")
+		}
+		if q.InclusionDelay < 1 {
+			panic("driver: pq InclusionDelay < 1")
+		}
+		if (view.HasProofAggregators || q.MergeMode == MergeProposer) && q.MergeFanIn < 1 {
+			panic("driver: pq merges but MergeFanIn < 1")
+		}
 	}
 	if dc := cfg.Decoupled; dc != nil {
 		r.decoupled = true
@@ -318,17 +334,7 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 		r.acSlotsPerFinalitySlot, r.fcAttestationOffset = k, dc.FCAttestationOffset
 		r.fcAttestationStaggerStep = dc.FCAttestationStaggerStep
 		r.fcCommittees = max(1, dc.FCCommittees)
-		r.validatorSegregation = dc.ValidatorSegregation
-		if r.fcCommittees > 1 && !dc.ValidatorSegregation {
-			panic("driver: FC committees need validator segregation")
-		}
-		r.roundSlots = k
-		r.finalityAggDue = time.Duration(dc.FinalitySlotAggregationFraction) *
-			time.Duration(k) * r.slotDuration / 100
-		if dc.ValidatorSegregation {
-			r.roundSlots = 1
-			r.finalityAggDue = time.Duration(dc.RoundAggregationFraction) * r.slotDuration / 100
-		}
+		r.finalityAggDue = time.Duration(dc.RoundAggregationFraction) * r.slotDuration / 100
 		r.finals = make(map[int]*finalityState)
 		r.round0Ready = make(chan struct{})
 	}
@@ -346,11 +352,7 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 	// says when. Aggregators drawn with no valid fraction would publish at slot start and tear
 	// the pre-join down before the attestation burst — refuse instead.
 	if dc := cfg.Decoupled; dc != nil && view.HasFinalityAggregators {
-		frac := dc.FinalitySlotAggregationFraction
-		if dc.ValidatorSegregation {
-			frac = dc.RoundAggregationFraction
-		}
-		if frac <= 0 || frac >= 100 {
+		if frac := dc.RoundAggregationFraction; frac <= 0 || frac >= 100 {
 			panic("driver: the plan draws finality aggregators but the aggregation fraction is not in (0,100)")
 		}
 	}
@@ -412,7 +414,7 @@ func (r *NodeRunner) Prepare() {
 		if err := r.nd.Subscribe(validator.FinalityAggregateTopic); err != nil {
 			slog.Error("subscribe finality aggregate topic failed", "node", r.num, "err", err)
 		}
-		if r.pq != nil && r.pq.InclusionDelay == 0 {
+		if r.pq != nil && r.pq.MergeMode == MergeProofAggregators {
 			if err := r.nd.Subscribe(validator.MergedAggregateTopic); err != nil {
 				slog.Error("subscribe merged aggregate topic failed", "node", r.num, "err", err)
 			}
@@ -671,26 +673,26 @@ func (r *NodeRunner) endSlot(slot int, ss *slotState) {
 	r.mu.Lock()
 	delete(r.slots, slot)
 	r.mu.Unlock()
+	r.pruneVotes(slot)
+	r.pruneBlocks(slot)
+	r.pruneInclusions(slot)
 	if r.decoupled {
 		r.reapFinality(slot)
 	}
+	if r.pq != nil {
+		r.pruneMerges(slot)
+	}
 }
 
-// armFinality drives the finality chain at each AC slot. A round spans roundSlots AC slots (k in
-// base mode, 1 under segregation) and is keyed by slot/roundSlots. The AC slot before a round warms
-// it up off the slot path; the round's first slot arms this node's attestation burst and the
-// aggregation deadline. State lives in r.finals, so the timers survive the intervening endSlots.
+// armFinality drives the finality chain at each AC slot, a round keyed by the slot. The AC slot
+// before a round warms it up off the slot path; the round's slot arms this node's attestation
+// burst and the aggregation deadline.
 func (r *NodeRunner) armFinality(slot int, slotStart time.Time) {
 	if slot == 0 {
 		r.round0Warmup()
 	}
-	if (slot+1)%r.roundSlots == 0 {
-		go r.prejoinFinality((slot + 1) / r.roundSlots)
-	}
-	if slot%r.roundSlots != 0 {
-		return
-	}
-	n := slot / r.roundSlots
+	go r.prejoinFinality(slot + 1)
+	n := slot
 	r.mu.Lock()
 	fs := r.finals[n]
 	r.mu.Unlock()
@@ -774,10 +776,8 @@ func (r *NodeRunner) round0Warmup() {
 	<-r.round0Ready
 }
 
-// prejoinFinality warms up round n at the previous AC slot, so connections exist when the slot
-// arrives and the attestation burst pushes straight through. n is the finality slot in base mode
-// (run at AC slot n·k−1) and the AC slot itself under segregation (run every slot for slot+1) —
-// FinalityAttestationDuties/FinalityAggregations interpret the key per mode. Round 0 has no
+// prejoinFinality warms up round n (the AC slot) at the previous AC slot, so connections exist
+// when the slot arrives and the attestation burst pushes straight through. Round 0 has no
 // previous slot, so round0Warmup runs it off the slot path (kicked at bring-up from Prepare, or by
 // slot 0's setup if that wins the race). The warm-up:
 //
@@ -790,7 +790,7 @@ func (r *NodeRunner) round0Warmup() {
 //
 // Everything set up here is dropped at the aggregation deadline (or reap). A no-op when the node
 // is not a finality member (phase off / partial assignment), or when n is past the run's last
-// round (the base-mode boundary pre-join at the final AC slot warms a round that never comes).
+// round.
 func (r *NodeRunner) prejoinFinality(n int) {
 	if !r.view.FinalityMember || n >= len(r.view.FinalityAttestationDuties) {
 		return
@@ -873,10 +873,9 @@ func (r *NodeRunner) pickFresh(members []int, stream uint64, key, subnet int,
 }
 
 // aggregatePopulation is the attesting population behind one aggregate of committee c, carried
-// in schedule.json — it sizes the population-scaled aggregate. Base mode: the subnet's whole
-// per-validator draw count (n, the finality slot, is unused). Segregated: the (round, subnet)
-// cell of the two independent draws, round = n % k (n is the AC slot). FC committees: the
-// committee's share of that cell. c == subnet unless FC committees are on. 0 if out of range.
+// in schedule.json — it sizes the population-scaled aggregate: the (round, subnet) cell of the two
+// independent draws, round = n % k (n is the AC slot). FC committees: the committee's share of
+// that cell. c == subnet unless FC committees are on. 0 if out of range.
 func (r *NodeRunner) aggregatePopulation(n, c int) int {
 	if r.fcCommittees > 1 {
 		sizes := r.view.FinalityCommitteeSizes
@@ -885,34 +884,31 @@ func (r *NodeRunner) aggregatePopulation(n, c int) int {
 		}
 		return sizes[n][c]
 	}
-	subnet := c
-	counts := r.view.ValidatorsPerSubnet
-	if r.validatorSegregation {
-		round := n % r.acSlotsPerFinalitySlot
-		perRound := r.view.ValidatorsPerRoundSubnet
-		if round < 0 || round >= len(perRound) {
-			return 0
-		}
-		counts = perRound[round]
-	}
-	if subnet < 0 || subnet >= len(counts) {
+	round := n % r.acSlotsPerFinalitySlot
+	perRound := r.view.ValidatorsPerRoundSubnet
+	if round < 0 || round >= len(perRound) || c < 0 || c >= len(perRound[round]) {
 		return 0
 	}
-	return counts[subnet]
+	return perRound[round][c]
 }
 
 // emitFinalityAttestations publishes one finality attestation per given duty, each on ITS
 // validator's drawn subnet — the whole round's duties in one burst, or one stagger bucket's. The
-// attestation is fixed-time and dissemination-only this cut (un-gated, no fork-choice outcome), so
-// OnPublish records no vote. The node's own subnet is subscribed in Prepare; foreign duty subnets
-// were Joined + dialed at the pre-join slot, so the non-member publish lands via gossipsub fan-out.
+// attestation is fixed-time and un-gated; it votes for the block of the finality slot's boundary
+// (finalityVote). The node's own subnet is subscribed in Prepare; foreign duty subnets were Joined
+// + dialed at the pre-join slot, so the non-member publish lands via gossipsub fan-out.
 func (r *NodeRunner) emitFinalityAttestations(n int, fs *finalityState,
 	duties []schedule.AttestDuty) {
 	at := time.Now()
+	voted := r.finalityVote(n)
 	for _, d := range duties {
-		msg := validator.MakeFinalityAttestation(n, d.Subnet, d.Val, r.num,
-			r.sizes.FinalityAttestation)
-		r.tracer.OnPublish(metrics.FinalityAttestationID(n, d.Subnet, d.Val, r.num), false, at)
+		msg := validator.MakeFinalityAttestation(n, d.Subnet, d.Val, r.num, d.Committee, d.Index,
+			voted, r.sizes.FinalityAttestation)
+		id := metrics.FinalityAttestationID(n, d.Subnet, d.Val, r.num)
+		r.tracer.OnPublish(metrics.Vote(id, at, voted))
+		if r.aggregatesCommittee(n, d.Committee) {
+			r.recordVote(voteKey{finality: true, slot: n, committee: d.Committee}, d.Index, at)
+		}
 		err := r.nd.Publish(r.runCtx, validator.FinalityAttestationTopic(d.Subnet), msg.Payload)
 		if err != nil {
 			slog.Error("publish finality attestation failed",
@@ -921,26 +917,28 @@ func (r *NodeRunner) emitFinalityAttestations(n int, fs *finalityState,
 	}
 }
 
-// emitFinalityAggregates publishes one population-scaled aggregate per given committee on the
-// global topic. The aggregate's size derives from the schedule's population counts
-// (aggregatePopulation), not from collected attestations — this cut is dissemination-only (the
-// attestations' fork-choice content is a planned extension), so it is fixed-time. n is the round
-// key: the finality slot in base mode, the AC slot under segregation. Teardown of the pre-join
-// state is the separate dropTimer, not here.
+// emitFinalityAggregates publishes one aggregate per given committee on the global topic, at the
+// aggregation deadline: its bits are the attestations held by now. Its size derives from the
+// schedule's population counts (aggregatePopulation). Under pq the aggregator proves first. n is
+// the round key, the AC slot. Teardown of the pre-join state is the separate dropTimer, not here.
 func (r *NodeRunner) emitFinalityAggregates(n int, committees []int) {
-	if r.pq != nil {
-		r.proveFinalityAggregates(n, committees)
-		return
-	}
 	at := time.Now()
 	for _, c := range committees {
-		r.publishFinalityAggregate(n, c, r.aggregatePopulation(n, c), at)
+		pop := r.aggregatePopulation(n, c)
+		bits := r.aggregationBits(voteKey{finality: true, slot: n, committee: c}, pop, at)
+		if r.pq != nil {
+			r.proveFinalityAggregate(n, c, pop, bits)
+			continue
+		}
+		r.publishFinalityAggregate(n, c, pop, bits, at)
 	}
 }
 
-func (r *NodeRunner) publishFinalityAggregate(n, c, pop int, at time.Time) {
-	msg := validator.MakeFinalityAggregate(n, c, r.num, pop, r.sizes.Proof)
-	r.tracer.OnPublish(metrics.FinalityAggregateID(n, c, r.num), false, at)
+func (r *NodeRunner) publishFinalityAggregate(n, c, pop int, bits []byte, at time.Time) {
+	msg := validator.MakeFinalityAggregate(n, c, r.num, pop, r.sizes.Proof, bits)
+	r.tracer.OnPublish(metrics.Agg(metrics.FinalityAggregateID(n, c, r.num), at, bits))
+	r.offerInclusion(node.KindFinalityAggregate, n, c, candidate{heldAgg: heldAgg{
+		aggregator: r.num, bits: bits, at: at}})
 	if err := r.nd.Publish(r.runCtx, validator.FinalityAggregateTopic, msg.Payload); err != nil {
 		slog.Error("publish finality aggregate failed",
 			"node", r.num, "finality_slot", n, "committee", c, "err", err)
@@ -992,18 +990,12 @@ func (r *NodeRunner) dropFinality(fs *finalityState) {
 	})
 }
 
-// reapFinality prunes finality state at the round's last AC slot: in base mode the finality
-// slot's ((n+1)*k − 1, i.e. slot where (slot+1)%k == 0), under segregation every slot (a round
-// lives in its own slot; finals[slot+1], pre-joined this slot, survives — only finals[slot] is
-// deleted). By then the attestation timers and the aggregation deadline (< the round's end in both
-// modes) have fired, so the stops and the teardown are defensive (the teardown is load-bearing
-// only when no deadline timer was armed). This is the only place r.finals is pruned — in base
-// mode it deliberately outlives the per-AC-slot endSlot pruning of r.slots.
+// reapFinality prunes the round's finality state at its slot end (finals[slot+1], pre-joined this
+// slot, survives). By then the attestation timers and the aggregation deadline have fired, so the
+// stops and the teardown are defensive (the teardown is load-bearing only when no deadline timer
+// was armed). This is the only place r.finals is pruned.
 func (r *NodeRunner) reapFinality(slot int) {
-	if (slot+1)%r.roundSlots != 0 {
-		return
-	}
-	key := slot / r.roundSlots
+	key := slot
 	r.mu.Lock()
 	fs := r.finals[key]
 	delete(r.finals, key)
@@ -1033,8 +1025,9 @@ func (r *NodeRunner) publishBlock(when time.Time, slot int) {
 	time.Sleep(time.Until(when))
 	extra := r.awaitBlockMerge(slot)
 	now := time.Now()
+	extra += r.includeInBlock(slot, now)
 	msg := validator.MakeBlock(slot, r.num, r.blockSize+extra)
-	r.tracer.OnPublish(metrics.BlockID(slot, r.num), false, now)
+	r.tracer.OnPublish(metrics.Pub(metrics.BlockID(slot, r.num), now))
 	if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
 		slog.Error("publish block failed", "node", r.num, "slot", slot, "err", err)
 	}
@@ -1054,8 +1047,9 @@ func (r *NodeRunner) publishConsensusBlock(when time.Time, slot int) {
 	time.Sleep(time.Until(when))
 	extra := r.awaitBlockMerge(slot)
 	now := time.Now()
+	extra += r.includeInBlock(slot, now)
 	msg := validator.MakeConsensusBlock(slot, r.num, r.epbs.ConsensusBlockSize+extra)
-	r.tracer.OnPublish(metrics.ConsensusBlockID(slot, r.num), false, now)
+	r.tracer.OnPublish(metrics.Pub(metrics.ConsensusBlockID(slot, r.num), now))
 	if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
 		slog.Error("publish consensus block failed", "node", r.num, "slot", slot, "err", err)
 	}
@@ -1071,7 +1065,7 @@ func (r *NodeRunner) publishExecutionPayload(when time.Time, slot int) {
 	time.Sleep(time.Until(when))
 	now := time.Now()
 	msg := validator.MakeExecutionPayload(slot, r.num, r.blockSize)
-	r.tracer.OnPublish(metrics.ExecutionPayloadID(slot, r.num), false, now)
+	r.tracer.OnPublish(metrics.Pub(metrics.ExecutionPayloadID(slot, r.num), now))
 	if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
 		slog.Error("publish execution payload failed", "node", r.num, "slot", slot, "err", err)
 	}
@@ -1097,8 +1091,27 @@ func (r *NodeRunner) onReceive(rec node.Received) {
 		r.onColumnProcessed(rec.ID.Slot, rec.ID.Subnet, rec.At) // the column index rides Subnet
 	case node.KindExecutionPayload:
 		r.onPayloadProcessed(rec.ID.Slot)
+	case node.KindAttestation:
+		r.onAttestation(rec)
+	case node.KindFinalityAttestation:
+		r.onFinalityAttestation(rec)
+	case node.KindAggregate:
+		if agg, ok := rec.Obj.(*pb.Aggregate); ok {
+			r.offerInclusion(rec.Kind, rec.ID.Slot, rec.ID.Subnet, candidate{heldAgg: heldAgg{
+				aggregator: rec.ID.Attester, bits: agg.Bits, at: rec.At}})
+		}
 	case node.KindFinalityAggregate:
-		r.collectAggregate(rec.ID.Slot, rec.ID.Subnet) // the committee rides Subnet
+		if fa, ok := rec.Obj.(*pb.FinalityAggregate); ok { // the committee rides Subnet
+			h := heldAgg{aggregator: rec.ID.Attester, bits: fa.Bits, at: rec.At}
+			r.collectAggregate(rec.ID.Slot, rec.ID.Subnet, h)
+			r.offerInclusion(rec.Kind, rec.ID.Slot, rec.ID.Subnet, candidate{heldAgg: h})
+		}
+	case node.KindMergedAggregate:
+		if ma, ok := rec.Obj.(*pb.MergedAggregate); ok {
+			r.offerInclusion(rec.Kind, rec.ID.Slot, 0, candidate{heldAgg: heldAgg{
+				aggregator: rec.ID.Attester, bits: slices.Concat(ma.Bits...), at: rec.At},
+				size: proto.Size(ma)})
+		}
 	}
 }
 
@@ -1108,6 +1121,9 @@ func (r *NodeRunner) onReceive(rec node.Received) {
 // prior). emitOnce guarantees a single emission no matter which path fires first.
 func (r *NodeRunner) onBlockProcessed(slot, origin int, at time.Time) {
 	r.mu.Lock()
+	if _, seen := r.blockOrigin[slot]; !seen {
+		r.blockOrigin[slot] = origin
+	}
 	ss, ok := r.slots[slot]
 	if !ok { // no attest duties this slot (or already pruned)
 		r.mu.Unlock()
@@ -1154,7 +1170,7 @@ func (r *NodeRunner) onColumnProcessed(slot, col int, at time.Time) {
 func (r *NodeRunner) publishColumns(slot int, now time.Time) {
 	for col := range r.view.NumColumns {
 		msg := validator.MakeColumn(slot, col, r.num, r.blobs)
-		r.tracer.OnPublish(metrics.ColumnID(slot, col, r.num), false, now)
+		r.tracer.OnPublish(metrics.Pub(metrics.ColumnID(slot, col, r.num), now))
 		if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
 			slog.Error("publish column failed", "node", r.num, "slot", slot, "column", col,
 				"err", err)
@@ -1335,7 +1351,6 @@ func laterOf(a, b time.Time) time.Time {
 func (r *NodeRunner) emit(slot int, ss *slotState) {
 	r.awaitDials(ss) // the fan-out needs the warm-up dials up (see setupSlot/dialDuties)
 	at := time.Now()
-	votedBlock := ss.votedForSlotBlock
 	votedOrigin := r.votedOrigin(ss)
 	for _, d := range ss.attestationDuties {
 		topic := validator.AttestationTopic(d.Subnet)
@@ -1343,8 +1358,12 @@ func (r *NodeRunner) emit(slot int, ss *slotState) {
 			slog.Error("join subnet failed", "node", r.num, "subnet", d.Subnet, "err", err)
 			continue
 		}
-		msg := validator.MakeAttestation(slot, d.Subnet, d.Val, r.num, votedOrigin)
-		r.tracer.OnPublish(metrics.AttestID(slot, d.Subnet, d.Val, r.num), votedBlock, at)
+		msg := validator.MakeAttestation(slot, d.Subnet, d.Val, r.num, d.Position, votedOrigin)
+		if r.aggregatesSubnet(slot, d.Subnet) {
+			r.recordVote(voteKey{slot: slot, committee: d.Subnet}, d.Position, at)
+		}
+		r.tracer.OnPublish(metrics.Vote(metrics.AttestID(slot, d.Subnet, d.Val, r.num), at,
+			votedOrigin))
 		if err := r.nd.Publish(r.runCtx, topic, msg.Payload); err != nil {
 			slog.Error("publish attestation failed", "node", r.num, "slot", slot, "subnet", d.Subnet, "err", err)
 		}
@@ -1365,11 +1384,10 @@ func (r *NodeRunner) votedOrigin(ss *slotState) int {
 // The claim guaranteed a single emission; it reads the recorded decision (see votedOrigin).
 func (r *NodeRunner) emitACVote(slot int, ss *slotState) {
 	at := time.Now()
-	votedBlock := ss.votedForSlotBlock
 	votedOrigin := r.votedOrigin(ss)
 	for _, d := range ss.acVoteDuties {
 		msg := validator.MakeACVote(slot, d.Val, r.num, votedOrigin, r.sizes.ACVote)
-		r.tracer.OnPublish(metrics.ACVoteID(slot, d.Val, r.num), votedBlock, at)
+		r.tracer.OnPublish(metrics.Vote(metrics.ACVoteID(slot, d.Val, r.num), at, votedOrigin))
 		if err := r.nd.Publish(r.runCtx, validator.AvailabilityVoteTopic, msg.Payload); err != nil {
 			slog.Error("publish AC vote failed", "node", r.num, "slot", slot, "val", d.Val, "err", err)
 		}
@@ -1385,6 +1403,10 @@ func (r *NodeRunner) emitPTCVote(slot int, ss *slotState) {
 	r.mu.Lock()
 	blockSeen := ss.blockSeen
 	present := ss.payloadSeen && len(ss.haveColumn) == len(ss.custody)
+	payloadOrigin := -1 // the proposer plays the builder
+	if present {
+		payloadOrigin = ss.blockSeenOrigin
+	}
 	r.mu.Unlock()
 	if !blockSeen {
 		return
@@ -1392,7 +1414,7 @@ func (r *NodeRunner) emitPTCVote(slot int, ss *slotState) {
 	at := time.Now()
 	for _, d := range ss.ptcDuties {
 		msg := validator.MakePTCVote(slot, d.Val, r.num, present, r.sizes.PTCVote)
-		r.tracer.OnPublish(metrics.PTCVoteID(slot, d.Val, r.num), present, at)
+		r.tracer.OnPublish(metrics.Vote(metrics.PTCVoteID(slot, d.Val, r.num), at, payloadOrigin))
 		if err := r.nd.Publish(r.runCtx, validator.PTCVoteTopic, msg.Payload); err != nil {
 			slog.Error("publish ptc vote failed",
 				"node", r.num, "slot", slot, "val", d.Val, "err", err)
@@ -1416,7 +1438,8 @@ func (r *NodeRunner) emitSyncMessage(slot int, ss *slotState) {
 		return
 	}
 	msg := validator.MakeSyncMessage(slot, ss.syncSubnet, r.num, votedOrigin)
-	r.tracer.OnPublish(metrics.SyncMessageID(slot, ss.syncSubnet, r.num), voteHead, at)
+	r.tracer.OnPublish(metrics.Vote(metrics.SyncMessageID(slot, ss.syncSubnet, r.num), at,
+		votedOrigin))
 	if err := r.nd.Publish(r.runCtx, topic, msg.Payload); err != nil {
 		slog.Error("publish sync message failed", "node", r.num, "slot", slot, "subnet", ss.syncSubnet, "err", err)
 	}
@@ -1430,8 +1453,12 @@ func (r *NodeRunner) emitAggregate(slot int, ss *slotState) {
 	ss.aggEmitOnce.Do(func() {
 		at := time.Now()
 		for _, subnet := range ss.aggSubnets {
-			msg := validator.MakeAggregate(slot, subnet, r.num)
-			r.tracer.OnPublish(metrics.AggregateID(slot, subnet, r.num), false, at)
+			bits := r.aggregationBits(voteKey{slot: slot, committee: subnet}, r.view.CommitteeSize,
+				at)
+			msg := validator.MakeAggregate(slot, subnet, r.num, bits)
+			r.tracer.OnPublish(metrics.Agg(metrics.AggregateID(slot, subnet, r.num), at, bits))
+			r.offerInclusion(node.KindAggregate, slot, subnet, candidate{heldAgg: heldAgg{
+				aggregator: r.num, bits: bits, at: at}})
 			if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
 				slog.Error("publish aggregate failed", "node", r.num, "slot", slot, "subnet", subnet, "err", err)
 			}
@@ -1448,7 +1475,7 @@ func (r *NodeRunner) emitSyncContribution(slot int, ss *slotState) {
 		at := time.Now()
 		for _, subnet := range ss.syncAggSubnets {
 			msg := validator.MakeSyncContribution(slot, subnet, r.num)
-			r.tracer.OnPublish(metrics.SyncContributionID(slot, subnet, r.num), false, at)
+			r.tracer.OnPublish(metrics.Pub(metrics.SyncContributionID(slot, subnet, r.num), at))
 			if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
 				slog.Error("publish sync contribution failed", "node", r.num, "slot", slot, "subnet", subnet, "err", err)
 			}
