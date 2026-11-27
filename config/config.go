@@ -27,6 +27,7 @@ type Config struct {
 	// Replaces attestations and sync.
 	DecoupledConsensus *DecoupledConsensus `json:"decoupled_consensus"`
 	EPBS               EPBS                `json:"epbs"`
+	PQ                 *PQ                 `json:"pq"`
 	// Absent or uniform: validator v on node v % N.
 	ValidatorDistribution *ValidatorDistribution `json:"validator_distribution"`
 	NumSlots              int                    `json:"num_slots"`
@@ -172,6 +173,28 @@ type EPBS struct {
 	PTCDueMs           int  `json:"ptc_due_ms"`
 }
 
+// PQ is the post-quantum mode, segregated decoupled only. Every signed message carries an
+// XMSS signature of SignatureSize bytes, and every aggregate a STARK proof of ProofSize bytes.
+// Each round, ProofAggregators drawn nodes merge up to MergeFanIn FC aggregates of different
+// committees into one merged proof: when that many arrive, or at MergeDueMs into the round.
+// Compute is a sleep. An aggregator proves ProveMsPerSignature per attester after its
+// deadline, a merge takes MergeMsPerProof per input, and each hop verifies XMSSVerifyMs per
+// signature, AggregateVerifyMs per FC aggregate and MergedVerifyMs per merged proof. Defaults:
+// XMSS_SIGNATURE_SIZE of the consensus-specs pq branch, leanVM aggregation benchmarks.
+type PQ struct {
+	Enabled             bool    `json:"enabled"`
+	SignatureSize       int     `json:"signature_size"`
+	ProofSize           int     `json:"proof_size"`
+	ProofAggregators    int     `json:"proof_aggregators"` // per round; 0 ⇒ no merge
+	MergeFanIn          int     `json:"merge_fan_in"`
+	MergeDueMs          int     `json:"merge_due_ms"`
+	ProveMsPerSignature float64 `json:"prove_ms_per_signature"`
+	MergeMsPerProof     float64 `json:"merge_ms_per_proof"`
+	XMSSVerifyMs        float64 `json:"xmss_verify_ms"`
+	AggregateVerifyMs   float64 `json:"aggregate_verify_ms"`
+	MergedVerifyMs      float64 `json:"merged_verify_ms"`
+}
+
 // ValidatorDistribution: uniform keeps v % N. tiered: regular nodes draw 1..len(weights)
 // keys, supernodes a truncated log-normal; explicit takes Counts. Under both, V is Σ counts
 // and attestation.validators is ignored.
@@ -261,6 +284,15 @@ func DefaultEPBS() EPBS {
 	}
 }
 
+// DefaultPQ: a 16 → 1 merge takes 1.33 s, aggregating 1,400 signatures 1.12 s (AX42).
+func DefaultPQ() PQ {
+	return PQ{
+		Enabled: true, SignatureSize: 2404, ProofSize: 300_000, ProofAggregators: 4,
+		MergeFanIn: 16, MergeDueMs: 12000, ProveMsPerSignature: 0.8, MergeMsPerProof: 83.125,
+		XMSSVerifyMs: 0.01, AggregateVerifyMs: 6, MergedVerifyMs: 9,
+	}
+}
+
 func DefaultValidatorDistribution() ValidatorDistribution {
 	return ValidatorDistribution{
 		Type:    "uniform",
@@ -333,6 +365,10 @@ func Parse(data []byte) (*Config, error) {
 	if present("decoupled_consensus") {
 		d := DefaultDecoupledConsensus()
 		c.DecoupledConsensus = &d
+	}
+	if present("pq") {
+		q := DefaultPQ()
+		c.PQ = &q
 	}
 	if present("validator_distribution") {
 		v := DefaultValidatorDistribution()
@@ -413,6 +449,10 @@ func (c *Config) DecoupledOn() bool {
 	return c.DecoupledConsensus != nil && c.DecoupledConsensus.Enabled
 }
 
+func (c *Config) PQOn() bool {
+	return c.PQ != nil && c.PQ.Enabled
+}
+
 func (c *Config) distUniform() bool {
 	return c.ValidatorDistribution == nil || c.ValidatorDistribution.Type == "uniform"
 }
@@ -480,7 +520,7 @@ func (c *Config) Validate() error {
 			c.StartupSeconds, c.MeshJoinStaggerSeconds)
 	}
 	for _, check := range []func() error{
-		c.checkDataColumns, c.checkSync, c.checkDecoupled, c.checkPartialTransport,
+		c.checkDataColumns, c.checkSync, c.checkDecoupled, c.checkPQ, c.checkPartialTransport,
 		c.checkValidatorDistribution,
 	} {
 		if err := check(); err != nil {
@@ -597,6 +637,38 @@ func (c *Config) checkDecoupled() error {
 	return nil
 }
 
+func (c *Config) checkPQ() error {
+	if !c.PQOn() {
+		return nil
+	}
+	if !c.DecoupledOn() || !c.DecoupledConsensus.ValidatorSegregation {
+		return errors.New("pq needs decoupled_consensus with validator_segregation")
+	}
+	if c.Attestation.Transport == "partial" {
+		return errors.New("pq excludes attestation.transport: partial")
+	}
+	q := c.PQ
+	if q.SignatureSize <= 0 || q.ProofSize <= 0 {
+		return errors.New("pq.signature_size and pq.proof_size must be > 0")
+	}
+	if q.ProofAggregators < 0 || q.ProofAggregators > c.Topology.NumNodes {
+		return fmt.Errorf("pq.proof_aggregators (%d) must be in [0, N (%d)]",
+			q.ProofAggregators, c.Topology.NumNodes)
+	}
+	if q.MergeFanIn < 1 {
+		return errors.New("pq.merge_fan_in must be >= 1")
+	}
+	if aggMs := c.FinalityAggregationDueMs(); q.MergeDueMs <= aggMs {
+		return fmt.Errorf("pq.merge_due_ms (%d) must be > the aggregation deadline (%d ms)",
+			q.MergeDueMs, aggMs)
+	}
+	if min(q.ProveMsPerSignature, q.MergeMsPerProof, q.XMSSVerifyMs, q.AggregateVerifyMs,
+		q.MergedVerifyMs) < 0 {
+		return errors.New("pq compute times must be >= 0")
+	}
+	return nil
+}
+
 func (c *Config) checkPartialTransport() error {
 	a := c.Attestation
 	if a == nil || a.Transport != "partial" {
@@ -683,6 +755,11 @@ func (c *Config) Resolved() Config {
 		d := DefaultDecoupledConsensus()
 		d.Enabled = false
 		r.DecoupledConsensus = &d
+	}
+	if c.PQ == nil {
+		q := DefaultPQ()
+		q.Enabled = false
+		r.PQ = &q
 	}
 	return r
 }

@@ -73,6 +73,7 @@ type Run struct {
 	Sync               SyncConfig               `json:"sync"`
 	DecoupledConsensus DecoupledConsensusConfig `json:"decoupled_consensus"`
 	EPBS               EPBSConfig               `json:"epbs"`
+	PQ                 PQConfig                 `json:"pq"`
 }
 
 type GossipsubConfig struct {
@@ -137,6 +138,20 @@ type EPBSConfig struct {
 	PayloadOffsetMs    int  `json:"payload_offset_ms"`
 	PayloadJitterMs    int  `json:"payload_jitter_ms"`
 	PTCDueMs           int  `json:"ptc_due_ms"`
+}
+
+// PQConfig is the post-quantum send path. The proof aggregators come from the plan.
+type PQConfig struct {
+	Enabled             bool    `json:"enabled"`
+	SignatureSize       int     `json:"signature_size"`
+	ProofSize           int     `json:"proof_size"`
+	MergeFanIn          int     `json:"merge_fan_in"`
+	MergeDueMs          int     `json:"merge_due_ms"`
+	ProveMsPerSignature float64 `json:"prove_ms_per_signature"`
+	MergeMsPerProof     float64 `json:"merge_ms_per_proof"`
+	XMSSVerifyMs        float64 `json:"xmss_verify_ms"`
+	AggregateVerifyMs   float64 `json:"aggregate_verify_ms"`
+	MergedVerifyMs      float64 `json:"merged_verify_ms"`
 }
 
 // AttesterRef is one committee seat: which node publishes, which validator, on which

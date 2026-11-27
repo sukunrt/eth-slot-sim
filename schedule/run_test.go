@@ -22,7 +22,7 @@ func TestLoadRunFixtureContract(t *testing.T) {
 		Attestation: AttestationConfig{
 			Enabled: false, AttestationDueMs: 3500, AggregateDueMs: 7500, PrepMs: 25,
 			VerifyDelayMs: 11, PerItemMs: 0.02, BatchWindowMs: 9, BatchMaxItems: 250,
-			Transport: "partial",
+			Transport: "classic",
 			Partial: PartialConfig{PublishIntervalMs: 30, MaxPeersPerAttestation: 4,
 				MaxIWantPerPosition: 7, AttestationDataSize: 160, SignatureSize: 112,
 				DisableMetadataGossip: true},
@@ -36,6 +36,9 @@ func TestLoadRunFixtureContract(t *testing.T) {
 			FCAttestationStaggerStepMs: 500, FCCommitteesPerSubnetPerSlot: 1},
 		EPBS: EPBSConfig{Enabled: true, ConsensusBlockSize: 3072, PayloadOffsetMs: 400,
 			PayloadJitterMs: 600, PTCDueMs: 8500},
+		PQ: PQConfig{Enabled: true, SignatureSize: 2000, ProofSize: 250000, MergeFanIn: 8,
+			MergeDueMs: 9500, ProveMsPerSignature: 0.7, MergeMsPerProof: 80, XMSSVerifyMs: 0.02,
+			AggregateVerifyMs: 5, MergedVerifyMs: 8},
 	}
 	if a.Run != want {
 		t.Fatalf("run = %+v, want %+v", a.Run, want)

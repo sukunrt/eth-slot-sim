@@ -14,8 +14,9 @@ import (
 )
 
 // runFixtureYAML is the config behind schedule/testdata/run_schedule.json: every optional block
-// on (sync excepted: decoupled replaces it) and every knob off its default, so a dropped field
-// or a missed seconds→ms conversion shows up as a wrong value.
+// on (sync excepted: decoupled replaces it) and every knob off its default (transport excepted:
+// pq excludes partial), so a dropped field or a missed seconds→ms conversion shows up as a wrong
+// value.
 const runFixtureYAML = `
 topology:
   num_nodes: 12
@@ -38,7 +39,7 @@ attestation:
   per_item_ms: 0.02
   batch_window_ms: 9
   batch_max_items: 250
-  transport: partial
+  transport: classic
   partial:
     publish_interval_ms: 30
     max_peers_per_attestation: 4
@@ -73,6 +74,17 @@ epbs:
   payload_jitter_ms: 600
   ptc_size: 5
   ptc_due_ms: 8500
+pq:
+  signature_size: 2000
+  proof_size: 250000
+  proof_aggregators: 3
+  merge_fan_in: 8
+  merge_due_ms: 9500
+  prove_ms_per_signature: 0.7
+  merge_ms_per_proof: 80
+  xmss_verify_ms: 0.02
+  aggregate_verify_ms: 5
+  merged_verify_ms: 8
 num_slots: 4
 slot_duration_seconds: 10
 block_size: 65536
@@ -192,6 +204,7 @@ func TestRunSectionPhasesOffByDefault(t *testing.T) {
 		{[]string{"attestation", "enabled"}, false},
 		{[]string{"sync", "enabled"}, false},
 		{[]string{"decoupled_consensus", "enabled"}, false},
+		{[]string{"pq", "enabled"}, false},
 		{[]string{"attestation", "transport"}, "classic"},
 		{[]string{"data_columns", "verify_parallelism_regular"}, 4},
 		{[]string{"attestation", "partial", "signature_size"}, 96},

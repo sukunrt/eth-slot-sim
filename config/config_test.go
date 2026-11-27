@@ -67,6 +67,8 @@ func decoupled(dc string) string { return decoupledYAML("false", cols8, dc) }
 
 func segregated(extra string) string { return decoupled(segBody + extra) }
 
+func pq(body string) string { return segregated("") + "pq:\n" + body }
+
 func TestLoadMinimal(t *testing.T) {
 	c := mustLoad(t, "topology:\n  num_nodes: 12\n  degree: 4\nnum_slots: 3\nblock_size: 65536\n")
 	got := []int{c.Topology.NumNodes, c.Topology.Degree, c.NumSlots, c.BlockSize,
@@ -170,6 +172,11 @@ func TestLoads(t *testing.T) {
 			func(c *Config) any { return c.Attestation.Transport },
 			"partial",
 		},
+		{
+			"pq", pq("  merge_fan_in: 8\n"),
+			func(c *Config) any { return [3]any{c.PQOn(), c.PQ.MergeFanIn, c.PQ.SignatureSize} },
+			[3]any{true, 8, 2404},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -241,6 +248,13 @@ func TestDefaults(t *testing.T) {
 				FCAttestationStaggerTailMs: 2000, FCAttestationStaggerStepMs: 1000,
 				FCCommitteesPerSubnetPerSlot: 1},
 		},
+		{
+			"pq", DefaultPQ(),
+			PQ{Enabled: true, SignatureSize: 2404, ProofSize: 300_000, ProofAggregators: 4,
+				MergeFanIn: 16, MergeDueMs: 12000, ProveMsPerSignature: 0.8,
+				MergeMsPerProof: 83.125, XMSSVerifyMs: 0.01, AggregateVerifyMs: 6,
+				MergedVerifyMs: 9},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -271,6 +285,10 @@ func TestDisabledSkipsValidation(t *testing.T) {
 			"topology:\n  num_nodes: 16\n" +
 				"decoupled_consensus:\n  enabled: false\n  fs_subnets: 99\n",
 			func(c *Config) bool { return c.DecoupledConsensus.Enabled },
+		},
+		{
+			"pq", "topology:\n  num_nodes: 16\npq:\n  enabled: false\n  merge_fan_in: 0\n",
+			func(c *Config) bool { return c.PQOn() },
 		},
 	}
 	for _, tt := range tests {
@@ -357,6 +375,18 @@ func TestInvalidConfig(t *testing.T) {
 		{"partial_transport_needs_a_phase",
 			"topology:\n  num_nodes: 8\n" +
 				"attestation:\n  enabled: false\n  validators: 16\n  transport: partial\n", ""},
+		{"pq_requires_decoupled", "topology:\n  num_nodes: 16\npq:\n  enabled: true\n",
+			"validator_segregation"},
+		{"pq_requires_segregation", decoupled(dcBody) + "pq:\n  enabled: true\n",
+			"validator_segregation"},
+		{"pq_excludes_partial", strings.Replace(pq("  enabled: true\n"), "attestation:\n",
+			"attestation:\n  transport: partial\n", 1), "excludes"},
+		{"pq_sizes_positive", pq("  proof_size: 0\n"), "> 0"},
+		{"pq_proof_aggregators_at_most_n", pq("  proof_aggregators: 17\n"), "N (16)"},
+		{"pq_merge_fan_in_at_least_one", pq("  merge_fan_in: 0\n"), ">= 1"},
+		// Per AC slot: 67%·12 s = 8040 ms.
+		{"pq_merge_due_after_deadline", pq("  merge_due_ms: 8040\n"), "aggregation deadline"},
+		{"pq_compute_non_negative", pq("  merge_ms_per_proof: -1\n"), ">= 0"},
 		{"partial_block_rejects_unknown_keys",
 			"topology:\n  num_nodes: 8\n" +
 				"attestation:\n  validators: 16\n  transport: partial\n" +
