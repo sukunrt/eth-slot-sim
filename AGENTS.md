@@ -123,9 +123,11 @@ go generate ./pb     # after editing .proto files
   (columns ride the payload; votes gate on the consensus block alone) and composes with
   every phase.
 - PQ (`pq:` block) is a mode on segregated decoupled consensus: XMSS-sized signed
-  messages, STARK-proof FC aggregates proved after their deadline, and per-round proof
-  aggregators that merge them into one merged aggregate (kind 13). Each node has one
-  prover. PQ excludes the partial transport.
+  messages and STARK-proof FC aggregates proved after their deadline. `merge_mode`
+  (no default) picks who merges them: per-round proof aggregators that gossip a merged
+  aggregate (kind 13), or the proposer of slot n + `inclusion_delay_slots` into its
+  block (consensus-specs pq). Each node has one prover; every merge is traced. PQ
+  excludes the partial transport.
 
 The design/results markdowns (`*-spec.md`, `improvements.md`, `run.md`) were removed once
 their content was implemented or superseded; see the repo history.

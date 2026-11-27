@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/ethp2p/slot-sim/schedule"
 )
 
+// pqFullRunYAML is a small pq run; its pq block (with the merge mode) is appended.
 const pqFullRunYAML = `
 topology: {num_nodes: 12, degree: 4, seed: 3, super_node_fraction: 0.5}
 attestation: {enabled: false, validators: 96}
@@ -27,12 +29,6 @@ decoupled_consensus:
   round_aggregation_fraction: 50
   fc_committees_per_subnet_per_slot: 2
 epbs: {consensus_block_size: 4096, ptc_size: 8}
-pq:
-  merge_mode: proof_aggregators
-  proof_size: 20000
-  proof_aggregators: 2
-  merge_fan_in: 6
-  merge_due_ms: 11000
 num_slots: 3
 block_size: 4096
 startup_seconds: 3
@@ -42,14 +38,11 @@ drain_seconds: 12
 seed: 4
 `
 
-// PQ end to end over simnet: a config goes through the plan into schedule.json, and RunNode (the
-// path both backends take) runs it. Every round's FC attestations reach their subnet, and each
-// proof aggregator publishes one merged aggregate that reaches every other node.
-func TestPQFromConfig(t *testing.T) {
-	if raceEnabled {
-		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
-	}
-	c, err := config.Parse([]byte(pqFullRunYAML))
+// runPQConfig plans yaml into schedule.json and runs it through RunNode on simnet.
+func runPQConfig(t *testing.T, yaml string,
+	check func(t *testing.T, a *schedule.Assignment, clock *pubClock, runStart time.Time)) {
+	t.Helper()
+	c, err := config.Parse([]byte(yaml))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,8 +62,22 @@ func TestPQFromConfig(t *testing.T) {
 		nw := fleetNetsim(t, a, netsim.Config{N: a.Params.N, P: 4, Seed: 1,
 			MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
 		clock := &pubClock{Recorder: metrics.NewRecorder(), at: map[metrics.MsgID]time.Time{}}
-		runFleet(t, nw, a, clock)
+		runStart := runFleet(t, nw, a, clock)
+		check(t, a, clock, runStart)
+	})
+}
 
+// PQ end to end over simnet: a config goes through the plan into schedule.json, and RunNode (the
+// path both backends take) runs it. Every round's FC attestations reach their subnet, and each
+// proof aggregator publishes one merged aggregate that reaches every other node.
+func TestPQFromConfig(t *testing.T) {
+	if raceEnabled {
+		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
+	}
+	yaml := pqFullRunYAML + "pq: {merge_mode: proof_aggregators, proof_size: 20000, " +
+		"proof_aggregators: 2, merge_fan_in: 6, merge_due_ms: 11000}\n"
+	runPQConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
+		_ time.Time) {
 		receivers := map[metrics.MsgID]map[int]bool{}
 		for _, ar := range clock.Arrivals() {
 			if ar.ID.Kind == node.KindMergedAggregate {
@@ -99,6 +106,53 @@ func TestPQFromConfig(t *testing.T) {
 		}
 		if len(receivers) != 2*a.Params.NumSlots {
 			t.Fatalf("%d merged aggregates arrived, want %d", len(receivers), 2*a.Params.NumSlots)
+		}
+	})
+}
+
+// The proposer merge end to end: the proposer of slot n + 2 merges round n's FC aggregates
+// into its consensus block. In this small run every merge holds all 8 committees and ends by
+// its block instant; every consensus block reaches every other node, and nothing is gossiped as
+// a merged aggregate.
+func TestPQProposerFromConfig(t *testing.T) {
+	if raceEnabled {
+		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
+	}
+	yaml := strings.Replace(pqFullRunYAML, "num_slots: 3", "num_slots: 4", 1) +
+		"pq: {merge_mode: proposer, proof_size: 20000, merge_fan_in: 16}\n"
+	runPQConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
+		runStart time.Time) {
+		slotDur := time.Duration(a.Run.SlotDurationSeconds) * time.Second
+		merges := clock.Merges()
+		if len(merges) != a.Params.NumSlots-2 {
+			t.Fatalf("merges %+v, want one per round 0..%d", merges, a.Params.NumSlots-3)
+		}
+		for _, m := range merges {
+			if m.Node != a.Slots[m.Round+2].Proposer || m.Committees != 8 || m.Total != 8 ||
+				m.End.After(m.Due) ||
+				!m.RoundStart.Equal(runStart.Add(time.Duration(m.Round)*slotDur)) {
+				t.Errorf("merge %+v: want slot %d's proposer %d, 8 of 8, ending by due",
+					m, m.Round+2, a.Slots[m.Round+2].Proposer)
+			}
+		}
+		blockReceivers := map[int]map[int]bool{}
+		for _, ar := range clock.Arrivals() {
+			switch ar.ID.Kind {
+			case node.KindMergedAggregate:
+				t.Fatalf("merged aggregate gossiped under the proposer merge: %+v", ar)
+			case node.KindConsensusBlock:
+				if blockReceivers[ar.ID.Slot] == nil {
+					blockReceivers[ar.ID.Slot] = map[int]bool{}
+				}
+				blockReceivers[ar.ID.Slot][ar.Node] = true
+			}
+		}
+		for slot := range a.Params.NumSlots {
+			assertRoundAttestationCoverage(t, a, clock.Recorder, slot)
+			if got := len(blockReceivers[slot]); got != a.Params.N-1 {
+				t.Errorf("slot %d consensus block reached %d nodes, want %d", slot, got,
+					a.Params.N-1)
+			}
 		}
 	})
 }
