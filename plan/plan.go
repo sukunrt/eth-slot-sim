@@ -113,7 +113,7 @@ func draw(c *config.Config) (*schedule.Assignment, error) {
 		p.AcSlotsPerFinalitySlot = dc.AcSlotsPerFinalitySlot
 		p.FsSubnets = dc.FsSubnets
 		p.FinalityAttestationAggregators = dc.FinalityAttestationAggregators
-		if c.PQOn() {
+		if c.PQOn() && c.PQ.MergeMode == config.PQMergeProofAggregators {
 			p.ProofAggregators = c.PQ.ProofAggregators
 		}
 		p.ValidatorSegregation = dc.ValidatorSegregation

@@ -1055,6 +1055,7 @@ decoupled_consensus:
   round_aggregation_fraction: 75
 pq:
   enabled: true
+  merge_mode: proof_aggregators
   merge_due_ms: 18000
 epbs:
   enabled: true

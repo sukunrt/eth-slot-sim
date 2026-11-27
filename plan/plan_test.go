@@ -75,6 +75,7 @@ epbs:
   ptc_size: 5
   ptc_due_ms: 8500
 pq:
+  merge_mode: proof_aggregators
   signature_size: 2000
   proof_size: 250000
   proof_aggregators: 3

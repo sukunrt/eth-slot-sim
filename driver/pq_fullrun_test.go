@@ -27,7 +27,12 @@ decoupled_consensus:
   round_aggregation_fraction: 50
   fc_committees_per_subnet_per_slot: 2
 epbs: {consensus_block_size: 4096, ptc_size: 8}
-pq: {proof_size: 20000, proof_aggregators: 2, merge_fan_in: 6, merge_due_ms: 11000}
+pq:
+  merge_mode: proof_aggregators
+  proof_size: 20000
+  proof_aggregators: 2
+  merge_fan_in: 6
+  merge_due_ms: 11000
 num_slots: 3
 block_size: 4096
 startup_seconds: 3

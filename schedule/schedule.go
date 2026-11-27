@@ -146,6 +146,8 @@ type PQConfig struct {
 	Enabled             bool    `json:"enabled"`
 	SignatureSize       int     `json:"signature_size"`
 	ProofSize           int     `json:"proof_size"`
+	MergeMode           string  `json:"merge_mode"`
+	InclusionDelaySlots int     `json:"inclusion_delay_slots"`
 	MergeFanIn          int     `json:"merge_fan_in"`
 	MergeDueMs          int     `json:"merge_due_ms"`
 	ProveMsPerSignature float64 `json:"prove_ms_per_signature"`

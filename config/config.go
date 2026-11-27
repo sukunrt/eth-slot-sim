@@ -176,9 +176,12 @@ type EPBS struct {
 
 // PQ is the post-quantum mode, segregated decoupled only. Every signed message carries an
 // XMSS signature of SignatureSize bytes, and every aggregate a STARK proof of ProofSize bytes.
-// Each round, ProofAggregators drawn nodes merge up to MergeFanIn FC aggregates of different
-// committees into one merged proof: when that many arrive, or at MergeDueMs into the round.
-// Compute is a sleep. An aggregator proves ProveMsPerSignature per attester after its
+// MergeMode (no default) says who merges the FC aggregates of different committees, up to
+// MergeFanIn of them. proof_aggregators: each round, ProofAggregators drawn nodes merge when
+// that many arrive, or at MergeDueMs into the round, and gossip the merged aggregate. proposer:
+// the proposer of slot n + InclusionDelaySlots merges round n's into its block, the merge ending
+// by its block instant (consensus-specs pq: MIN_ATTESTATION_INCLUSION_DELAY_PQ). Compute is a
+// sleep. An aggregator proves ProveMsPerSignature per attester after its
 // deadline, a merge takes MergeMsPerProof per input, and each hop verifies XMSSVerifyMs per
 // signature, AggregateVerifyMs per FC aggregate and MergedVerifyMs per merged proof. Defaults:
 // XMSS_SIGNATURE_SIZE of the consensus-specs pq branch, leanVM aggregation benchmarks.
@@ -186,7 +189,9 @@ type PQ struct {
 	Enabled             bool    `json:"enabled"`
 	SignatureSize       int     `json:"signature_size"`
 	ProofSize           int     `json:"proof_size"`
+	MergeMode           string  `json:"merge_mode"`        // proof_aggregators | proposer
 	ProofAggregators    int     `json:"proof_aggregators"` // per round; 0 ⇒ no merge
+	InclusionDelaySlots int     `json:"inclusion_delay_slots"`
 	MergeFanIn          int     `json:"merge_fan_in"`
 	MergeDueMs          int     `json:"merge_due_ms"`
 	ProveMsPerSignature float64 `json:"prove_ms_per_signature"`
@@ -286,12 +291,19 @@ func DefaultEPBS() EPBS {
 	}
 }
 
-// DefaultPQ: a 16 → 1 merge takes 1.33 s, aggregating 1,400 signatures 1.12 s (AX42).
+// The pq merge modes.
+const (
+	PQMergeProofAggregators = "proof_aggregators"
+	PQMergeProposer         = "proposer"
+)
+
+// DefaultPQ: a 16 → 1 merge takes 1.33 s, aggregating 1,400 signatures 1.12 s (AX42). MergeMode
+// has no default: a pq config must name it.
 func DefaultPQ() PQ {
 	return PQ{
 		Enabled: true, SignatureSize: 2404, ProofSize: 300_000, ProofAggregators: 4,
-		MergeFanIn: 16, MergeDueMs: 12000, ProveMsPerSignature: 0.8, MergeMsPerProof: 83.125,
-		XMSSVerifyMs: 0.01, AggregateVerifyMs: 6, MergedVerifyMs: 9,
+		InclusionDelaySlots: 2, MergeFanIn: 16, MergeDueMs: 12000, ProveMsPerSignature: 0.8,
+		MergeMsPerProof: 83.125, XMSSVerifyMs: 0.01, AggregateVerifyMs: 6, MergedVerifyMs: 9,
 	}
 }
 
@@ -653,16 +665,33 @@ func (c *Config) checkPQ() error {
 	if q.SignatureSize <= 0 || q.ProofSize <= 0 {
 		return errors.New("pq.signature_size and pq.proof_size must be > 0")
 	}
-	if q.ProofAggregators < 0 || q.ProofAggregators > c.Topology.NumNodes {
-		return fmt.Errorf("pq.proof_aggregators (%d) must be in [0, N (%d)]",
-			q.ProofAggregators, c.Topology.NumNodes)
-	}
 	if q.MergeFanIn < 1 {
 		return errors.New("pq.merge_fan_in must be >= 1")
 	}
-	if aggMs := c.FinalityAggregationDueMs(); q.MergeDueMs <= aggMs {
-		return fmt.Errorf("pq.merge_due_ms (%d) must be > the aggregation deadline (%d ms)",
-			q.MergeDueMs, aggMs)
+	switch q.MergeMode {
+	case PQMergeProofAggregators:
+		if c.set["pq.inclusion_delay_slots"] {
+			return errors.New("pq.inclusion_delay_slots is for merge_mode: proposer")
+		}
+		if q.ProofAggregators < 0 || q.ProofAggregators > c.Topology.NumNodes {
+			return fmt.Errorf("pq.proof_aggregators (%d) must be in [0, N (%d)]",
+				q.ProofAggregators, c.Topology.NumNodes)
+		}
+		if aggMs := c.FinalityAggregationDueMs(); q.MergeDueMs <= aggMs {
+			return fmt.Errorf("pq.merge_due_ms (%d) must be > the aggregation deadline (%d ms)",
+				q.MergeDueMs, aggMs)
+		}
+	case PQMergeProposer:
+		for _, k := range []string{"proof_aggregators", "merge_due_ms"} {
+			if c.set["pq."+k] {
+				return fmt.Errorf("pq.%s is for merge_mode: proof_aggregators", k)
+			}
+		}
+		if q.InclusionDelaySlots < 1 {
+			return errors.New("pq.inclusion_delay_slots must be >= 1")
+		}
+	default:
+		return fmt.Errorf("pq.merge_mode %q: set proof_aggregators or proposer", q.MergeMode)
 	}
 	if min(q.ProveMsPerSignature, q.MergeMsPerProof, q.XMSSVerifyMs, q.AggregateVerifyMs,
 		q.MergedVerifyMs) < 0 {

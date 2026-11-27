@@ -36,7 +36,8 @@ func TestLoadRunFixtureContract(t *testing.T) {
 			FCAttestationStaggerStepMs: 500, FCCommitteesPerSubnetPerSlot: 1},
 		EPBS: EPBSConfig{Enabled: true, ConsensusBlockSize: 3072, PayloadOffsetMs: 400,
 			PayloadJitterMs: 600, PTCDueMs: 8500},
-		PQ: PQConfig{Enabled: true, SignatureSize: 2000, ProofSize: 250000, MergeFanIn: 8,
+		PQ: PQConfig{Enabled: true, SignatureSize: 2000, ProofSize: 250000,
+			MergeMode: "proof_aggregators", InclusionDelaySlots: 2, MergeFanIn: 8,
 			MergeDueMs: 9500, ProveMsPerSignature: 0.7, MergeMsPerProof: 80, XMSSVerifyMs: 0.02,
 			AggregateVerifyMs: 5, MergedVerifyMs: 8},
 	}

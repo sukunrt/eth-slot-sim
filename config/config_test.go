@@ -67,7 +67,13 @@ func decoupled(dc string) string { return decoupledYAML("false", cols8, dc) }
 
 func segregated(extra string) string { return decoupled(segBody + extra) }
 
-func pq(body string) string { return segregated("") + "pq:\n" + body }
+func pq(body string) string {
+	return segregated("") + "pq:\n  merge_mode: proof_aggregators\n" + body
+}
+
+func pqProposer(body string) string {
+	return segregated("") + "pq:\n  merge_mode: proposer\n" + body
+}
 
 func TestLoadMinimal(t *testing.T) {
 	c := mustLoad(t, "topology:\n  num_nodes: 12\n  degree: 4\nnum_slots: 3\nblock_size: 65536\n")
@@ -177,6 +183,11 @@ func TestLoads(t *testing.T) {
 			func(c *Config) any { return [3]any{c.PQOn(), c.PQ.MergeFanIn, c.PQ.SignatureSize} },
 			[3]any{true, 8, 2404},
 		},
+		{
+			"pq_proposer", pqProposer("  inclusion_delay_slots: 3\n"),
+			func(c *Config) any { return [2]any{c.PQ.MergeMode, c.PQ.InclusionDelaySlots} },
+			[2]any{PQMergeProposer, 3},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -252,7 +263,7 @@ func TestDefaults(t *testing.T) {
 		{
 			"pq", DefaultPQ(),
 			PQ{Enabled: true, SignatureSize: 2404, ProofSize: 300_000, ProofAggregators: 4,
-				MergeFanIn: 16, MergeDueMs: 12000, ProveMsPerSignature: 0.8,
+				InclusionDelaySlots: 2, MergeFanIn: 16, MergeDueMs: 12000, ProveMsPerSignature: 0.8,
 				MergeMsPerProof: 83.125, XMSSVerifyMs: 0.01, AggregateVerifyMs: 6,
 				MergedVerifyMs: 9},
 		},
@@ -380,6 +391,16 @@ func TestInvalidConfig(t *testing.T) {
 			"validator_segregation"},
 		{"pq_requires_segregation", decoupled(dcBody) + "pq:\n  enabled: true\n",
 			"validator_segregation"},
+		{"pq_merge_mode_required", segregated("") + "pq:\n  enabled: true\n", "merge_mode"},
+		{"pq_merge_mode_known", segregated("") + "pq:\n  merge_mode: builder\n", "merge_mode"},
+		{"pq_proposer_rejects_proof_aggregators", pqProposer("  proof_aggregators: 2\n"),
+			"proof_aggregators is for"},
+		{"pq_proposer_rejects_merge_due", pqProposer("  merge_due_ms: 11000\n"),
+			"merge_due_ms is for"},
+		{"pq_proposer_inclusion_delay_positive", pqProposer("  inclusion_delay_slots: 0\n"),
+			">= 1"},
+		{"pq_proof_aggregators_rejects_inclusion_delay", pq("  inclusion_delay_slots: 2\n"),
+			"inclusion_delay_slots is for"},
 		{"pq_excludes_partial", strings.Replace(pq("  enabled: true\n"), "attestation:\n",
 			"attestation:\n  transport: partial\n", 1), "excludes"},
 		{"pq_sizes_positive", pq("  proof_size: 0\n"), "> 0"},
