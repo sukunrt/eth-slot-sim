@@ -645,6 +645,15 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
                 if cov:
                     ca._print_coverage_at_deadline(kinds, cov, schedule_data)
 
+            if any(sp.get("proof_aggregators") for sp in schedule_data["slots"]):
+                published, _ = ca._merged_aggregate_published(schedule_data)
+                rep, k_ok = _global_kind(
+                    con, "merged aggregate", "merged aggregates (distinct)",
+                    ca.MERGED_AGGREGATE_KIND, published, n,
+                )
+                ok = ok and k_ok
+                kinds["merged_aggregates"] = rep
+
         counts = schedule_data.get("validator_counts")
         if counts:
             top = sorted(enumerate(counts), key=lambda x: -x[1])[:10]

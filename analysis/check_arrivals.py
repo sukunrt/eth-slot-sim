@@ -63,6 +63,7 @@ FINALITY_AGGREGATE_KIND = 9
 CONSENSUS_BLOCK_KIND = 10
 EXECUTION_PAYLOAD_KIND = 11
 PTC_VOTE_KIND = 12
+MERGED_AGGREGATE_KIND = 13
 
 # pub key: (kind, slot, subnet, attester, origin) -> (t_ns, voted_block)
 PubKey = tuple[int, int, int, int, int]
@@ -962,19 +963,18 @@ def _print_coverage_at_deadline(
         print(f"    slot {slot}: {line}")
 
 
-def analyze_finality_aggregates(
-    pubs: dict[PubKey, tuple[int, bool]], arrs: list[Arrival], schedule_data: dict
+def _global_aggregates(
+    kind: int, published: set[tuple[int, int, int]], n: int,
+    pubs: dict[PubKey, tuple[int, bool]], arrs: list[Arrival],
 ) -> AggregateResult:
-    """Cross-check finality-aggregate arrivals (Shadow slog) against the aggregator sets — the same
-    global-topic, distinct-per-aggregator shape as aggregates (aggregator in the attester field,
-    origin -1). The finality slot rides the slot field."""
-    published, n = _finality_aggregate_published(schedule_data)
-    agg_pubs = {(s, sub, a): t for (k, s, sub, a, _o), (t, _v) in pubs.items() if k == FINALITY_AGGREGATE_KIND}
+    """Cross-check a distinct-per-aggregator global flood (aggregator in the attester field,
+    origin -1) against its published set."""
+    agg_pubs = {(s, sub, a): t for (k, s, sub, a, _o), (t, _v) in pubs.items() if k == kind}
     counts: Counter = Counter()
     received: dict[tuple[int, int, int], set[int]] = {}
     delays_ms: list[float] = []
     for node, k, slot, subnet, aggregator, _o, t in arrs:
-        if k != FINALITY_AGGREGATE_KIND:
+        if k != kind:
             continue
         counts[(node, slot, subnet, aggregator)] += 1
         received.setdefault((slot, subnet, aggregator), set()).add(node)
@@ -983,16 +983,16 @@ def analyze_finality_aggregates(
     return _aggregate_result(published, n, counts, received, delays_ms)
 
 
-def analyze_finality_aggregates_csv(path: Path, schedule_data: dict) -> AggregateResult:
-    """Finality-aggregate coverage for the simnet backend (kind=9, slot=finality slot,
-    attester=aggregator, no origin)."""
-    published, n = _finality_aggregate_published(schedule_data)
+def _global_aggregates_csv(
+    kind: int, published: set[tuple[int, int, int]], n: int, path: Path
+) -> AggregateResult:
+    """_global_aggregates for the simnet backend's CSV (attester=aggregator, no origin)."""
     counts: Counter = Counter()
     received: dict[tuple[int, int, int], set[int]] = {}
     delays_ms: list[float] = []
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
-            if int(r.get("kind", BLOCK_KIND)) != FINALITY_AGGREGATE_KIND:
+            if int(r.get("kind", BLOCK_KIND)) != kind:
                 continue
             slot, subnet, aggregator = int(r["slot"]), int(r["subnet"]), int(r["attester"])
             node = int(r["node"])
@@ -1000,6 +1000,48 @@ def analyze_finality_aggregates_csv(path: Path, schedule_data: dict) -> Aggregat
             received.setdefault((slot, subnet, aggregator), set()).add(node)
             delays_ms.append(float(r["delay_ms"]))
     return _aggregate_result(published, n, counts, received, delays_ms)
+
+
+def analyze_finality_aggregates(
+    pubs: dict[PubKey, tuple[int, bool]], arrs: list[Arrival], schedule_data: dict
+) -> AggregateResult:
+    """Cross-check finality-aggregate arrivals (Shadow slog) against the aggregator sets — the same
+    global-topic, distinct-per-aggregator shape as aggregates (aggregator in the attester field,
+    origin -1). The finality slot rides the slot field."""
+    published, n = _finality_aggregate_published(schedule_data)
+    return _global_aggregates(FINALITY_AGGREGATE_KIND, published, n, pubs, arrs)
+
+
+def analyze_finality_aggregates_csv(path: Path, schedule_data: dict) -> AggregateResult:
+    """Finality-aggregate coverage for the simnet backend (kind=9, slot=finality slot,
+    attester=aggregator, no origin)."""
+    published, n = _finality_aggregate_published(schedule_data)
+    return _global_aggregates_csv(FINALITY_AGGREGATE_KIND, published, n, path)
+
+
+def _merged_aggregate_published(schedule_data: dict) -> tuple[set[tuple[int, int, int]], int]:
+    """The merged aggregates (AC slot, -1, proof aggregator) of a pq run — one per proof
+    aggregator per slot (slots[].proof_aggregators) — and N."""
+    published = {
+        (sp["slot"], -1, node)
+        for sp in schedule_data["slots"]
+        for node in sp.get("proof_aggregators") or []
+    }
+    return published, schedule_data["params"]["n"]
+
+
+def analyze_merged_aggregates(
+    pubs: dict[PubKey, tuple[int, bool]], arrs: list[Arrival], schedule_data: dict
+) -> AggregateResult:
+    """Merged-aggregate coverage (kind=13, Shadow slog): every node but the proof aggregator."""
+    published, n = _merged_aggregate_published(schedule_data)
+    return _global_aggregates(MERGED_AGGREGATE_KIND, published, n, pubs, arrs)
+
+
+def analyze_merged_aggregates_csv(path: Path, schedule_data: dict) -> AggregateResult:
+    """analyze_merged_aggregates for the simnet backend."""
+    published, n = _merged_aggregate_published(schedule_data)
+    return _global_aggregates_csv(MERGED_AGGREGATE_KIND, published, n, path)
 
 
 def load_proposers(run_dir: Path) -> list[int] | None:
@@ -1364,6 +1406,14 @@ def build_report(run_dir: Path) -> dict:
                 cov = finality_coverage_at_deadline(pubs, arrs, schedule_data)
                 if cov:
                     _print_coverage_at_deadline(kinds, cov, schedule_data)
+
+            if any(sp.get("proof_aggregators") for sp in schedule_data["slots"]):
+                mares = analyze_merged_aggregates(pubs, arrs, schedule_data)
+                ok = ok and mares.ok
+                kinds["merged_aggregates"] = _kind_report(
+                    "merged aggregate", "merged aggregates (distinct)",
+                    mares, pubs, arrs, MERGED_AGGREGATE_KIND,
+                )
 
         counts = schedule_data.get("validator_counts")
         if counts:

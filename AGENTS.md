@@ -71,7 +71,7 @@ mirror + its use in `fromschedule.go`.
 ## Python side (analysis only)
 
 - `analysis/check_arrivals.py` — parses Shadow slog output / simnet CSV into coverage +
-  delay CDFs per message kind. **Contract with Go**: kind ints 1..12 and the MsgID field
+  delay CDFs per message kind. **Contract with Go**: kind ints 1..13 and the MsgID field
   encoding (pinned by `node/registry_test.go` + `metrics/roundtrip_test.go`); don't
   renumber kinds or reshape the CSV/slog fields without updating this file.
 - `analysis/to_parquet.py` + `analysis/duck_report.py` — the DuckDB fast path and the

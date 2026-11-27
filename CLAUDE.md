@@ -1,1 +1,127 @@
-AGENTS.md
+# eth-slot-sim
+
+Network simulator for Ethereum slot-level message dissemination: blocks, attestations +
+aggregates, data columns (DA), sync committee, and the decoupled-consensus design
+(availability chain + finality chain). The output of every run is arrival-delay data —
+who received which message when — analyzed into CDFs/coverage by the Python side.
+
+## Code Conventions
+- Keep comments to a minimum.
+- Don't comment private methods and don't write comments describing what the line does.  
+
+## Architecture (Go)
+
+Layering, bottom-up. Each package has a doc comment worth reading; this is the map.
+
+- `pb/` — generated protobuf wire messages. Regenerate: `go generate ./pb` (needs protoc;
+  edit the `.proto`, never the `.pb.go`).
+- `validator/` — the message-creating half: topic constants, `Make*` payload builders
+  (size-realistic filler), per-slot proposer duties. One file per message family.
+- `node/` — the passive half: libp2p host, gossipsub, join/subscribe/publish, receive →
+  decode → `OnReceive`. **`node/registry.go` is the per-kind message table**: topic match,
+  verify-queue routing, decode + identity/origin extraction. Adding a message kind =
+  proto + `validator.Make*` + one registry entry (+ a Python analyzer). Verification is
+  modeled as sleep: fixed per-hop (block), width-P semaphore (columns), batched
+  single-server queues (floods).
+- `pyrand/` — CPython 3.13's `random.Random`, draw for draw (Mersenne Twister, sample,
+  shuffle, choices, lognormvariate). The planner was ported from Python with it, so each
+  seed's plan is the one Python drew.
+- `config/` — the run config: YAML decoded strictly (unknown keys fail), all defaults and
+  cross-checks in one file. `Resolved()` is schedule.json's `run` section.
+- `schedule/` — `schedule.json`: `generate.go` draws it (the topology seam: validators →
+  nodes → committees/subnets/custody/sync/finality membership, drawn once), the rest is the
+  nodes' reader and per-node accessors. The file also carries `run` (the resolved config;
+  `schedule.Run` mirrors the knobs the nodes read, with the same names — no per-field
+  defaults) and `peers` (each node's long-lived neighbours), so it is the ONLY input either
+  backend needs.
+- `topology/` — `topology.json`: countries (embedded `data/`), bandwidths, the peer graph
+  (`Random` for block-only, `Subnet` for scheduled runs, `Place` for a fixed placement),
+  latency with `latency_multiple` baked in.
+- `plan/` — config → draw + topology + peer graph; writes `schedule.json`, `topology.json`
+  and `config.yaml` into the run dir. `testdata/golden.json` pins the draws (hashes recorded
+  when the Go planner matched the Python one); `-update` only for a deliberate draw change.
+- `shadow/` — `shadow.yaml` and its inline GML network, plus a GML parser (`ParseGML`,
+  `ParseGMLGraph`): the round-trip test reads the graph in `shadow.yaml` back and checks it
+  equals the topology.
+- `metrics/` — `Tracer` (publish/receive events), `MsgID` = Kind + `node.Identity`
+  (identity policy lives on the registry entries; `roundtrip_test.go` pins publish vs
+  receive sides), in-memory `Recorder` for tests, `SlogTracer` for Shadow runs, CSV dump.
+- `driver/` — orchestration: slot clock, `NodeRunner` per node (block→vote coupling, DA
+  gate, deadlines, finality timers). **`driver/fromschedule.go` is the one config seam**:
+  `NewNodeFromSchedule` turns `schedule.Run` into node + runner knobs (cross-checks are
+  errors there), and `RunNode` is the whole node lifecycle — build, dial, join, settle, run,
+  drain — which BOTH backends call, so they cannot drift.
+- `netsim/` — in-process fabric (latency-shaped in-memory links) implementing
+  `driver.Backend`.
+- `cmd/slot-sim-node/` — the one-process-per-node binary for Shadow runs; two flags only
+  (`-node-num`, `-schedule`) plus the QUIC/DNS Shadow backend, then one `RunNode` call.
+- `cmd/simctl/` — the run tool (`go run ./cmd/simctl run|compare --config X`): writes the
+  run dir, builds `slot-sim-node`, runs Shadow (and, for `compare`, simnet), then calls the
+  Python analysis (`analysis.to_parquet`, `analysis.compare`). `--remote` goes through
+  `remote/` (rsync, nohup'd remote simctl, poll, tar).
+- `simnetrun/` — sized in-process comparison run, build-tagged: compiled only with
+  `-tags simnetrun` (driven by `simctl compare`, not by the normal test suite). Its params
+  are three paths (topology, schedule, csv); the scenario rides schedule.json. Uses
+  `testing/synctest`.
+
+Configs live in `configs/*.yaml`. A knob has one name everywhere: snake_case in the config
+and JSON, CamelCase in Go. Adding a knob = `config` field + default + its `schedule.Run`
+mirror + its use in `fromschedule.go`.
+
+## Python side (analysis only)
+
+- `analysis/check_arrivals.py` — parses Shadow slog output / simnet CSV into coverage +
+  delay CDFs per message kind. **Contract with Go**: kind ints 1..13 and the MsgID field
+  encoding (pinned by `node/registry_test.go` + `metrics/roundtrip_test.go`); don't
+  renumber kinds or reshape the CSV/slog fields without updating this file.
+- `analysis/to_parquet.py` + `analysis/duck_report.py` — the DuckDB fast path and the
+  DEFAULT: `check_arrivals.py <run>` converts the run's slog logs to parquet event tables
+  on first use, then analyzes them in SQL (`--raw` re-parses the slog text instead).
+  check_arrivals stays the stdlib-only REFERENCE implementation;
+  the two paths are pinned to identical reports by `tests/test_duck_report.py` — extend
+  both together.
+- `analysis/compare.py <run>` — `simctl compare`'s Shadow-vs-simnet table and
+  `compare.json`.
+- `analysis/plot_bandwidth.py <run> --slot S` — one slot's GossipSub rate per node (median
+  home + median supernode by default), stacked by topic and by kind. Reads
+  `parquet/bandwidth.parquet`, which `to_parquet.py` writes only when the run set
+  `gossipsub_bandwidth_log`.
+- `tests/` — pytest suite for the Python side.
+
+## Two backends, one plan
+
+1. **Simnet (in-process)**: `driver` + `netsim`, used by the Go tests (incl. e2e full-run
+   tests in `driver/*_fullrun_test.go`) and by `simnetrun` for sized comparisons.
+2. **Shadow**: `go run ./cmd/simctl run --config configs/<x>.yaml [--remote sukun@ethp2p]`
+   builds `cmd/slot-sim-node`, writes `schedule.json` + `topology.json` + `shadow.yaml`, runs
+   one process per node under Shadow's virtual clock, then converts the logs to parquet. A
+   `--remote` run is nohup'd on the remote and leaves two tarballs in `~/eth-slot-sim/runs/`:
+   `<name>.tar.gz` (raw slog, the durable artifact) and `<name>-parquet.tar.gz` (small; pull
+   this one and run `analysis/check_arrivals.py <run-dir>`).
+
+Both read the same `schedule.json`, so results are comparable by construction.
+
+## Commands
+
+```bash
+go test ./...        # full Go suite (e2e full-runs included, ~25s)
+go vet ./...
+uv run pytest        # Python suite
+go run ./cmd/simctl run --config configs/<x>.yaml   # Shadow run (add --remote sukun@ethp2p)
+go generate ./pb     # after editing .proto files
+```
+
+## Conventions
+
+- jj (Jujutsu) for VCS; atomic commits, linear history.
+- 100-char lines; `go vet` + modernize clean (generated `pb/*.pb.go` exempt).
+- Comment style is deliberately dense: invariants and "why", at the declaration site.
+- Feature phases are opt-in and layered: block-only → +columns → +attestations/aggregates →
+  +sync → decoupled (which replaces attestation/sync emit). Mutual exclusion is enforced in
+  `driver.NewNodeFromSchedule`, once, for both backends. ePBS is a send-path mode, not a
+  phase: ON by default, it splits the block into consensus block + execution payload
+  (columns ride the payload; votes gate on the consensus block alone) and composes with
+  every phase.
+
+The design/results markdowns (`*-spec.md`, `improvements.md`, `run.md`) were removed once
+their content was implemented or superseded; see the repo history.

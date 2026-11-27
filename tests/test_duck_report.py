@@ -198,11 +198,13 @@ def _decoupled_schedule():
              "ac_voters": [{"node": 0, "val": 0, "subnet": 0, "position": 0},
                            {"node": 1, "val": 1, "subnet": 0, "position": 1}],
              "finality_aggregators": [[{"node": 1, "val": 1, "subnet": 0, "position": 0}],
-                                      [{"node": 3, "val": 3, "subnet": 1, "position": 0}]]},
+                                      [{"node": 3, "val": 3, "subnet": 1, "position": 0}]],
+             "proof_aggregators": [2]},
             {"slot": 1, "proposer": 0, "committees": [], "subnet_of": [],
              "ac_voters": [{"node": 2, "val": 2, "subnet": 0, "position": 0}],
              "finality_aggregators": [[{"node": 0, "val": 0, "subnet": 0, "position": 0}],
-                                      [{"node": 2, "val": 2, "subnet": 1, "position": 0}]]},
+                                      [{"node": 2, "val": 2, "subnet": 1, "position": 0}]],
+             "proof_aggregators": [1]},
         ],
     }
 
@@ -242,12 +244,17 @@ def test_equivalence_decoupled_kinds(tmp_path, capsys):
         *[_arr(i, 9, 0, 1, 3, -1, 5200 + i) for i in (0, 1, 2)],
         _pub(9, 1, 0, 0, -1, 17_000),
         *[_arr(i, 9, 1, 0, 0, -1, 17_200 + i) for i in (1, 2, 3)],
+        # merged aggregates (pq): slot 0's reaches every node; slot 1's misses node 3
+        _pub(13, 0, -1, 2, -1, 10_000),
+        *[_arr(i, 13, 0, -1, 2, -1, 10_300 + i) for i in (0, 1, 3)],
+        _pub(13, 1, -1, 1, -1, 22_000),
+        *[_arr(i, 13, 1, -1, 1, -1, 22_300 + i) for i in (0, 2)],
     ]
     run = _write_run(tmp_path, 4, lines, schedule=_decoupled_schedule(), supernodes={0})
     raw = _assert_equivalent(run, capsys)
     kinds = raw["kinds"]
     assert set(kinds) == {"blocks", "attestations", "ac_votes", "finality_attestations",
-                          "finality_aggregates"}
+                          "finality_aggregates", "merged_aggregates"}
     ac = kinds["ac_votes"]
     assert ac["missing"] == 1 and ac["duplicates"] == 1 and ac["fraction_voted_block"] == 2 / 3
     fatt = kinds["finality_attestations"]
@@ -256,6 +263,7 @@ def test_equivalence_decoupled_kinds(tmp_path, capsys):
     assert fatt["per_slot"]["0"]["count"] == 3 and fatt["cdf_ms"]["count"] == 3
     assert fatt["coverage_at_deadline"] == {"0": {"0": 1.0, "1": 1.0}, "1": {"0": 1.0}}
     assert kinds["finality_aggregates"]["missing"] == 3
+    assert kinds["merged_aggregates"]["missing"] == 1
     assert raw["validators"]["v"] == 4
     assert raw["proposer_guard"]["ok"]
 

@@ -931,6 +931,55 @@ def test_analyze_finality_aggregates_csv_coverage_ok(tmp_path):
     assert res.expected == 6 and res.arrivals == 6 and res.ok
 
 
+def _mapub(slot, aggregator, t_ms):
+    return (
+        f'{{"msg":"publish","kind":13,"slot":{slot},"subnet":-1,"attester":{aggregator},'
+        f'"origin":-1,"voted_block":false,"t_ns":{t_ms * MS}}}'
+    )
+
+
+def _maarr(node, slot, aggregator, t_ms):
+    return (
+        f'{{"msg":"arrival","node":{node},"kind":13,"slot":{slot},"subnet":-1,'
+        f'"attester":{aggregator},"origin":-1,"t_ns":{t_ms * MS}}}'
+    )
+
+
+def _pq_schedule(n, proof_aggregators):
+    # proof_aggregators[s] = the proof aggregator nodes of slot s
+    return {
+        "params": {"n": n},
+        "slots": [
+            {"slot": s, "proof_aggregators": aggs} for s, aggs in enumerate(proof_aggregators)
+        ],
+    }
+
+
+def test_merged_aggregate_coverage():
+    # Slot 0: node 1's merged aggregate reaches every other node. Slot 1: node 2's misses node 0.
+    data = _pq_schedule(4, [[1], [2]])
+    lines = [_mapub(0, 1, 10_000)] + [_maarr(node, 0, 1, 10_300) for node in (0, 2, 3)]
+    pubs, arrs = ca.parse_events(lines)
+    res = ca.analyze_merged_aggregates(pubs, arrs, {**data, "slots": data["slots"][:1]})
+    assert res.published == 1 and res.expected == 3 and res.arrivals == 3 and res.ok
+    lines += [_mapub(1, 2, 22_000)] + [_maarr(node, 1, 2, 22_300) for node in (1, 3)]
+    pubs, arrs = ca.parse_events(lines)
+    res = ca.analyze_merged_aggregates(pubs, arrs, data)
+    assert res.expected == 6 and res.arrivals == 5 and not res.ok
+
+
+def test_analyze_merged_aggregates_csv_coverage_ok(tmp_path):
+    data = _pq_schedule(4, [[0, 3]])
+    csv_path = tmp_path / "simnet_arrivals.csv"
+    rows = ["node,slot,kind,subnet,attester,delay_ms,voted_block"]
+    for agg in (0, 3):
+        for node in sorted(set(range(4)) - {agg}):
+            rows.append(f"{node},0,13,-1,{agg},300,false")
+    csv_path.write_text("\n".join(rows) + "\n")
+    res = ca.analyze_merged_aggregates_csv(csv_path, data)
+    assert res.expected == 6 and res.arrivals == 6 and res.ok
+
+
 # --- the run report (analysis.json + per-slot/loss-structure views) ---
 
 
