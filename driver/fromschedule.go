@@ -133,14 +133,31 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		if run.Attestation.Transport != "classic" {
 			return nil, nil, errors.New("pq.enabled excludes the partial transport")
 		}
-		if a.Params.ProofAggregators > 0 && q.MergeFanIn < 1 {
-			return nil, nil, errors.New("the plan draws proof aggregators but merge_fan_in < 1")
+		delay := 0
+		switch q.MergeMode {
+		case "proof_aggregators":
+			if a.Params.ProofAggregators > 0 && q.MergeFanIn < 1 {
+				return nil, nil, errors.New("the plan draws proof aggregators but merge_fan_in < 1")
+			}
+		case "proposer":
+			if a.Params.ProofAggregators > 0 {
+				return nil, nil, errors.New("pq.merge_mode is proposer but the plan draws proof " +
+					"aggregators")
+			}
+			if q.MergeFanIn < 1 || q.InclusionDelaySlots < 1 {
+				return nil, nil, errors.New("pq.merge_mode is proposer but merge_fan_in or " +
+					"inclusion_delay_slots < 1")
+			}
+			delay = q.InclusionDelaySlots
+		default:
+			return nil, nil, fmt.Errorf("pq.merge_mode %q, want proof_aggregators or proposer",
+				q.MergeMode)
 		}
 		s := validator.PQSizes(q.SignatureSize, q.ProofSize)
 		sizes = &s
 		pq = &PQParams{ProvePerSignature: fms(q.ProveMsPerSignature),
 			MergePerProof: fms(q.MergeMsPerProof), MergeFanIn: q.MergeFanIn,
-			MergeDue: ms(q.MergeDueMs)}
+			MergeDue: ms(q.MergeDueMs), InclusionDelay: delay}
 	}
 
 	att, cols := run.Attestation, run.DataColumns

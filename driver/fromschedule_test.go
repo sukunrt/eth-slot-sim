@@ -36,7 +36,7 @@ func staggerRun() schedule.DecoupledConsensusConfig {
 
 func pqRun() schedule.PQConfig {
 	return schedule.PQConfig{Enabled: true, SignatureSize: 2404, ProofSize: 300_000,
-		XMSSVerifyMs: 0.5, AggregateVerifyMs: 6, MergedVerifyMs: 9}
+		MergeMode: "proof_aggregators", XMSSVerifyMs: 0.5, AggregateVerifyMs: 6, MergedVerifyMs: 9}
 }
 
 // committeesPlan makes decoupledPlan an FC-committees plan: X = 2 over its one subnet.
@@ -155,6 +155,24 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 			committeesPlan(a)
 			a.Params.ProofAggregators = 1
 			a.Run.PQ = pqRun()
+		}},
+		{"pq without a merge mode", "merge_mode", func(a *schedule.Assignment) {
+			committeesPlan(a)
+			a.Run.PQ = pqRun()
+			a.Run.PQ.MergeMode = ""
+		}},
+		{"proposer merge with proof aggregators", "draws proof aggregators",
+			func(a *schedule.Assignment) {
+				committeesPlan(a)
+				a.Params.ProofAggregators = 1
+				a.Run.PQ = pqRun()
+				a.Run.PQ.MergeMode, a.Run.PQ.MergeFanIn, a.Run.PQ.InclusionDelaySlots =
+					"proposer", 16, 2
+			}},
+		{"proposer merge without a delay", "inclusion_delay_slots", func(a *schedule.Assignment) {
+			committeesPlan(a)
+			a.Run.PQ = pqRun()
+			a.Run.PQ.MergeMode, a.Run.PQ.MergeFanIn = "proposer", 16
 		}},
 		{"pq with partial", "excludes the partial transport", func(a *schedule.Assignment) {
 			committeesPlan(a)

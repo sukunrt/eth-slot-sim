@@ -55,3 +55,12 @@ func TestMakeMergedAggregate(t *testing.T) {
 		t.Fatalf("decoded %+v", &m)
 	}
 }
+
+// One on-chain attestation per merge: the proof, its data (81 B), committee bits (2 B) and the
+// bits of each merged committee.
+func TestBlockAttestationsSize(t *testing.T) {
+	got, want := BlockAttestationsSize(300_000, []int{7800, 7801}), 300_000+81+2+975+976
+	if got != want {
+		t.Fatalf("BlockAttestationsSize = %d, want %d", got, want)
+	}
+}

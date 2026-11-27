@@ -170,3 +170,102 @@ func toUint32(xs []int) []uint32 {
 	}
 	return out
 }
+
+// The proposer merge (consensus-specs pq) on the same fixture: node 3 proposes slot 2 and merges
+// round 0 into its block (inclusion delay 2). In time, it merges all 4 committees at the fan-in
+// and the block keeps its instant (24.2 s into round 0). With 10 s proves, node 3 proves its own
+// committees 0 and 1 until 24.5 s: at the cutoff (24.2 s − 4 × 50 ms) it holds committees 0, 2
+// and 3, the merge waits for the prover, and the block waits for the merge (24.65 s).
+func TestPQProposerMerge(t *testing.T) {
+	if raceEnabled {
+		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
+	}
+	const mergeEach = 50 * time.Millisecond
+	cases := []struct {
+		name    string
+		prove   time.Duration // per attester; 2 attesters per committee
+		later   []int         // aggregator validators of rounds 1+, by committee
+		pops    []int
+		blockAt time.Duration // into round 0
+	}{
+		{"in time", 50 * time.Millisecond, []int{3, 11, 0, 5}, []int{2, 2, 2, 2},
+			24200 * time.Millisecond},
+		{"late prover", 5 * time.Second, []int{0, 5, 0, 5}, []int{2, 2, 2},
+			24500*time.Millisecond + 3*mergeEach},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				subnetOf := make([]int, 16)
+				roundOf := make([]int, 16)
+				for v := range subnetOf {
+					subnetOf[v] = v / 8
+					roundOf[v] = v % 2
+				}
+				const numSlots = 3
+				a := segregatedFCAssignment(
+					8, 2, [][]int{{0, 2, 4, 6}, {1, 3, 5, 7}}, subnetOf, roundOf, nil, 6, numSlots)
+				a.Params.FCCommitteesPerSubnetPerSlot = 2
+				a.Slots[2].Proposer = 3
+				for s := range a.Slots {
+					a.Slots[s].FinalityAttestationBuckets = [][]int{{0, 1, 0, 1}, {1, 0, 0, 1}}
+					aggVals := tc.later
+					if s == 0 {
+						aggVals = []int{3, 11, 0, 5} // hosts 3, 3, 0, 5
+					}
+					for c, v := range aggVals {
+						a.Slots[s].FinalityAggregators = append(a.Slots[s].FinalityAggregators,
+							[]schedule.AttesterRef{{Node: v % 8, Val: v, Subnet: c % 2}})
+					}
+				}
+				clock := &pubClock{Recorder: metrics.NewRecorder(),
+					at: map[metrics.MsgID]time.Time{}}
+				dc := &driver.DecoupledParams{AcSlotsPerFinalitySlot: 2,
+					ValidatorSegregation: true, RoundAggregationFraction: 75, FCCommittees: 2}
+				sizes := validator.PQSizes(2404, 20_000)
+				s := buildScenarioCfg(t, a, 4*time.Second, nil, clock, 4, false, false, dc, nil,
+					nil, nil, func(c *driver.RunnerConfig) {
+						c.Sizes = &sizes
+						c.PQ = &driver.PQParams{ProvePerSignature: tc.prove,
+							MergePerProof: mergeEach, MergeFanIn: 4, InclusionDelay: 2}
+					})
+
+				var mu sync.Mutex
+				blockLen := map[int]int{}
+				orig := s.nodes[4].OnReceive
+				s.nodes[4].OnReceive = func(r node.Received) {
+					if b, ok := r.Obj.(*pb.Block); ok {
+						if raw, err := proto.Marshal(b); err == nil {
+							mu.Lock()
+							blockLen[int(b.Slot)] = len(raw)
+							mu.Unlock()
+						}
+					}
+					orig(r)
+				}
+
+				runStart := s.run(t, numSlots)
+
+				if got := clock.at[metrics.BlockID(2, 3)].Sub(runStart); got != tc.blockAt {
+					t.Errorf("slot 2 block at +%v, want +%v", got, tc.blockAt)
+				}
+				for _, ar := range clock.Arrivals() {
+					if ar.ID.Kind == node.KindMergedAggregate {
+						t.Fatalf("merged aggregate gossiped under the proposer merge: %+v", ar)
+					}
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				extra := validator.BlockAttestationsSize(20_000, tc.pops)
+				for slot, want := range map[int]int{
+					1: len(validator.MakeBlock(1, 6, 1024).Payload),
+					2: len(validator.MakeBlock(2, 3, 1024+extra).Payload),
+				} {
+					if blockLen[slot] != want {
+						t.Errorf("slot %d block = %d bytes, want %d", slot, blockLen[slot], want)
+					}
+				}
+			})
+		})
+	}
+}

@@ -13,29 +13,42 @@ import (
 // PQParams turns on the post-quantum compute (nil ⇒ off; the message sizes ride
 // RunnerConfig.Sizes). A node has one prover, and its jobs run one after another (a leanVM prove
 // uses every core). An FC aggregator proves for ProvePerSignature per attester from its
-// aggregation instant, then publishes. A proof aggregator of round n merges the FC aggregates of
-// the first MergeFanIn committees it holds (its own included), or what it holds at MergeDue into
-// the round (holding none, the first that arrives), for MergePerProof per input, then publishes
-// one merged aggregate.
+// aggregation instant, then publishes. A merger of round n merges the FC aggregates of the first
+// MergeFanIn committees it holds (its own included), for MergePerProof per input.
+//
+// InclusionDelay 0: the merger is a drawn proof aggregator. It merges at the fan-in, or at
+// MergeDue into the round what it holds (holding none, the first that arrives), and gossips one
+// merged aggregate. InclusionDelay d > 0: the merger is the proposer of slot n + d (consensus-specs
+// pq). Its merge must end by its block instant, so it merges at the fan-in, or what it holds at
+// that instant − MergeFanIn × MergePerProof. Its block carries the proof and the attestations,
+// and waits for the merge when the prover ends it late.
 type PQParams struct {
 	ProvePerSignature time.Duration
 	MergePerProof     time.Duration
 	MergeFanIn        int
 	MergeDue          time.Duration
+	InclusionDelay    int
 }
 
-// mergeState is a proof aggregator's collection for one round. It stays for the whole run, so
-// a late aggregate cannot start a second merge.
+// mergeState is a merger's collection for one round. It stays for the whole run, so a late
+// aggregate cannot start a second merge.
 type mergeState struct {
 	populations map[int]int // committee → its attesting population
 	want        int         // min(MergeFanIn, committees); 1 once MergeDue passes
 	done        bool
+	committees  []int     // merged, set when the merge starts
+	end         time.Time // when the prover ends the merge
+	size        int       // the merged aggregate's bytes, or what the merge adds to a block
 }
 
 // reserveProver queues a job of d on the node's prover and returns when it finishes.
 func (r *NodeRunner) reserveProver(d time.Duration) time.Time {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.reserveProverLocked(d)
+}
+
+func (r *NodeRunner) reserveProverLocked(d time.Duration) time.Time {
 	r.proverFree = laterOf(time.Now(), r.proverFree).Add(d)
 	return r.proverFree
 }
@@ -51,8 +64,16 @@ func (r *NodeRunner) proveFinalityAggregates(n int, committees []int) {
 	}
 }
 
-func (r *NodeRunner) proofAggregates(n int) bool {
-	return n >= 0 && n < len(r.view.ProofAggregator) && r.view.ProofAggregator[n]
+// mergesRound reports whether this node merges round n: as a drawn proof aggregator, or as the
+// proposer of slot n + InclusionDelay.
+func (r *NodeRunner) mergesRound(n int) bool {
+	if r.pq == nil || n < 0 {
+		return false
+	}
+	if d := r.pq.InclusionDelay; d > 0 {
+		return n+d < len(r.view.Proposes) && r.view.Proposes[n+d]
+	}
+	return n < len(r.view.ProofAggregator) && r.view.ProofAggregator[n]
 }
 
 // mergeFor returns round n's collection, creating it on first use. Caller holds r.mu.
@@ -67,26 +88,35 @@ func (r *NodeRunner) mergeFor(n int) *mergeState {
 }
 
 func (r *NodeRunner) armMerge(n int, roundStart time.Time) {
-	if r.pq == nil || !r.proofAggregates(n) {
+	if !r.mergesRound(n) {
+		return
+	}
+	if d := r.pq.InclusionDelay; d > 0 {
+		cutoff := roundStart.Add(time.Duration(d)*r.slotDuration + r.blockPublishAt(n+d) -
+			time.Duration(r.pq.MergeFanIn)*r.pq.MergePerProof)
+		time.AfterFunc(time.Until(cutoff), func() {
+			r.mu.Lock()
+			r.startMergeLocked(n, r.mergeFor(n))
+			r.mu.Unlock()
+		})
 		return
 	}
 	time.AfterFunc(time.Until(roundStart.Add(r.pq.MergeDue)), func() {
 		r.mu.Lock()
 		m := r.mergeFor(n)
 		m.want = 1
-		var committees, pops []int
-		if len(m.populations) > 0 {
-			committees, pops = m.close()
-		}
+		started := len(m.populations) > 0 && r.startMergeLocked(n, m)
 		r.mu.Unlock()
-		r.publishMerged(n, committees, pops)
+		if started {
+			r.gossipMerged(n, m)
+		}
 	})
 }
 
 // collectAggregate records committee c's FC aggregate for round n, and merges once the round
 // holds its fan-in.
 func (r *NodeRunner) collectAggregate(n, c int) {
-	if r.pq == nil || !r.proofAggregates(n) {
+	if !r.mergesRound(n) {
 		return
 	}
 	r.mu.Lock()
@@ -94,41 +124,60 @@ func (r *NodeRunner) collectAggregate(n, c int) {
 	if _, held := m.populations[c]; !held && !m.done {
 		m.populations[c] = r.aggregatePopulation(n, c)
 	}
-	var committees, pops []int
-	if len(m.populations) >= m.want {
-		committees, pops = m.close()
-	}
+	started := len(m.populations) >= m.want && r.startMergeLocked(n, m)
 	r.mu.Unlock()
-	r.publishMerged(n, committees, pops)
+	if started && r.pq.InclusionDelay == 0 {
+		r.gossipMerged(n, m)
+	}
 }
 
-// close ends the collection and returns the committees it holds, with their populations; nil
-// once closed. Caller holds r.mu.
-func (m *mergeState) close() (committees, pops []int) {
+// startMergeLocked closes round n's collection and queues its merge on the prover. It reports
+// whether a merge started: not once closed, nor for none held. Caller holds r.mu.
+func (r *NodeRunner) startMergeLocked(n int, m *mergeState) bool {
 	if m.done {
-		return nil, nil
+		return false
 	}
 	m.done = true
-	committees = slices.Sorted(maps.Keys(m.populations))
-	for _, c := range committees {
-		pops = append(pops, m.populations[c])
+	m.committees = slices.Sorted(maps.Keys(m.populations))
+	if len(m.committees) == 0 {
+		return false
 	}
-	return committees, pops
+	pops := make([]int, len(m.committees))
+	for i, c := range m.committees {
+		pops[i] = m.populations[c]
+	}
+	m.end = r.reserveProverLocked(time.Duration(len(m.committees)) * r.pq.MergePerProof)
+	if r.pq.InclusionDelay > 0 {
+		m.size = validator.BlockAttestationsSize(r.sizes.Proof, pops)
+	} else {
+		m.size = validator.MergedAggregateSize(r.sizes.Proof, pops)
+	}
+	return true
 }
 
-// publishMerged merges committees on the prover, then publishes the merged aggregate. A no-op
-// for none.
-func (r *NodeRunner) publishMerged(n int, committees, pops []int) {
-	if len(committees) == 0 {
-		return
-	}
-	size := validator.MergedAggregateSize(r.sizes.Proof, pops)
-	done := r.reserveProver(time.Duration(len(committees)) * r.pq.MergePerProof)
-	time.AfterFunc(time.Until(done), func() {
-		msg := validator.MakeMergedAggregate(n, r.num, committees, size)
+func (r *NodeRunner) gossipMerged(n int, m *mergeState) {
+	time.AfterFunc(time.Until(m.end), func() {
+		msg := validator.MakeMergedAggregate(n, r.num, m.committees, m.size)
 		r.tracer.OnPublish(metrics.MergedAggregateID(n, r.num), false, time.Now())
 		if err := r.nd.Publish(r.runCtx, validator.MergedAggregateTopic, msg.Payload); err != nil {
 			slog.Error("publish merged aggregate failed", "node", r.num, "slot", n, "err", err)
 		}
 	})
+}
+
+// awaitBlockMerge is the proposer merge seen from the block of slot: it waits for the merge of
+// round slot − InclusionDelay to end and returns the bytes it adds to the block. A merge still
+// open (its cutoff timer not yet run) starts now. 0 without the proposer merge.
+func (r *NodeRunner) awaitBlockMerge(slot int) int {
+	if r.pq == nil || r.pq.InclusionDelay == 0 || !r.mergesRound(slot-r.pq.InclusionDelay) {
+		return 0
+	}
+	n := slot - r.pq.InclusionDelay
+	r.mu.Lock()
+	m := r.mergeFor(n)
+	r.startMergeLocked(n, m)
+	end, size := m.end, m.size
+	r.mu.Unlock()
+	time.Sleep(time.Until(end))
+	return size
 }

@@ -313,14 +313,15 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 			panic("driver: the plan draws PTC voters but PTCDue is unset")
 		}
 	}
-	if view.HasProofAggregators && cfg.PQ == nil {
-		panic("driver: the plan draws proof aggregators but pq is off")
+	if view.HasProofAggregators && (cfg.PQ == nil || cfg.PQ.InclusionDelay > 0) {
+		panic("driver: the plan draws proof aggregators but pq is off or merges at the proposer")
 	}
 	if cfg.PQ != nil && (cfg.Decoupled == nil || !cfg.Decoupled.ValidatorSegregation) {
 		panic("driver: pq needs segregated decoupled consensus")
 	}
-	if cfg.PQ != nil && view.HasProofAggregators && cfg.PQ.MergeFanIn < 1 {
-		panic("driver: the plan draws proof aggregators but MergeFanIn < 1")
+	if cfg.PQ != nil && (view.HasProofAggregators || cfg.PQ.InclusionDelay > 0) &&
+		cfg.PQ.MergeFanIn < 1 {
+		panic("driver: pq merges but MergeFanIn < 1")
 	}
 	if dc := cfg.Decoupled; dc != nil {
 		r.decoupled = true
@@ -431,7 +432,7 @@ func (r *NodeRunner) Prepare() {
 		if err := r.nd.Subscribe(validator.FinalityAggregateTopic); err != nil {
 			slog.Error("subscribe finality aggregate topic failed", "node", r.num, "err", err)
 		}
-		if r.pq != nil {
+		if r.pq != nil && r.pq.InclusionDelay == 0 {
 			if err := r.nd.Subscribe(validator.MergedAggregateTopic); err != nil {
 				slog.Error("subscribe merged aggregate topic failed", "node", r.num, "err", err)
 			}
@@ -1085,8 +1086,9 @@ func (r *NodeRunner) reapFinality(slot int) {
 // is set.
 func (r *NodeRunner) publishBlock(when time.Time, slot int) {
 	time.Sleep(time.Until(when))
+	extra := r.awaitBlockMerge(slot)
 	now := time.Now()
-	msg := validator.MakeBlock(slot, r.num, r.blockSize)
+	msg := validator.MakeBlock(slot, r.num, r.blockSize+extra)
 	r.tracer.OnPublish(metrics.BlockID(slot, r.num), false, now)
 	if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
 		slog.Error("publish block failed", "node", r.num, "slot", slot, "err", err)
@@ -1105,8 +1107,9 @@ func (r *NodeRunner) publishBlock(when time.Time, slot int) {
 // exactly as for the legacy block — under ePBS the vote gates on this message alone.
 func (r *NodeRunner) publishConsensusBlock(when time.Time, slot int) {
 	time.Sleep(time.Until(when))
+	extra := r.awaitBlockMerge(slot)
 	now := time.Now()
-	msg := validator.MakeConsensusBlock(slot, r.num, r.epbs.ConsensusBlockSize)
+	msg := validator.MakeConsensusBlock(slot, r.num, r.epbs.ConsensusBlockSize+extra)
 	r.tracer.OnPublish(metrics.ConsensusBlockID(slot, r.num), false, now)
 	if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
 		slog.Error("publish consensus block failed", "node", r.num, "slot", slot, "err", err)
