@@ -65,6 +65,9 @@ def _mini_run(tmp_path):
                 _pub(1, 0, -1, -1, 0, 0),
                 "time=x level=DEBUG msg=rpc non-json noise",  # RPC text logs are skipped
                 '{"msg":"peers connected","node":0}',  # JSON but neither event: no t_ns row
+                json.dumps({"msg": "merge", "node": 0, "slot": 3, "committees": 15, "total": 16,
+                            "round_start_ns": 36_000 * MS, "start_ns": 46_000 * MS,
+                            "end_ns": 47_250 * MS, "due_ns": 0}),
                 *_BANDWIDTH,
             ]
         )
@@ -85,6 +88,8 @@ def test_convert_writes_tables_and_meta(tmp_path):
     assert pubs == [(1, 0, -1, -1, 0, False, 0)]
     assert arrs == [(1, 1, 0, -1, -1, 0, 500 * MS), (1, 2, 0, 3, 7, 0, 600 * MS)]
     assert json.loads((out / "meta.json").read_text()) == {"nodes": [0, 1, 2]}
+    merges = con.execute(f"SELECT * FROM '{out / 'merges.parquet'}'").fetchall()
+    assert merges == [(0, 3, 15, 16, 36_000 * MS, 46_000 * MS, 47_250 * MS, 0)]
 
 
 def test_convert_is_idempotent_unless_forced(tmp_path):

@@ -6,6 +6,8 @@ converts a run dir ONCE into <run-dir>/parquet/:
 
   arrivals.parquet   node, kind, slot, subnet, attester, origin, t_ns
   publishes.parquet  kind, slot, subnet, attester, origin, voted_block, t_ns
+  merges.parquet     node, slot, committees, total, round_start_ns, start_ns, end_ns, due_ns —
+                     one row per pq merge (slot = the round); empty without pq
   meta.json          {"nodes": [...]} — every host dir, so a node that received NOTHING
                      still counts in coverage checks (it appears in no parquet row)
   bandwidth.parquet  node, t_ns, interval_ms, topic, event, kind, bytes — only when
@@ -36,7 +38,9 @@ import duckdb
 # arrivals). slog's own time/level fields are simply not extracted.
 _COLUMNS = (
     "{msg: 'VARCHAR', node: 'BIGINT', kind: 'BIGINT', slot: 'BIGINT', subnet: 'BIGINT', "
-    "attester: 'BIGINT', origin: 'BIGINT', voted_block: 'BOOLEAN', t_ns: 'BIGINT'}"
+    "attester: 'BIGINT', origin: 'BIGINT', voted_block: 'BOOLEAN', t_ns: 'BIGINT', "
+    "committees: 'BIGINT', total: 'BIGINT', round_start_ns: 'BIGINT', start_ns: 'BIGINT', "
+    "end_ns: 'BIGINT', due_ns: 'BIGINT'}"
 )
 
 # go-gossipsub-trace's per-kind byte fields (<kind>_bytes); a topic line carries only the
@@ -71,7 +75,10 @@ def convert(run_dir: Path, force: bool = False) -> Path:
     if not hosts_dir.is_dir():
         raise FileNotFoundError(f"no shadow.data/hosts under {run_dir}")
     out_dir = run_dir / "parquet"
-    outputs = [out_dir / "arrivals.parquet", out_dir / "publishes.parquet", out_dir / "meta.json"]
+    outputs = [
+        out_dir / "arrivals.parquet", out_dir / "publishes.parquet", out_dir / "merges.parquet",
+        out_dir / "meta.json",
+    ]
     events = force or not all(p.exists() for p in outputs)
     bandwidth = out_dir / "bandwidth.parquet"
     bandwidth_todo = bandwidth_logged(run_dir) and (force or not bandwidth.exists())
@@ -115,6 +122,13 @@ def _convert_events(con: duckdb.DuckDBPyConnection, glob: str, out_dir: Path) ->
                   WHERE msg = 'publish' AND t_ns IS NOT NULL
                   ORDER BY kind, slot, subnet, attester)
             TO '{out_dir / "publishes.parquet"}' (FORMAT parquet, COMPRESSION zstd)"""
+    )
+    con.execute(
+        f"""COPY (SELECT node, slot, committees, total, round_start_ns, start_ns, end_ns, due_ns
+                  FROM {src}
+                  WHERE msg = 'merge' AND end_ns IS NOT NULL
+                  ORDER BY slot, node)
+            TO '{out_dir / "merges.parquet"}' (FORMAT parquet, COMPRESSION zstd)"""
     )
 
 

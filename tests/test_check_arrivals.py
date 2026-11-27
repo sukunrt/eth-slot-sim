@@ -980,6 +980,41 @@ def test_analyze_merged_aggregates_csv_coverage_ok(tmp_path):
     assert res.expected == 6 and res.arrivals == 6 and res.ok
 
 
+def _merge(node, rnd, committees, total, round_ms, start_ms, end_ms, due_ms=0):
+    return json.dumps({
+        "msg": "merge", "node": node, "slot": rnd, "committees": committees, "total": total,
+        "round_start_ns": round_ms * MS, "start_ns": start_ms * MS, "end_ns": end_ms * MS,
+        "due_ns": due_ms * MS,
+    })
+
+
+def test_merge_report_proposer_waits():
+    # Round 0's proposer merges 16 of 16 in time; round 1's prover ends the merge 450 ms past
+    # its block instant (due), so that block waited 450 ms. Times are ms into each round.
+    lines = [
+        _merge(3, 0, 16, 16, 0, 17_000, 18_330, due_ms=24_200),
+        _merge(5, 1, 12, 16, 12_000, 36_200, 37_200, due_ms=36_750),
+        _pub(0, 0, 0),  # not a merge: ignored
+    ]
+    merges = ca.parse_merges(lines)
+    assert len(merges) == 2
+    rep = ca.merge_report(merges, "proposer")
+    assert rep["merges"] == 2 and rep["late"] == 1
+    assert rep["coverage_mean"] == (1 + 12 / 16) / 2
+    assert rep["rounds"]["0"] == [{"node": 3, "committees": 16, "total": 16, "start_ms": 17_000.0,
+                                   "end_ms": 18_330.0, "due_ms": 24_200.0, "wait_ms": 0.0}]
+    assert rep["rounds"]["1"][0]["wait_ms"] == 450.0
+    assert rep["wait_ms"]["p100"] == 450.0
+
+
+def test_merge_report_proof_aggregators_has_no_wait():
+    rep = ca.merge_report(ca.parse_merges([_merge(2, 4, 16, 16, 48_000, 63_000, 64_330)]),
+                          "proof_aggregators")
+    assert "wait_ms" not in rep and "late" not in rep
+    assert rep["rounds"]["4"] == [{"node": 2, "committees": 16, "total": 16, "start_ms": 15_000.0,
+                                   "end_ms": 16_330.0}]
+
+
 # --- the run report (analysis.json + per-slot/loss-structure views) ---
 
 

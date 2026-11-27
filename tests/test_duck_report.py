@@ -188,6 +188,7 @@ def _decoupled_schedule():
     so its coverage cell has no deadline and is skipped."""
     return {
         "params": {"n": 4, "v": 4, "ac_slots_per_finality_slot": 2},
+        "run": {"pq": {"enabled": True, "merge_mode": "proof_aggregators"}},
         "subnet_subscribers": [],
         "finality_subscribers": [[0, 1], [2, 3]],
         "finality_subnet_of": [0, 0, 1, 1],
@@ -249,6 +250,13 @@ def test_equivalence_decoupled_kinds(tmp_path, capsys):
         *[_arr(i, 13, 0, -1, 2, -1, 10_300 + i) for i in (0, 1, 3)],
         _pub(13, 1, -1, 1, -1, 22_000),
         *[_arr(i, 13, 1, -1, 1, -1, 22_300 + i) for i in (0, 2)],
+        # the two merges behind them, on the provers of nodes 2 and 1
+        json.dumps({"msg": "merge", "node": 2, "slot": 0, "committees": 2, "total": 2,
+                    "round_start_ns": 0, "start_ns": 9_800 * MS, "end_ns": 10_000 * MS,
+                    "due_ns": 0}),
+        json.dumps({"msg": "merge", "node": 1, "slot": 1, "committees": 1, "total": 2,
+                    "round_start_ns": 12_000 * MS, "start_ns": 21_900 * MS,
+                    "end_ns": 22_000 * MS, "due_ns": 0}),
     ]
     run = _write_run(tmp_path, 4, lines, schedule=_decoupled_schedule(), supernodes={0})
     raw = _assert_equivalent(run, capsys)
@@ -264,6 +272,11 @@ def test_equivalence_decoupled_kinds(tmp_path, capsys):
     assert fatt["coverage_at_deadline"] == {"0": {"0": 1.0, "1": 1.0}, "1": {"0": 1.0}}
     assert kinds["finality_aggregates"]["missing"] == 3
     assert kinds["merged_aggregates"]["missing"] == 1
+    merges = raw["merges"]
+    assert merges["mode"] == "proof_aggregators" and merges["merges"] == 2
+    assert merges["coverage_mean"] == 0.75
+    assert merges["rounds"]["1"] == [{"node": 1, "committees": 1, "total": 2,
+                                      "start_ms": 9_900.0, "end_ms": 10_000.0}]
     assert raw["validators"]["v"] == 4
     assert raw["proposer_guard"]["ok"]
 

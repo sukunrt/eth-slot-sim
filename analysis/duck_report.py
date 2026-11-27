@@ -668,6 +668,18 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
                 "top hosts: " + " ".join(f"{nd}={c}" for nd, c in top[:5])
             )
 
+    schedule_path = run_dir / "schedule.json"
+    mode = ca.merge_mode(json.loads(schedule_path.read_text())) if schedule_path.exists() else None
+    merges_path = parquet_dir / "merges.parquet"
+    merges = []
+    if merges_path.exists():
+        merges = con.execute(
+            "SELECT node, slot, committees, total, round_start_ns, start_ns, end_ns, due_ns "
+            "FROM read_parquet(?)", [str(merges_path)],
+        ).fetchall()
+    if merges or mode:
+        report["merges"] = ca.merge_report(merges, mode)
+
     proposers = ca.load_proposers(run_dir)
     supernodes = ca.load_supernodes(run_dir)
     if proposers is not None and supernodes is not None:

@@ -69,6 +69,8 @@ MERGED_AGGREGATE_KIND = 13
 PubKey = tuple[int, int, int, int, int]
 # arrival: (node, kind, slot, subnet, attester, origin, t_ns)
 Arrival = tuple[int, int, int, int, int, int, int]
+# merge (pq): (node, round, committees, total, round_start_ns, start_ns, end_ns, due_ns)
+Merge = tuple[int, int, int, int, int, int, int, int]
 
 
 def parse_events(lines: Iterable[str]) -> tuple[dict[PubKey, tuple[int, bool]], list[Arrival]]:
@@ -92,6 +94,70 @@ def parse_events(lines: Iterable[str]) -> tuple[dict[PubKey, tuple[int, bool]], 
                     (ev["node"], ev["kind"], ev["slot"], ev["subnet"], ev["attester"], ev["origin"], ev["t_ns"])
                 )
     return pubs, arrs
+
+
+def parse_merges(lines: Iterable[str]) -> list[Merge]:
+    """Parse the pq merge lines (metrics.SlogTracer.OnMerge); ignore other lines."""
+    merges: list[Merge] = []
+    for line in lines:
+        line = line.strip()
+        if '"merge"' not in line:
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("msg") == "merge":
+            merges.append((
+                ev["node"], ev["slot"], ev["committees"], ev["total"], ev["round_start_ns"],
+                ev["start_ns"], ev["end_ns"], ev["due_ns"],
+            ))
+    return merges
+
+
+def merge_mode(schedule_data: dict) -> str | None:
+    """The run's pq.merge_mode, or None when pq is off (or the schedule predates it)."""
+    pq = schedule_data.get("run", {}).get("pq") or {}
+    return pq.get("merge_mode") if pq.get("enabled") else None
+
+
+def merge_report(merges: list[Merge], mode: str | None) -> dict:
+    """The pq merges: per round, who merged how many of its committees and when (ms into the
+    round, on the prover: start after any earlier job). A proposer merge also has its due (the
+    block instant) and its wait, how long past due it ended: how long the block waited. A
+    headline, not a pass/fail invariant."""
+    rounds: dict[str, list[dict]] = {}
+    ends: list[float] = []
+    waits: list[float] = []
+    coverage: list[float] = []
+    for node, rnd, committees, total, round_ns, start_ns, end_ns, due_ns in sorted(merges):
+        row = {
+            "node": node, "committees": committees, "total": total,
+            "start_ms": (start_ns - round_ns) / 1e6, "end_ms": (end_ns - round_ns) / 1e6,
+        }
+        if due_ns:
+            row["due_ms"] = (due_ns - round_ns) / 1e6
+            row["wait_ms"] = max(0.0, (end_ns - due_ns) / 1e6)
+            waits.append(row["wait_ms"])
+        rounds.setdefault(str(rnd), []).append(row)
+        ends.append(row["end_ms"])
+        if total:
+            coverage.append(committees / total)
+    rep: dict = {
+        "mode": mode,
+        "merges": len(merges),
+        "coverage_mean": sum(coverage) / len(coverage) if coverage else 0.0,
+        "end_ms": cdf(ends),
+        "rounds": rounds,
+    }
+    print(f"merges ({mode}): {len(merges)}, mean committees merged {rep['coverage_mean']:.3f}, "
+          f"end p50={rep['end_ms']['p50']:.1f} ms p100={rep['end_ms']['p100']:.1f} ms")
+    if waits:
+        rep["late"] = sum(1 for w in waits if w > 0)
+        rep["wait_ms"] = cdf(waits)
+        print(f"  block wait: {rep['late']} of {len(waits)} late, "
+              f"p100={rep['wait_ms']['p100']:.1f} ms")
+    return rep
 
 
 @dataclass
@@ -1198,6 +1264,12 @@ def analyze_attestations_csv(path: Path, schedule_data: dict) -> AttestResult:
 
 def load_run(run_dir: Path) -> tuple[dict[PubKey, tuple[int, bool]], list[Arrival], set[int]]:
     """Read every host's stdout under run_dir/shadow.data/hosts/node*/."""
+    all_lines, node_nums = _run_lines(run_dir)
+    pubs, arrs = parse_events(all_lines)
+    return pubs, arrs, node_nums
+
+
+def _run_lines(run_dir: Path) -> tuple[list[str], set[int]]:
     hosts_dir = run_dir / "shadow.data" / "hosts"
     node_nums: set[int] = set()
     all_lines: list[str] = []
@@ -1208,8 +1280,7 @@ def load_run(run_dir: Path) -> tuple[dict[PubKey, tuple[int, bool]], list[Arriva
         node_nums.add(int(m.group(1)))
         for out in host.glob("slot-sim-node.*.stdout"):
             all_lines.extend(out.read_text().splitlines())
-    pubs, arrs = parse_events(all_lines)
-    return pubs, arrs, node_nums
+    return all_lines, node_nums
 
 
 def _kind_report(
@@ -1282,7 +1353,8 @@ def build_report(run_dir: Path) -> dict:
     machine-readable report to <run_dir>/analysis.json. The JSON carries everything the
     run comparisons need — per-kind/per-slot CDFs, loss structure, validator skew — so a
     question about an old run never requires re-parsing its shadow.data."""
-    pubs, arrs, node_nums = load_run(run_dir)
+    lines, node_nums = _run_lines(run_dir)
+    pubs, arrs = parse_events(lines)
     report: dict = {"run_dir": str(run_dir), "nodes": len(node_nums), "kinds": {}}
     kinds = report["kinds"]
 
@@ -1428,6 +1500,11 @@ def build_report(run_dir: Path) -> dict:
                 f"validators: V={sum(counts)} max/node={max(counts)} "
                 "top hosts: " + " ".join(f"{n}={c}" for n, c in top[:5])
             )
+
+    mode = merge_mode(json.loads(schedule_path.read_text())) if schedule_path.exists() else None
+    merges = parse_merges(lines)
+    if merges or mode:
+        report["merges"] = merge_report(merges, mode)
 
     proposers = load_proposers(run_dir)
     supernodes = load_supernodes(run_dir)
