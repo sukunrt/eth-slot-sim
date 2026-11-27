@@ -13,7 +13,7 @@
     "ac_vote_size": 4,
     "ac_slots_per_finality_slot": 2,
     "fs_subnets": 3,
-    "fs_aggregators": 2
+    "finality_attestation_aggregators": 2
   },
   "subnet_subscribers": [],
   "slots": [

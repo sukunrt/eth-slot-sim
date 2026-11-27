@@ -60,7 +60,7 @@ decoupled_consensus:
   ac_vote_size: 6
   ac_slots_per_finality_slot: 2
   fs_subnets: 3
-  fs_aggregators: 2
+  finality_attestation_aggregators: 2
   finality_slot_aggregation_fraction: 40
   fc_attestation_offset_ms: 1500
   validator_segregation: true
@@ -108,7 +108,7 @@ const decoupledYAML = "topology:\n  num_nodes: 16\n  degree: 6\n  super_node_fra
 	"attestation:\n  enabled: false\n  validators: 32\n" +
 	"data_columns:\n  num_columns: 8\n" +
 	"decoupled_consensus:\n  ac_vote_size: 8\n  ac_slots_per_finality_slot: 2\n" +
-	"  fs_subnets: 2\n  fs_aggregators: 2\n"
+	"  fs_subnets: 2\n  finality_attestation_aggregators: 2\n"
 
 const segregatedYAML = decoupledYAML + "  validator_segregation: true\n"
 

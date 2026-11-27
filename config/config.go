@@ -141,7 +141,8 @@ type DecoupledConsensus struct {
 	AcVoteSize             int  `json:"ac_vote_size"`
 	AcSlotsPerFinalitySlot int  `json:"ac_slots_per_finality_slot"` // k
 	FsSubnets              int  `json:"fs_subnets"`
-	FsAggregators          int  `json:"fs_aggregators"` // per committee per round
+	// Per finality committee per round.
+	FinalityAttestationAggregators int `json:"finality_attestation_aggregators"`
 	// Ignored under segregation (RoundAggregationFraction replaces it).
 	FinalitySlotAggregationFraction int `json:"finality_slot_aggregation_fraction"`
 	// Offset into the finality slot (segregated: the AC slot); ignored under the stagger and
@@ -271,7 +272,8 @@ func DefaultSync() Sync {
 func DefaultDecoupledConsensus() DecoupledConsensus {
 	return DecoupledConsensus{
 		Enabled: true, AcVoteSize: 512, AcSlotsPerFinalitySlot: 10, FsSubnets: 40,
-		FsAggregators: 16, FinalitySlotAggregationFraction: 50, FCAttestationOffsetMs: 1000,
+		FinalityAttestationAggregators: 16, FinalitySlotAggregationFraction: 50,
+		FCAttestationOffsetMs:    1000,
 		RoundAggregationFraction: 67, FCAttestationStaggerTailMs: 2000,
 		FCAttestationStaggerStepMs: 1000, FCCommitteesPerSubnetPerSlot: 1,
 	}

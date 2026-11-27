@@ -112,7 +112,7 @@ func draw(c *config.Config) (*schedule.Assignment, error) {
 		p.AcVoteSize = dc.AcVoteSize
 		p.AcSlotsPerFinalitySlot = dc.AcSlotsPerFinalitySlot
 		p.FsSubnets = dc.FsSubnets
-		p.FsAggregators = dc.FsAggregators
+		p.FinalityAttestationAggregators = dc.FinalityAttestationAggregators
 		if c.PQOn() {
 			p.ProofAggregators = c.PQ.ProofAggregators
 		}

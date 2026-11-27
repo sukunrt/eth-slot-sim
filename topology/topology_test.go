@@ -179,7 +179,8 @@ const testK = 12
 func finalityDrawParams() schedule.DrawParams {
 	p := drawParams(30, 60, 2, 4)
 	p.NumColumns, p.CustodyFloor, p.Decoupled, p.NumSlots = 8, 4, true, 2
-	p.AcVoteSize, p.AcSlotsPerFinalitySlot, p.FsSubnets, p.FsAggregators = 8, 2, 4, 2
+	p.AcVoteSize, p.AcSlotsPerFinalitySlot = 8, 2
+	p.FsSubnets, p.FinalityAttestationAggregators = 4, 2
 	return p
 }
 

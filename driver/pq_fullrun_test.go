@@ -22,7 +22,7 @@ decoupled_consensus:
   ac_vote_size: 8
   ac_slots_per_finality_slot: 2
   fs_subnets: 4
-  fs_aggregators: 2
+  finality_attestation_aggregators: 2
   validator_segregation: true
   round_aggregation_fraction: 50
   fc_committees_per_subnet_per_slot: 2

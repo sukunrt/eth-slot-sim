@@ -138,8 +138,8 @@ func assertFinalityAggregateCoverage(t *testing.T, a *schedule.Assignment, rec *
 	}
 }
 
-// fs_aggregators per subnet each publish one distinct, population-scaled aggregate on the global
-// topic; each reaches N−1, and its size matches
+// finality_attestation_aggregators per subnet each publish one distinct, population-scaled
+// aggregate on the global topic; each reaches N−1, and its size matches
 // FinalityAggregateSize(validators_per_subnet[subnet]) — i.e. the aggregator sized it by its
 // subnet's attesting population. One aggregator per subnet is a NON-member of the subnet it
 // aggregates (vals 3 and 2 — hosts 3 and 2 sit on the opposite partition), exercising the pre-join

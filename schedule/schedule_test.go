@@ -123,8 +123,8 @@ func TestLoadDecoupledFixtureContract(t *testing.T) {
 	}
 	p := a.Params
 	if p.N != 12 || p.V != 24 || p.AcVoteSize != 4 || p.AcSlotsPerFinalitySlot != 2 ||
-		p.FsSubnets != 3 || p.FsAggregators != 2 {
-		t.Fatalf("params = %+v, want n12 v24 acVote4 k2 fs3 fsAgg2", p)
+		p.FsSubnets != 3 || p.FinalityAttestationAggregators != 2 {
+		t.Fatalf("params = %+v, want n12 v24 acVote4 k2 fs3 attAggs2", p)
 	}
 
 	// Every node subscribes at least one finality subnet (the receiver core); ids in range.
@@ -174,9 +174,9 @@ func TestLoadDecoupledFixtureContract(t *testing.T) {
 			}
 			// Aggregators are VALIDATOR refs from the entire set; the host node carries the duty.
 			for subnet, aggs := range sp.FinalityAggregators {
-				if len(aggs) != min(p.FsAggregators, p.V) {
+				if len(aggs) != min(p.FinalityAttestationAggregators, p.V) {
 					t.Fatalf("boundary slot %d subnet %d aggregators = %d, want %d",
-						sp.Slot, subnet, len(aggs), min(p.FsAggregators, p.V))
+						sp.Slot, subnet, len(aggs), min(p.FinalityAttestationAggregators, p.V))
 				}
 				for _, r := range aggs {
 					if r.Node != r.Val%p.N || r.Subnet != subnet {
@@ -242,8 +242,8 @@ func TestLoadSegregatedFixtureContract(t *testing.T) {
 	}
 	p := a.Params
 	if p.N != 12 || p.V != 24 || p.AcSlotsPerFinalitySlot != 2 || p.FsSubnets != 3 ||
-		p.FsAggregators != 2 {
-		t.Fatalf("params = %+v, want n12 v24 k2 fs3 fsAgg2", p)
+		p.FinalityAttestationAggregators != 2 {
+		t.Fatalf("params = %+v, want n12 v24 k2 fs3 attAggs2", p)
 	}
 	k := p.AcSlotsPerFinalitySlot
 
@@ -295,9 +295,9 @@ func TestLoadSegregatedFixtureContract(t *testing.T) {
 				sp.Slot, len(sp.FinalityAggregators), p.FsSubnets)
 		}
 		for subnet, aggs := range sp.FinalityAggregators {
-			if len(aggs) != min(p.FsAggregators, p.V) {
+			if len(aggs) != min(p.FinalityAttestationAggregators, p.V) {
 				t.Fatalf("slot %d subnet %d aggregators = %d, want %d",
-					sp.Slot, subnet, len(aggs), min(p.FsAggregators, p.V))
+					sp.Slot, subnet, len(aggs), min(p.FinalityAttestationAggregators, p.V))
 			}
 			for _, r := range aggs {
 				if r.Node != r.Val%p.N || r.Subnet != subnet {

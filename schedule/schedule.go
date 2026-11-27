@@ -32,14 +32,14 @@ type Params struct {
 	// Decoupled-consensus knobs (0 ⇒ phase off). AcVoteSize is the per-slot VRF-selected validator
 	// count voting on the availability chain (one global topic); AcSlotsPerFinalitySlot is k (a
 	// finality slot spans k AC slots); FsSubnets is the node-partitioned finality subnet count;
-	// FsAggregators is the aggregators drawn per finality committee per round.
+	// FinalityAttestationAggregators is the aggregators drawn per finality committee per round.
 	// FCCommitteesPerSubnetPerSlot is X, the committees per subnet per round (0 ⇒ 1).
-	AcVoteSize                   int `json:"ac_vote_size,omitempty"`
-	AcSlotsPerFinalitySlot       int `json:"ac_slots_per_finality_slot,omitempty"`
-	FsSubnets                    int `json:"fs_subnets,omitempty"`
-	FsAggregators                int `json:"fs_aggregators,omitempty"`
-	FCCommitteesPerSubnetPerSlot int `json:"fc_committees_per_subnet_per_slot,omitempty"`
-	ProofAggregators             int `json:"proof_aggregators,omitempty"`
+	AcVoteSize                     int `json:"ac_vote_size,omitempty"`
+	AcSlotsPerFinalitySlot         int `json:"ac_slots_per_finality_slot,omitempty"`
+	FsSubnets                      int `json:"fs_subnets,omitempty"`
+	FinalityAttestationAggregators int `json:"finality_attestation_aggregators,omitempty"`
+	FCCommitteesPerSubnetPerSlot   int `json:"fc_committees_per_subnet_per_slot,omitempty"`
+	ProofAggregators               int `json:"proof_aggregators,omitempty"`
 	// PTCSize is the per-slot VRF-selected Payload Timeliness Committee size (ePBS; 0 ⇒ no
 	// PTC votes drawn).
 	PTCSize int `json:"ptc_size,omitempty"`
@@ -183,9 +183,9 @@ type SlotPlan struct {
 	// ACVoters (no committees, no subnets; one global topic). Empty/nil when PTC is off.
 	PTCVoters []AttesterRef `json:"ptc_voters,omitempty"`
 	// FinalityAggregators[c] = the aggregator refs for finality committee c this round —
-	// fs_aggregators VALIDATORS sampled from the entire set (unrelated to subnet membership or
-	// hosting); the host node carries the duty. Committee c is subnet c % S at committee
-	// position c / S (S finality subnets), so c == subnet with one committee per subnet.
+	// finality_attestation_aggregators VALIDATORS sampled from the entire set (unrelated to subnet
+	// membership or hosting); the host node carries the duty. Committee c is subnet c % S at
+	// committee position c / S (S finality subnets), so c == subnet with one committee per subnet.
 	// Present only on a finality-boundary slot (slot % k == 0) or, segregated, on every slot.
 	FinalityAggregators [][]AttesterRef `json:"finality_aggregators,omitempty"`
 	// ProofAggregators = the nodes that merge this round's FC aggregates (PQ). Nil when off.

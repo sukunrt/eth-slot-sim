@@ -32,7 +32,8 @@ func with(p DrawParams, f func(*DrawParams)) DrawParams {
 func decoupledParams() DrawParams {
 	return with(pyParams(16, 32, 0, 0), func(p *DrawParams) {
 		p.NumColumns, p.Decoupled, p.NumSlots = 8, true, 4
-		p.AcVoteSize, p.AcSlotsPerFinalitySlot, p.FsSubnets, p.FsAggregators = 8, 2, 2, 2
+		p.AcVoteSize, p.AcSlotsPerFinalitySlot = 8, 2
+		p.FsSubnets, p.FinalityAttestationAggregators = 2, 2
 	})
 }
 
@@ -220,7 +221,8 @@ func TestGenerateDeterministicPerSeed(t *testing.T) {
 func TestGenerateMatchesCommittedFixtures(t *testing.T) {
 	decoupled := with(pyParams(12, 24, 0, 0), func(p *DrawParams) {
 		p.NumColumns, p.Decoupled, p.NumSlots = 4, true, 4
-		p.AcVoteSize, p.AcSlotsPerFinalitySlot, p.FsSubnets, p.FsAggregators = 4, 2, 3, 2
+		p.AcVoteSize, p.AcSlotsPerFinalitySlot = 4, 2
+		p.FsSubnets, p.FinalityAttestationAggregators = 3, 2
 	})
 	segregated := with(decoupled, func(p *DrawParams) { p.ValidatorSegregation = true })
 	cases := []struct {

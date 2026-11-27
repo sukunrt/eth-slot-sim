@@ -49,7 +49,7 @@ func syncYAML(body, attest string) string {
 const (
 	cols8  = "data_columns:\n  num_columns: 8\n"
 	dcBody = "  ac_vote_size: 8\n  ac_slots_per_finality_slot: 2\n" +
-		"  fs_subnets: 2\n  fs_aggregators: 2\n"
+		"  fs_subnets: 2\n  finality_attestation_aggregators: 2\n"
 	segBody = dcBody + "  validator_segregation: true\n"
 	// 20 s > 50%·2·12 s = 12 s.
 	attestationOffsetBody = dcBody +
@@ -243,8 +243,9 @@ func TestDefaults(t *testing.T) {
 		{
 			"decoupled", DefaultDecoupledConsensus(),
 			DecoupledConsensus{Enabled: true, AcVoteSize: 512, AcSlotsPerFinalitySlot: 10,
-				FsSubnets: 40, FsAggregators: 16, FinalitySlotAggregationFraction: 50,
-				FCAttestationOffsetMs: 1000, RoundAggregationFraction: 67,
+				FsSubnets: 40, FinalityAttestationAggregators: 16,
+				FinalitySlotAggregationFraction: 50,
+				FCAttestationOffsetMs:           1000, RoundAggregationFraction: 67,
 				FCAttestationStaggerTailMs: 2000, FCAttestationStaggerStepMs: 1000,
 				FCCommitteesPerSubnetPerSlot: 1},
 		},

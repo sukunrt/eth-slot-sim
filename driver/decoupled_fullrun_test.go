@@ -16,13 +16,13 @@ import (
 
 // sizedDecoupledAssignment builds the sized decoupled assignment the way schedule.Generate does
 // (its own RNG — the test asserts against this assignment's own sets): N=16, V=32, ac_vote_size=8,
-// k=2, fs_subnets=2, fs_aggregators=2, num_columns=8. The full-custody backbone {0,1,2,3} proposes
-// and originates columns; every node custodies every column (so the AC gate is satisfiable). FC
-// member subnets are an even node partition (the stable receiver core); each VALIDATOR draws its
-// attesting subnet independently (finality_subnet_of), so nodes fan out where they aren't members;
-// per-finality-slot aggregators are validators drawn from the ENTIRE set.
+// k=2, fs_subnets=2, finality_attestation_aggregators=2, num_columns=8. The full-custody backbone
+// {0,1,2,3} proposes and originates columns; every node custodies every column (so the AC gate is
+// satisfiable). FC member subnets are an even node partition (the stable receiver core); each
+// VALIDATOR draws its attesting subnet independently (finality_subnet_of), so nodes fan out where
+// they aren't members; per-finality-slot aggregators are validators drawn from the ENTIRE set.
 func sizedDecoupledAssignment(seed uint64) *schedule.Assignment {
-	const n, v, acVoteSize, k, fsSubnets, fsAgg, numColumns, numSlots = 16, 32, 8, 2, 2, 2, 8, 5
+	const n, v, acVoteSize, k, fsSubnets, attAggs, numColumns, numSlots = 16, 32, 8, 2, 2, 2, 8, 5
 	full := []int{0, 1, 2, 3}
 	allNodes := make([]int, n)
 	for i := range allNodes {
@@ -53,11 +53,11 @@ func sizedDecoupledAssignment(seed uint64) *schedule.Assignment {
 		for pos, val := range voters {
 			sp.ACVoters = append(sp.ACVoters, schedule.AttesterRef{Node: val % n, Val: val, Position: pos})
 		}
-		if s%k == 0 { // finality boundary: draw fsAgg aggregator VALIDATORS per subnet, whole set
+		if s%k == 0 { // finality boundary: draw attAggs aggregator VALIDATORS per subnet, whole set
 			aggRng := rand.New(rand.NewPCG(seed, uint64(s/k)+200))
 			sp.FinalityAggregators = make([][]schedule.AttesterRef, fsSubnets)
 			for i := range fsSubnets {
-				for pos, val := range aggRng.Perm(v)[:fsAgg] {
+				for pos, val := range aggRng.Perm(v)[:attAggs] {
 					sp.FinalityAggregators[i] = append(sp.FinalityAggregators[i],
 						schedule.AttesterRef{Node: val % n, Val: val, Subnet: i, Position: pos})
 				}
@@ -68,7 +68,8 @@ func sizedDecoupledAssignment(seed uint64) *schedule.Assignment {
 	return &schedule.Assignment{
 		Params: schedule.Params{
 			N: n, V: v, AcVoteSize: acVoteSize, AcSlotsPerFinalitySlot: k,
-			FsSubnets: fsSubnets, FsAggregators: fsAgg, NumSlots: numSlots, Seed: seed,
+			FsSubnets: fsSubnets, FinalityAttestationAggregators: attAggs, NumSlots: numSlots,
+			Seed: seed,
 		},
 		NumColumns:          numColumns,
 		FullCustody:         full,

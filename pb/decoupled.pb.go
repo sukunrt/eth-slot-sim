@@ -187,13 +187,13 @@ func (x *FinalityAttestation) GetPayload() []byte {
 }
 
 // FinalityAggregate is the finality-chain aggregate, published on the single global
-// finality_aggregate_and_proof topic at the aggregation deadline. Each subnet has fs_aggregators
-// aggregators per finality slot; every aggregator publishes one distinct aggregate. Its size
-// scales with the subnet's attesting population: base 328 B + a ceil(validators_per_subnet/8)
-// aggregation bitfield. origin carries the aggregator node, which both makes the aggregate
-// distinct (so gossipsub does not dedup them) and is the gossip origin for the loopback skip.
-// Under validator segregation finality_slot carries the AC SLOT (per-round aggregates, drawn
-// every slot, bitfield sized to the (round, subnet) cell) — no wire change.
+// finality_aggregate_and_proof topic at the aggregation deadline. Each subnet has
+// finality_attestation_aggregators aggregators per finality slot; every aggregator publishes one
+// distinct aggregate. Its size scales with the subnet's attesting population: base 328 B + a
+// ceil(validators_per_subnet/8) aggregation bitfield. origin carries the aggregator node, which
+// both makes the aggregate distinct (so gossipsub does not dedup them) and is the gossip origin for
+// the loopback skip. Under validator segregation finality_slot carries the AC SLOT (per-round
+// aggregates, drawn every slot, bitfield sized to the (round, subnet) cell) — no wire change.
 type FinalityAggregate struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	FinalitySlot  uint32                 `protobuf:"varint,1,opt,name=finality_slot,json=finalitySlot,proto3" json:"finality_slot,omitempty"`

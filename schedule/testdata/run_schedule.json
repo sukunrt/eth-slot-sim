@@ -13,7 +13,7 @@
     "ac_vote_size": 6,
     "ac_slots_per_finality_slot": 2,
     "fs_subnets": 3,
-    "fs_aggregators": 2,
+    "finality_attestation_aggregators": 2,
     "proof_aggregators": 3,
     "ptc_size": 5
   },
@@ -819,7 +819,7 @@
       "ac_vote_size": 6,
       "ac_slots_per_finality_slot": 2,
       "fs_subnets": 3,
-      "fs_aggregators": 2,
+      "finality_attestation_aggregators": 2,
       "finality_slot_aggregation_fraction": 40,
       "fc_attestation_offset_ms": 1500,
       "validator_segregation": true,

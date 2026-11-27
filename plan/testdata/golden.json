@@ -12,19 +12,19 @@
     "topology": "89f2ee62e5d2e3ae0793062476f63e697e527ef8ec5718900a85b6fb009193e1"
   },
   "decoupled": {
-    "schedule": "d0fbe104abec98ad3653f95534ad1203a708c640b6d3acc800f671618fc116b9",
+    "schedule": "ff2aa8f93d8b77bdecdb4f696766a6750d5d60c4b7d208ec92d7bd77dc1b9bb2",
     "topology": "e1537763b3c10bf0d0d71613ce140b88f7e11b1fb794d77fc6e888afe117c99e"
   },
   "placed_explicit_committees": {
-    "schedule": "5db44bd006ba1c598472805920b8e3e68001c6f46bcf2b70aac268506b24f121",
+    "schedule": "d629a79c7f1fa6b99afd7d667ab1c7afc64d7de3b7b6831dbb99294c5a2d9885",
     "topology": "62404cb419367397b33a86d8810baeb244626cacb30b3127f742e39698eb5c0d"
   },
   "pq": {
-    "schedule": "b0898f24edf2a3ec24b794ff3c9f8cbd304fb33fe8f739b3e096f16b19b728e2",
+    "schedule": "6f8871fb81c50bede7e852e7d029558fb95800b5f7c8e08e711e11459218aa39",
     "topology": "430a9cc3787ec793964cdef01935bac8a22ca74778bd2a69d9df2ec56bb9c47c"
   },
   "segregated_stagger": {
-    "schedule": "4f40576afcec4849a2edb44e88dfb0869a99b4ebebb2e9f70a3d9eaef8bf41f1",
+    "schedule": "db4648f44bfb28e53b469e97fe9589f2e003bf4ef628410fb059679465042e65",
     "topology": "c9a02ca2f1d8790ef69ffdae4048d19640d36822a911f3b7ad06e892dc2ba87a"
   },
   "sync": {

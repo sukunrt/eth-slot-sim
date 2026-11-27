@@ -39,14 +39,14 @@ type DrawParams struct {
 	SyncSubnets           int
 	SyncTargetAggregators int
 
-	// Decoupled consensus (replaces committees and sync; needs data columns). AcVoteSize
-	// validators vote on the availability chain each slot; finality subnets partition the
-	// VALIDATOR set; FsAggregators validators per finality committee, drawn from the whole set.
-	Decoupled              bool
-	AcVoteSize             int
-	AcSlotsPerFinalitySlot int
-	FsSubnets              int
-	FsAggregators          int
+	// Decoupled consensus (replaces committees and sync; needs data columns). AcVoteSize validators
+	// vote on the availability chain each slot; finality subnets partition the VALIDATOR set;
+	// FinalityAttestationAggregators validators per finality committee, drawn from the whole set.
+	Decoupled                      bool
+	AcVoteSize                     int
+	AcSlotsPerFinalitySlot         int
+	FsSubnets                      int
+	FinalityAttestationAggregators int
 
 	PTCSize int // Payload Timeliness Committee per slot (0 ⇒ off)
 
@@ -234,7 +234,7 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 		a.Params.AcVoteSize = p.AcVoteSize
 		a.Params.AcSlotsPerFinalitySlot = p.AcSlotsPerFinalitySlot
 		a.Params.FsSubnets = p.FsSubnets
-		a.Params.FsAggregators = p.FsAggregators
+		a.Params.FinalityAttestationAggregators = p.FinalityAttestationAggregators
 		if p.FCCommitteesPerSubnetPerSlot > 1 {
 			a.Params.FCCommitteesPerSubnetPerSlot = p.FCCommitteesPerSubnetPerSlot
 		}
@@ -438,7 +438,7 @@ func slotPlan(p DrawParams, a *Assignment, slot, proposer int, nodeOf func(int) 
 			committees := p.FCCommitteesPerSubnetPerSlot * p.FsSubnets
 			sp.FinalityAggregators = make([][]AttesterRef, committees)
 			for c := range committees {
-				vals := aggRng.Sample(p.V, min(p.FsAggregators, p.V))
+				vals := aggRng.Sample(p.V, min(p.FinalityAttestationAggregators, p.V))
 				sp.FinalityAggregators[c] = refs(vals, func(int) int { return c % p.FsSubnets })
 			}
 		}

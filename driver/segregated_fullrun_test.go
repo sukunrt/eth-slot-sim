@@ -15,12 +15,12 @@ import (
 )
 
 // sizedSegregatedAssignment is sizedDecoupledAssignment's segregation twin (same box: N=16, V=32,
-// ac_vote_size=8, k=2, fs_subnets=2, fs_aggregators=2, num_columns=8, 5 slots), plus the
-// per-validator round draw (so AC slot s carries only round-(s%k) attestations) and the aggregator
-// draw moved to EVERY slot. The test asserts the seed avoids the degenerate shapes (empty cells, no
-// foreign aggregator).
+// ac_vote_size=8, k=2, fs_subnets=2, finality_attestation_aggregators=2, num_columns=8, 5 slots),
+// plus the per-validator round draw (so AC slot s carries only round-(s%k) attestations) and the
+// aggregator draw moved to EVERY slot. The test asserts the seed avoids the degenerate shapes
+// (empty cells, no foreign aggregator).
 func sizedSegregatedAssignment(seed uint64) *schedule.Assignment {
-	const n, v, acVoteSize, k, fsSubnets, fsAgg, numColumns, numSlots = 16, 32, 8, 2, 2, 2, 8, 5
+	const n, v, acVoteSize, k, fsSubnets, attAggs, numColumns, numSlots = 16, 32, 8, 2, 2, 2, 8, 5
 	full := []int{0, 1, 2, 3}
 	allNodes := make([]int, n)
 	for i := range allNodes {
@@ -58,11 +58,11 @@ func sizedSegregatedAssignment(seed uint64) *schedule.Assignment {
 		for pos, val := range voters {
 			sp.ACVoters = append(sp.ACVoters, schedule.AttesterRef{Node: val % n, Val: val, Position: pos})
 		}
-		// EVERY slot is a round: draw fsAgg aggregator VALIDATORS per subnet, whole set.
+		// EVERY slot is a round: draw attAggs aggregator VALIDATORS per subnet, whole set.
 		aggRng := rand.New(rand.NewPCG(seed, uint64(s)+200))
 		sp.FinalityAggregators = make([][]schedule.AttesterRef, fsSubnets)
 		for i := range fsSubnets {
-			for pos, val := range aggRng.Perm(v)[:fsAgg] {
+			for pos, val := range aggRng.Perm(v)[:attAggs] {
 				sp.FinalityAggregators[i] = append(sp.FinalityAggregators[i],
 					schedule.AttesterRef{Node: val % n, Val: val, Subnet: i, Position: pos})
 			}
@@ -72,7 +72,8 @@ func sizedSegregatedAssignment(seed uint64) *schedule.Assignment {
 	return &schedule.Assignment{
 		Params: schedule.Params{
 			N: n, V: v, AcVoteSize: acVoteSize, AcSlotsPerFinalitySlot: k,
-			FsSubnets: fsSubnets, FsAggregators: fsAgg, NumSlots: numSlots, Seed: seed,
+			FsSubnets: fsSubnets, FinalityAttestationAggregators: attAggs, NumSlots: numSlots,
+			Seed: seed,
 		},
 		NumColumns:               numColumns,
 		FullCustody:              full,
