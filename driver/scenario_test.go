@@ -62,6 +62,15 @@ func buildScenarioWith(t *testing.T, a *schedule.Assignment, due time.Duration, 
 
 // buildScenarioBlobs is buildScenarioWith with the run's blob count (nil ⇒ the default).
 func buildScenarioBlobs(t *testing.T, a *schedule.Assignment, due time.Duration, suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, attest, sync bool, dc *driver.DecoupledParams, pp *driver.PartialParams, ep *driver.EPBSParams, blobs *int) *scenario {
+	return buildScenarioCfg(t, a, due, suppressBlock, tracer, peersP, attest, sync, dc, pp, ep,
+		blobs, nil)
+}
+
+// buildScenarioCfg is buildScenarioBlobs with a last edit of each runner's config (nil ⇒ none).
+func buildScenarioCfg(t *testing.T, a *schedule.Assignment, due time.Duration,
+	suppressBlock map[int]bool, tracer metrics.Tracer, peersP int, attest, sync bool,
+	dc *driver.DecoupledParams, pp *driver.PartialParams, ep *driver.EPBSParams, blobs *int,
+	edit func(*driver.RunnerConfig)) *scenario {
 	t.Helper()
 	n := a.Params.N
 	const slotDur = 12 * time.Second
@@ -93,12 +102,16 @@ func buildScenarioBlobs(t *testing.T, a *schedule.Assignment, due time.Duration,
 		}
 		// A small publish offset keeps the proposer off the exact instant the settle
 		// unparks every goroutine (which drops the first flood).
-		r := driver.NewRunner(nd, a.Node(i), nw.Peers(i), tracer, driver.RunnerConfig{
+		cfg := driver.RunnerConfig{
 			Attest: attest, Sync: sync,
 			NumNodes: n, BlockSize: 1024, Blobs: blobs, Offset: 200 * time.Millisecond,
 			SlotDuration: slotDur, AttestationDue: due, Seed: 1,
 			Decoupled: dc, Partial: pp, EPBS: ep,
-		})
+		}
+		if edit != nil {
+			edit(&cfg)
+		}
+		r := driver.NewRunner(nd, a.Node(i), nw.Peers(i), tracer, cfg)
 		r.Attach()
 		if suppressBlock[i] {
 			orig := nd.OnReceive

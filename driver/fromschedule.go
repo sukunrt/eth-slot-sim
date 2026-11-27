@@ -122,6 +122,10 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 	}
 
 	var sizes *validator.Sizes
+	var pq *PQParams
+	if a.Params.ProofAggregators > 0 && !run.PQ.Enabled {
+		return nil, nil, errors.New("the plan draws proof aggregators but pq is off")
+	}
 	if q := run.PQ; q.Enabled {
 		if dc == nil || !a.Segregated() {
 			return nil, nil, errors.New("pq.enabled but the plan is not segregated decoupled")
@@ -129,8 +133,14 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		if run.Attestation.Transport != "classic" {
 			return nil, nil, errors.New("pq.enabled excludes the partial transport")
 		}
+		if a.Params.ProofAggregators > 0 && q.MergeFanIn < 1 {
+			return nil, nil, errors.New("the plan draws proof aggregators but merge_fan_in < 1")
+		}
 		s := validator.PQSizes(q.SignatureSize, q.ProofSize)
 		sizes = &s
+		pq = &PQParams{ProvePerSignature: fms(q.ProveMsPerSignature),
+			MergePerProof: fms(q.MergeMsPerProof), MergeFanIn: q.MergeFanIn,
+			MergeDue: ms(q.MergeDueMs)}
 	}
 
 	att, cols := run.Attestation, run.DataColumns
@@ -195,7 +205,7 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		Offset: ms(run.OffsetMs), Jitter: ms(run.JitterMs),
 		SlotDuration: seconds(run.SlotDurationSeconds), AttestationDue: ms(att.AttestationDueMs),
 		AggregateDue: ms(att.AggregateDueMs), Prep: ms(att.PrepMs), Seed: a.Params.Seed,
-		Decoupled: dc, Partial: pp, EPBS: ep,
+		Decoupled: dc, Partial: pp, EPBS: ep, PQ: pq,
 	})
 	r.Attach() // sets nd.OnReceive before JoinTopics
 	return nd, r, nil

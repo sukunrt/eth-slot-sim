@@ -73,6 +73,7 @@ type NodeRunner struct {
 	sync           bool          // emit sync-committee messages + contributions (members only)
 	decoupled      bool          // emit AC votes + FC attestations/aggregates (not attest/sync)
 	epbs           *EPBSParams   // ePBS two-phase block send (nil ⇒ the legacy single Block)
+	pq             *PQParams     // post-quantum prove/merge compute (nil ⇒ off)
 	tracer         metrics.Tracer
 	slotDuration   time.Duration
 	attestationDue time.Duration // attestation / AC-vote deadline, offset into the slot
@@ -113,6 +114,9 @@ type NodeRunner struct {
 	// finals holds the decoupled finality state: keyed by finality slot in base mode (spans k
 	// AC slots), by AC slot under segregation (a round spans 2: pre-join at s−1, the rest in s).
 	finals map[int]*finalityState
+	// PQ: when the node's prover frees up, and each round's proof-aggregator collection.
+	proverFree time.Time
+	merges     map[int]*mergeState
 }
 
 // finalityState is the per-(node, round) state of the finality chain. In base mode a round IS a
@@ -246,6 +250,10 @@ type RunnerConfig struct {
 	// consensus block at the block instant, payload (+ columns) 0.5-1s later, votes gated on
 	// the consensus block alone. Orthogonal to every phase — no mutual exclusions.
 	EPBS *EPBSParams
+
+	// PQ (nil ⇒ off) adds the post-quantum compute and the proof-aggregation stage; segregated
+	// decoupled only.
+	PQ *PQParams
 }
 
 // NewRunner builds a runner for one node: nd identifies it, view is its slice of the plan
@@ -287,6 +295,8 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 		stablePeers:    base,
 		slots:          make(map[int]*slotState),
 		epbs:           cfg.EPBS,
+		pq:             cfg.PQ,
+		merges:         map[int]*mergeState{},
 	}
 	// The consensus block is the vote trigger under ePBS; a zero size would publish an
 	// empty-payload message and silently distort the timing it exists to measure.
@@ -302,6 +312,15 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 		if cfg.EPBS.PTCDue <= 0 {
 			panic("driver: the plan draws PTC voters but PTCDue is unset")
 		}
+	}
+	if view.HasProofAggregators && cfg.PQ == nil {
+		panic("driver: the plan draws proof aggregators but pq is off")
+	}
+	if cfg.PQ != nil && (cfg.Decoupled == nil || !cfg.Decoupled.ValidatorSegregation) {
+		panic("driver: pq needs segregated decoupled consensus")
+	}
+	if cfg.PQ != nil && view.HasProofAggregators && cfg.PQ.MergeFanIn < 1 {
+		panic("driver: the plan draws proof aggregators but MergeFanIn < 1")
 	}
 	if dc := cfg.Decoupled; dc != nil {
 		r.decoupled = true
@@ -411,6 +430,11 @@ func (r *NodeRunner) Prepare() {
 		}
 		if err := r.nd.Subscribe(validator.FinalityAggregateTopic); err != nil {
 			slog.Error("subscribe finality aggregate topic failed", "node", r.num, "err", err)
+		}
+		if r.pq != nil {
+			if err := r.nd.Subscribe(validator.MergedAggregateTopic); err != nil {
+				slog.Error("subscribe merged aggregate topic failed", "node", r.num, "err", err)
+			}
 		}
 		for _, subnet := range r.view.FinalitySubnets {
 			if err := r.nd.Subscribe(validator.FinalityAttestationTopic(subnet)); err != nil {
@@ -716,6 +740,7 @@ func (r *NodeRunner) armFinality(slot int, slotStart time.Time) {
 				r.emitFinalityAggregates(n, committees)
 			}))
 	}
+	r.armMerge(n, slotStart)
 	aggregationDueAt := slotStart.Add(r.finalityAggDue)
 	if r.view.HasFinalityAggregators && fs.hasPrejoinState() {
 		fs.dropTimer = time.AfterFunc(time.Until(aggregationDueAt), func() {
@@ -951,15 +976,22 @@ func (r *NodeRunner) emitFinalityAttestationsPartial(n int, fs *finalityState,
 // key: the finality slot in base mode, the AC slot under segregation. Teardown of the pre-join
 // state is the separate dropTimer, not here.
 func (r *NodeRunner) emitFinalityAggregates(n int, committees []int) {
+	if r.pq != nil {
+		r.proveFinalityAggregates(n, committees)
+		return
+	}
 	at := time.Now()
 	for _, c := range committees {
-		msg := validator.MakeFinalityAggregate(n, c, r.num, r.aggregatePopulation(n, c),
-			r.sizes.Proof)
-		r.tracer.OnPublish(metrics.FinalityAggregateID(n, c, r.num), false, at)
-		if err := r.nd.Publish(r.runCtx, validator.FinalityAggregateTopic, msg.Payload); err != nil {
-			slog.Error("publish finality aggregate failed",
-				"node", r.num, "finality_slot", n, "committee", c, "err", err)
-		}
+		r.publishFinalityAggregate(n, c, r.aggregatePopulation(n, c), at)
+	}
+}
+
+func (r *NodeRunner) publishFinalityAggregate(n, c, pop int, at time.Time) {
+	msg := validator.MakeFinalityAggregate(n, c, r.num, pop, r.sizes.Proof)
+	r.tracer.OnPublish(metrics.FinalityAggregateID(n, c, r.num), false, at)
+	if err := r.nd.Publish(r.runCtx, validator.FinalityAggregateTopic, msg.Payload); err != nil {
+		slog.Error("publish finality aggregate failed",
+			"node", r.num, "finality_slot", n, "committee", c, "err", err)
 	}
 }
 
@@ -1117,6 +1149,8 @@ func (r *NodeRunner) onReceive(rec node.Received) {
 		r.onColumnProcessed(rec.ID.Slot, rec.ID.Subnet, rec.At) // the column index rides Subnet
 	case node.KindExecutionPayload:
 		r.onPayloadProcessed(rec.ID.Slot)
+	case node.KindFinalityAggregate:
+		r.collectAggregate(rec.ID.Slot, rec.ID.Subnet) // the committee rides Subnet
 	}
 }
 

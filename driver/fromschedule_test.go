@@ -147,6 +147,15 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 			a.FinalityRoundOf = nil
 			a.Run.PQ = pqRun()
 		}},
+		{"proof aggregators without pq", "pq is off", func(a *schedule.Assignment) {
+			committeesPlan(a)
+			a.Params.ProofAggregators = 1
+		}},
+		{"proof aggregators without a fan-in", "merge_fan_in", func(a *schedule.Assignment) {
+			committeesPlan(a)
+			a.Params.ProofAggregators = 1
+			a.Run.PQ = pqRun()
+		}},
 		{"pq with partial", "excludes the partial transport", func(a *schedule.Assignment) {
 			committeesPlan(a)
 			a.Run.Attestation.Transport = "partial"
