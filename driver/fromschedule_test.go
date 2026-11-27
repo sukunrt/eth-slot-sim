@@ -1,6 +1,7 @@
 package driver_test
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,8 @@ func staggerRun() schedule.DecoupledConsensusConfig {
 }
 
 func pqRun() schedule.PQConfig {
-	return schedule.PQConfig{Enabled: true, SignatureSize: 2404, ProofSize: 300_000}
+	return schedule.PQConfig{Enabled: true, SignatureSize: 2404, ProofSize: 300_000,
+		XMSSVerifyMs: 0.5, AggregateVerifyMs: 6, MergedVerifyMs: 9}
 }
 
 // committeesPlan makes decoupledPlan an FC-committees plan: X = 2 over its one subnet.
@@ -179,8 +181,16 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 		a := decoupledPlan()
 		committeesPlan(a)
 		a.Run.PQ = pqRun()
-		if _, err := buildNode0(t, a); err != nil {
+		nd, err := buildNode0(t, a)
+		if err != nil {
 			t.Fatalf("err = %v, want nil", err)
+		}
+		ms := time.Millisecond
+		if got, want := nd.PerItem, map[node.Kind]time.Duration{
+			node.KindACVote: ms / 2, node.KindFinalityAttestation: ms / 2, node.KindPTCVote: ms / 2,
+			node.KindFinalityAggregate: 6 * ms, node.KindMergedAggregate: 9 * ms,
+		}; !maps.Equal(got, want) {
+			t.Fatalf("PerItem = %v, want %v", got, want)
 		}
 	})
 }

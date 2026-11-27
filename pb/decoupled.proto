@@ -47,3 +47,14 @@ message FinalityAggregate {
   uint32 origin        = 3; // aggregator node (its key makes the aggregate distinct; gossip origin)
   bytes  payload       = 4; // random filler sized to base + the scaled aggregation bitfield
 }
+
+// MergedAggregate is one proof aggregator's merge of up to merge_fan_in finality aggregates of
+// different committees (PQ only), published on the global merged_aggregate topic. A proof
+// aggregator publishes one per round, so origin is the identity. slot is the round key (the AC
+// slot).
+message MergedAggregate {
+  uint32          slot       = 1;
+  uint32          origin     = 2; // proof aggregator node (identity; gossip origin)
+  repeated uint32 committees = 3; // the merged finality committees
+  bytes           payload    = 4; // filler sized to the proof + one claim per merged aggregate
+}

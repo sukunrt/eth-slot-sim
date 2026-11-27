@@ -37,6 +37,8 @@ type Backend interface {
 
 func ms(v int) time.Duration { return time.Duration(v) * time.Millisecond }
 
+func fms(v float64) time.Duration { return time.Duration(v * float64(time.Millisecond)) }
+
 func seconds(v int) time.Duration { return time.Duration(v) * time.Second }
 
 // NewNodeFromSchedule builds node nodeNum's passive Node and its attached NodeRunner from
@@ -136,10 +138,18 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		Num: nodeNum, Host: h, Network: network,
 		VerifyDelay:              func() time.Duration { return ms(run.VerifyDelayMs) },
 		AttestationVerifyDelay:   func() time.Duration { return ms(att.VerifyDelayMs) },
-		AttestationPerItem:       time.Duration(att.PerItemMs * float64(time.Millisecond)),
+		AttestationPerItem:       fms(att.PerItemMs),
 		AttestationBatchWindow:   ms(att.BatchWindowMs),
 		AttestationBatchMaxItems: att.BatchMaxItems,
 		D:                        run.Gossipsub.D, DLow: run.Gossipsub.DLow, DHigh: run.Gossipsub.DHigh,
+	}
+	if q := run.PQ; q.Enabled {
+		xmss := fms(q.XMSSVerifyMs)
+		nd.PerItem = map[node.Kind]time.Duration{
+			node.KindACVote: xmss, node.KindFinalityAttestation: xmss, node.KindPTCVote: xmss,
+			node.KindFinalityAggregate: fms(q.AggregateVerifyMs),
+			node.KindMergedAggregate:   fms(q.MergedVerifyMs),
+		}
 	}
 	if view.NumColumns > 0 { // size the column verifier from this node's custody role
 		nd.DataColumnsVerifyService = func() time.Duration { return ms(cols.VerifyServiceMs) }

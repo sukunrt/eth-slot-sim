@@ -11,11 +11,13 @@ var BLSSizes = Sizes{ACVote: ACVoteSize, FinalityAttestation: FinalityAttestatio
 	PTCVote: PTCVoteSize}
 
 // The consensus-specs pq containers without their XMSS signature: HeadVoteMessage (index 8 +
-// HeadVoteData 41), SingleAttestation (2 indices 16 + AttestationData 81 + round 8) and
-// PayloadAttestationMessage (index 8 + PayloadAttestationData 42).
+// HeadVoteData 41), SingleAttestation (2 indices 16 + AttestationData + round 8) and
+// PayloadAttestationMessage (index 8 + PayloadAttestationData 42). AttestationData is two
+// HeightCheckpoints (40 each) and a bool.
 const (
+	pqAttestationDataSize    = 81
 	pqHeadVoteBase           = 49
-	pqSingleAttestationBase  = 105
+	pqSingleAttestationBase  = 24 + pqAttestationDataSize
 	pqPayloadAttestationBase = 50
 )
 

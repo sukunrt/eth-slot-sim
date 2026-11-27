@@ -36,6 +36,7 @@ const (
 	vcFCAttestation verifyClass = "fcatt"     // finality attestations
 	vcFCAgg         verifyClass = "fcagg"     // finality aggregates
 	vcPTC           verifyClass = "ptc"       // PTC votes
+	vcMerged        verifyClass = "merged"    // merged aggregates (PQ)
 )
 
 // descriptor is one message kind's registry entry: how its topic is matched, which verify
@@ -131,6 +132,11 @@ var registry = []descriptor{
 			return Identity{int(p.Slot), -1, -1, int(p.Origin)}
 		})},
 	// Global PTC flood, no subnets: Subnet -1, the voting validator in Attester (like AC votes).
+	// One per proof aggregator per round (PQ): the aggregator node is the identity, in Attester.
+	{kind: KindMergedAggregate, topic: validator.MergedAggregateTopic, class: vcMerged,
+		decode: decodeAs(func(m *pb.MergedAggregate) Identity {
+			return Identity{int(m.Slot), -1, int(m.Origin), -1}
+		})},
 	{kind: KindPTCVote, topic: validator.PTCVoteTopic, class: vcPTC,
 		decode: decodeAs(func(v *pb.PTCVote) Identity {
 			return Identity{int(v.Slot), -1, int(v.Val), int(v.Origin)}

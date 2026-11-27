@@ -262,6 +262,78 @@ func (x *FinalityAggregate) GetPayload() []byte {
 	return nil
 }
 
+// MergedAggregate is one proof aggregator's merge of up to merge_fan_in finality aggregates of
+// different committees (PQ only), published on the global merged_aggregate topic. A proof
+// aggregator publishes one per round, so origin is the identity. slot is the round key (the AC
+// slot).
+type MergedAggregate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Slot          uint32                 `protobuf:"varint,1,opt,name=slot,proto3" json:"slot,omitempty"`
+	Origin        uint32                 `protobuf:"varint,2,opt,name=origin,proto3" json:"origin,omitempty"`                // proof aggregator node (identity; gossip origin)
+	Committees    []uint32               `protobuf:"varint,3,rep,packed,name=committees,proto3" json:"committees,omitempty"` // the merged finality committees
+	Payload       []byte                 `protobuf:"bytes,4,opt,name=payload,proto3" json:"payload,omitempty"`               // filler sized to the proof + one claim per merged aggregate
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MergedAggregate) Reset() {
+	*x = MergedAggregate{}
+	mi := &file_decoupled_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MergedAggregate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MergedAggregate) ProtoMessage() {}
+
+func (x *MergedAggregate) ProtoReflect() protoreflect.Message {
+	mi := &file_decoupled_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MergedAggregate.ProtoReflect.Descriptor instead.
+func (*MergedAggregate) Descriptor() ([]byte, []int) {
+	return file_decoupled_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *MergedAggregate) GetSlot() uint32 {
+	if x != nil {
+		return x.Slot
+	}
+	return 0
+}
+
+func (x *MergedAggregate) GetOrigin() uint32 {
+	if x != nil {
+		return x.Origin
+	}
+	return 0
+}
+
+func (x *MergedAggregate) GetCommittees() []uint32 {
+	if x != nil {
+		return x.Committees
+	}
+	return nil
+}
+
+func (x *MergedAggregate) GetPayload() []byte {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
 var File_decoupled_proto protoreflect.FileDescriptor
 
 const file_decoupled_proto_rawDesc = "" +
@@ -283,6 +355,13 @@ const file_decoupled_proto_rawDesc = "" +
 	"\rfinality_slot\x18\x01 \x01(\rR\ffinalitySlot\x12\x16\n" +
 	"\x06subnet\x18\x02 \x01(\rR\x06subnet\x12\x16\n" +
 	"\x06origin\x18\x03 \x01(\rR\x06origin\x12\x18\n" +
+	"\apayload\x18\x04 \x01(\fR\apayload\"w\n" +
+	"\x0fMergedAggregate\x12\x12\n" +
+	"\x04slot\x18\x01 \x01(\rR\x04slot\x12\x16\n" +
+	"\x06origin\x18\x02 \x01(\rR\x06origin\x12\x1e\n" +
+	"\n" +
+	"committees\x18\x03 \x03(\rR\n" +
+	"committees\x12\x18\n" +
 	"\apayload\x18\x04 \x01(\fR\apayloadB\x1fZ\x1dgithub.com/ethp2p/slot-sim/pbb\x06proto3"
 
 var (
@@ -297,11 +376,12 @@ func file_decoupled_proto_rawDescGZIP() []byte {
 	return file_decoupled_proto_rawDescData
 }
 
-var file_decoupled_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_decoupled_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_decoupled_proto_goTypes = []any{
 	(*ACVote)(nil),              // 0: block.ACVote
 	(*FinalityAttestation)(nil), // 1: block.FinalityAttestation
 	(*FinalityAggregate)(nil),   // 2: block.FinalityAggregate
+	(*MergedAggregate)(nil),     // 3: block.MergedAggregate
 }
 var file_decoupled_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -322,7 +402,7 @@ func file_decoupled_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_decoupled_proto_rawDesc), len(file_decoupled_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

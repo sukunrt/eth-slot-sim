@@ -109,6 +109,13 @@ func FinalityAggregateID(fslot, c, aggregator int) MsgID {
 		node.Identity{Slot: fslot, Subnet: c, Attester: aggregator, Origin: -1}}
 }
 
+// MergedAggregateID is the MsgID for the one merged aggregate a proof aggregator publishes per
+// round, keyed by the AC slot.
+func MergedAggregateID(slot, aggregator int) MsgID {
+	return MsgID{node.KindMergedAggregate,
+		node.Identity{Slot: slot, Subnet: -1, Attester: aggregator, Origin: -1}}
+}
+
 // Tracer receives app-level publish/receive events. votedBlock is meaningful only for
 // attestations (false for blocks); the receive side recovers it by joining to the
 // publish record, so OnReceive needs only the identity.

@@ -1,6 +1,13 @@
 package validator
 
-import "testing"
+import (
+	"slices"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/ethp2p/slot-sim/pb"
+)
 
 func TestPQSizes(t *testing.T) {
 	want := Sizes{ACVote: 2453, FinalityAttestation: 2509, PTCVote: 2454, Proof: 300_000}
@@ -25,5 +32,26 @@ func TestSizedFillerAnySize(t *testing.T) {
 	}
 	if n := len(MakeFinalityAggregate(2, 3, 5, 1300, 300_000).Payload); n < want-1 || n > want {
 		t.Fatalf("PQ aggregate = %d bytes, want %d", n, want)
+	}
+}
+
+func TestMakeMergedAggregate(t *testing.T) {
+	want := MergedAggregateSize(300_000, []int{1300, 7})
+	if want != 300_000+81+163+81+1 {
+		t.Fatalf("MergedAggregateSize = %d", want)
+	}
+	msg := MakeMergedAggregate(4, 9, []int{2, 17}, want)
+	if msg.Topic != MergedAggregateTopic || msg.Slot != 4 {
+		t.Fatalf("topic %q slot %d", msg.Topic, msg.Slot)
+	}
+	if n := len(msg.Payload); n < want-1 || n > want {
+		t.Fatalf("merged aggregate = %d bytes, want %d", n, want)
+	}
+	var m pb.MergedAggregate
+	if err := proto.Unmarshal(msg.Payload, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Slot != 4 || m.Origin != 9 || !slices.Equal(m.Committees, []uint32{2, 17}) {
+		t.Fatalf("decoded %+v", &m)
 	}
 }

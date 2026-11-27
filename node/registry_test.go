@@ -23,6 +23,7 @@ func TestKindValuesPinned(t *testing.T) {
 		KindConsensusBlock:      10,
 		KindExecutionPayload:    11,
 		KindPTCVote:             12,
+		KindMergedAggregate:     13,
 	}
 	if len(pinned) != len(registry) {
 		t.Fatalf("registry has %d kinds, pinned table has %d", len(registry), len(pinned))

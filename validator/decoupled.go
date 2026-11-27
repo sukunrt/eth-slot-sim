@@ -35,6 +35,10 @@ const FinalityAttestationSize = 226
 // analogue minus the aggregation bitfield); FinalityAggregateSize adds the scaled bitfield.
 const FinalityAggregateBase = 328
 
+// MergedAggregateTopic is the single global topic for merged aggregates (PQ): every node
+// subscribes it and downloads all of them.
+const MergedAggregateTopic = "/eth2/00000000/merged_aggregate/ssz_snappy"
+
 // FinalityAttestationTopic is the gossipsub topic for finality subnet i's attestations.
 func FinalityAttestationTopic(i int) string {
 	return fmt.Sprintf("%s%d/ssz_snappy", FinalityAttestationTopicPrefix, i)
@@ -108,4 +112,31 @@ func MakeFinalityAggregate(finalitySlot, subnet, origin, vps, proof int) Message
 		panic("MakeFinalityAggregate: marshal: " + err.Error())
 	}
 	return Message{Topic: FinalityAggregateTopic, Payload: buf, Slot: finalitySlot}
+}
+
+// MergedAggregateSize is the target marshaled size of one merged aggregate: the proof-byte STARK
+// proof plus one claim per merged aggregate, its committee's ceil(n/8) bitfield and its
+// attestation data. populations holds n for each merged committee.
+func MergedAggregateSize(proof int, populations []int) int {
+	size := proof
+	for _, n := range populations {
+		size += pqAttestationDataSize + (n+7)/8
+	}
+	return size
+}
+
+// MakeMergedAggregate builds one proof aggregator's merged aggregate of committees as a
+// publish-ready Message on the global merged-aggregate topic, its payload sized to size bytes.
+// origin is the proof aggregator node: the identity and the gossip origin.
+func MakeMergedAggregate(slot, origin int, committees []int, size int) Message {
+	ma := &pb.MergedAggregate{Slot: uint32(slot), Origin: uint32(origin)}
+	for _, c := range committees {
+		ma.Committees = append(ma.Committees, uint32(c))
+	}
+	ma.Payload = sizedFiller(ma, size)
+	buf, err := proto.Marshal(ma)
+	if err != nil {
+		panic("MakeMergedAggregate: marshal: " + err.Error())
+	}
+	return Message{Topic: MergedAggregateTopic, Payload: buf, Slot: slot}
 }

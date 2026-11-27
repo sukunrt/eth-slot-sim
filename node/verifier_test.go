@@ -254,3 +254,23 @@ func TestVerifierBatchDelayGrowsWithK(t *testing.T) {
 		}
 	})
 }
+
+// PerItem prices the queue of each kind it holds; every other queue keeps AttestationPerItem,
+// and a present 0 is a real cost.
+func TestPerItemForQueue(t *testing.T) {
+	n := &Node{AttestationPerItem: time.Millisecond, PerItem: map[Kind]time.Duration{
+		KindFinalityAggregate: 6 * time.Millisecond, KindMergedAggregate: 0}}
+	for class, want := range map[verifyClass]time.Duration{
+		vcFCAgg: 6 * time.Millisecond, vcMerged: 0, vcFCAttestation: time.Millisecond} {
+		if got := n.perItemFor(class); got != want {
+			t.Errorf("perItemFor(%s) = %v, want %v", class, got, want)
+		}
+	}
+	n.PerItem = map[Kind]time.Duration{KindAttestation: 1, KindAggregate: 2}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("kinds of one queue with different costs: no panic")
+		}
+	}()
+	n.perItemFor(vcConsensus)
+}

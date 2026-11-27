@@ -45,6 +45,7 @@ const (
 	KindConsensusBlock      Kind = 10
 	KindExecutionPayload    Kind = 11
 	KindPTCVote             Kind = 12
+	KindMergedAggregate     Kind = 13
 )
 
 // Received is the node's outward hand-off for one decoded message: the node
@@ -78,6 +79,10 @@ type Node struct {
 	AttestationPerItem       time.Duration
 	AttestationBatchWindow   time.Duration
 	AttestationBatchMaxItems int // max attestations per verify batch; 0 = uncapped
+	// PerItem overrides AttestationPerItem for the queue of each kind it holds: under PQ an XMSS
+	// signature or a STARK proof costs more than a BLS check. Kinds that share a queue must share
+	// a cost.
+	PerItem map[Kind]time.Duration
 
 	// Column verify-hook (width-P semaphore): models the t=0 column burst as a P-server
 	// per-core queue. DataColumnsVerifyService is the per-column cost;
@@ -311,7 +316,7 @@ func (n *Node) Unsubscribe(topic string) {
 
 // batchVerifierFor returns the batched verifier for a flood class, creating it (and starting its
 // run loop) on first use, so a node spins up only the queues it actually joins. All classes use the
-// same validation-as-sleep knobs.
+// same validation-as-sleep knobs, except the per-item cost PerItem sets.
 func (n *Node) batchVerifierFor(class string) *batchVerifier {
 	n.vmu.Lock()
 	defer n.vmu.Unlock()
@@ -326,10 +331,26 @@ func (n *Node) batchVerifierFor(class string) *batchVerifier {
 	if window <= 0 {
 		window = defaultBatchWindow
 	}
-	v := newBatchVerifier(base, n.AttestationPerItem, window, n.AttestationBatchMaxItems)
+	per := n.perItemFor(verifyClass(class))
+	v := newBatchVerifier(base, per, window, n.AttestationBatchMaxItems)
 	go v.run()
 	n.verifiers[class] = v
 	return v
+}
+
+func (n *Node) perItemFor(class verifyClass) time.Duration {
+	per, set := n.AttestationPerItem, false
+	for _, d := range registry {
+		c, ok := n.PerItem[d.kind]
+		if !ok || d.class != class {
+			continue
+		}
+		if set && c != per {
+			panic(fmt.Sprintf("node: the kinds of queue %q have different PerItem costs", class))
+		}
+		per, set = c, true
+	}
+	return per
 }
 
 // verifierFor returns topic's class queue, creating it on first use (the partial manager's RPC

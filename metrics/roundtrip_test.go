@@ -39,6 +39,8 @@ func TestPublishReceiveIdentityRoundTrip(t *testing.T) {
 		{"execution payload", validator.MakeExecutionPayload(3, 5, 64), ExecutionPayloadID(3, 5), 5},
 		{"ptc vote", validator.MakePTCVote(3, 42, 5, true, validator.PTCVoteSize),
 			PTCVoteID(3, 42, 5), 5},
+		{"merged aggregate", validator.MakeMergedAggregate(3, 5, []int{0, 2}, 4096),
+			MergedAggregateID(3, 5), 5},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
