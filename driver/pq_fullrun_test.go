@@ -321,3 +321,80 @@ func TestLegacyPQProposerFromConfig(t *testing.T) {
 		}
 	})
 }
+
+// PQ with sync on decoupled consensus: sync messages reach their subnets, nobody contributes,
+// the finality chain runs, and the proposer of slot n + 2 merges round n.
+func TestDecoupledSyncPQFromConfig(t *testing.T) {
+	if raceEnabled {
+		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
+	}
+	yaml := strings.Replace(dcYAML, "num_slots: 3", "num_slots: 4", 1) +
+		"sync: {size: 6, subnets: 2}\n" +
+		"pq: {merge_mode: proposer, inclusion_delay_slots: 2, proof_size: 20000, " +
+		"merge_fan_in: 16}\n"
+	runConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
+		_ time.Time) {
+		for _, ar := range clock.Arrivals() {
+			if ar.ID.Kind == node.KindSyncContribution {
+				t.Fatalf("sync contribution under pq: %+v", ar)
+			}
+		}
+		for slot := range a.Params.NumSlots {
+			assertSyncCoverageNoLeakage(t, a, clock.Recorder, slot)
+			assertRoundAttestationCoverage(t, a, clock.Recorder, slot)
+		}
+		if got := len(clock.Merges()); got != a.Params.NumSlots-2 {
+			t.Fatalf("%d merges, want %d", got, a.Params.NumSlots-2)
+		}
+		if len(clock.Inclusions()) == 0 {
+			t.Fatal("no inclusions")
+		}
+	})
+}
+
+// PQ on legacy attestations with data columns: the columns reach their custodians, each merged
+// aggregate reaches every other node, and blocks 2 and 3 each include one.
+func TestLegacyColumnsPQFromConfig(t *testing.T) {
+	if raceEnabled {
+		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
+	}
+	yaml := strings.NewReplacer("data_columns: {enabled: false}", "data_columns: {num_columns: 8}",
+		"num_slots: 3", "num_slots: 4").Replace(legacyYAML) +
+		"pq: {merge_mode: proof_aggregators, inclusion_delay_slots: 2, proof_size: 20000, " +
+		"proof_aggregators: 2, merge_fan_in: 4, merge_due_ms: 11000}\n"
+	runConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
+		_ time.Time) {
+		columns := 0
+		receivers := map[metrics.MsgID]map[int]bool{}
+		for _, ar := range clock.Arrivals() {
+			switch ar.ID.Kind {
+			case node.KindColumn:
+				columns++
+			case node.KindMergedAggregate:
+				if receivers[ar.ID] == nil {
+					receivers[ar.ID] = map[int]bool{}
+				}
+				receivers[ar.ID][ar.Node] = true
+			}
+		}
+		if columns == 0 {
+			t.Fatal("no columns arrived")
+		}
+		if len(receivers) != 2*a.Params.NumSlots {
+			t.Fatalf("%d merged aggregates arrived, want %d", len(receivers), 2*a.Params.NumSlots)
+		}
+		for id, nodes := range receivers {
+			if len(nodes) != a.Params.N-1 {
+				t.Errorf("%+v reached %d nodes, want %d", id, len(nodes), a.Params.N-1)
+			}
+		}
+		for _, in := range clock.Inclusions() {
+			if in.ID.Kind != node.KindMergedAggregate || in.ID.Slot != in.Slot-2 {
+				t.Fatalf("inclusion %+v: want a slot %d merged aggregate", in, in.Slot-2)
+			}
+		}
+		if got := len(clock.Inclusions()); got != a.Params.NumSlots-2 {
+			t.Fatalf("%d inclusions, want %d", got, a.Params.NumSlots-2)
+		}
+	})
+}
