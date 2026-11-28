@@ -102,6 +102,12 @@ func TestLoads(t *testing.T) {
 		want any
 	}{
 		{
+			"data_columns_without_supernodes",
+			columnsYAML(20, 40, 0),
+			func(c *Config) any { return [2]any{c.DataColumnsOn(), len(c.Topology.Supers())} },
+			[2]any{true, 0},
+		},
+		{
 			"attestation_aggregate_overrides",
 			"attestation:\n  target_aggregators: 4\n  aggregate_due_ms: 9000\n",
 			func(c *Config) any {
@@ -315,7 +321,6 @@ func TestInvalidConfig(t *testing.T) {
 			"topology:\n  num_nodes: 1\n  placement:\n  - {country: atlantis}\n",
 			"unknown countries"},
 		{"unknown_key_is_rejected", "num_attestors: 8\n", ""},
-		{"data_columns_require_supernodes", columnsYAML(20, 40, 0), ""},
 		{"data_columns_require_v_at_least_n", columnsYAML(50, 40, 0.25), ""},
 		{"data_columns_require_attestation",
 			"topology:\n  num_nodes: 20\n  super_node_fraction: 0.25\n" +

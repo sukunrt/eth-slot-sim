@@ -254,8 +254,10 @@ func Random(p Params) *Topology {
 // Subnet is the discv5-biased graph for every scheduled run: a global random spanning tree
 // (the block topic), one random spanning tree per membership group the plan carries
 // (attestation subnets, column custodians, sync subnets, finality subnets — each floods
-// within its group), a co-member fill for finality subnets, then random fill toward K. Group
-// edges count toward K, so the real degree can exceed it. Mirrors netsim's discv5Graph.
+// within its group), a link from each proposer into each column group it does not custody
+// (its fanout publish; only without a full-custody backbone), a co-member fill for finality
+// subnets, then random fill toward K. Group edges count toward K, so the real degree can
+// exceed it. Mirrors netsim's discv5Graph.
 func Subnet(p Params, a *schedule.Assignment) *Topology {
 	rng := pyrand.NewInt(p.Seed)
 	nodes := p.nodes(newCountrySelector(rng))
@@ -270,6 +272,7 @@ func Subnet(p Params, a *schedule.Assignment) *Topology {
 			g.randomTree(ids, rng)
 		}
 	}
+	g.linkProposers(a, rng)
 	for _, ids := range a.FinalitySubscribers {
 		g.randomTree(ids, rng)
 		g.groupFill(ids, FinalityGroupDegree, rng)
@@ -347,6 +350,19 @@ func (g *graph) groupFill(ids []int, k int, rng *pyrand.Rand) {
 			}
 			g.add(i, peer)
 			inGroup++
+		}
+	}
+}
+
+func (g *graph) linkProposers(a *schedule.Assignment, rng *pyrand.Rand) {
+	for _, s := range a.Slots {
+		for _, ids := range a.ColumnSubscribers {
+			if len(ids) == 0 || slices.ContainsFunc(ids, func(m int) bool {
+				return m == s.Proposer || g.adj[s.Proposer][m]
+			}) {
+				continue
+			}
+			g.add(s.Proposer, ids[rng.Below(len(ids))])
 		}
 	}
 }

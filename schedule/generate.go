@@ -26,7 +26,8 @@ type DrawParams struct {
 	NumSlots          int
 
 	// Data columns. Every ordinary node holds CustodyFloor seeded-random columns;
-	// F = round(FullCustodyFraction·|supers|) supernodes hold all of them (the relay backbone).
+	// F = round(FullCustodyFraction·|supers|) supernodes hold all of them (the relay backbone;
+	// none without supernodes).
 	NumColumns          int
 	CustodyFloor        int
 	FullCustodyFraction float64
@@ -85,7 +86,9 @@ func rng(seed int64, stream ...int) *pyrand.Rand {
 
 // Generate draws the plan. Block proposers rotate over the sorted supernodes (all nodes when
 // there are none), or over the full-custody set when columns are on: a proposer originates
-// every column, so it must hold them all.
+// every column, so it must hold them all. Columns without supernodes have no full-custody
+// backbone: every node custodies CustodyFloor columns, and a proposer publishes the others by
+// fanout.
 func Generate(p DrawParams, supers []int) (*Assignment, error) {
 	supers = slices.Sorted(slices.Values(supers))
 	var counts []int
@@ -131,10 +134,7 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 			proposers[i] = i
 		}
 	}
-	if p.NumColumns > 0 {
-		if len(supers) == 0 {
-			return nil, errors.New("data columns need supernodes (super_node_fraction > 0) for the backbone")
-		}
+	if p.NumColumns > 0 && len(supers) > 0 {
 		f := pyrand.Round(p.FullCustodyFraction * float64(len(supers)))
 		if f < p.ColumnBackboneFloor {
 			return nil, fmt.Errorf("full-custody F=%d < column_backbone_floor (%d): "+
@@ -142,9 +142,11 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 		}
 		a.FullCustody = pyrand.SampleFrom(rng(p.Seed, 4), supers, f)
 		slices.Sort(a.FullCustody)
+		proposers = a.FullCustody
+	}
+	if p.NumColumns > 0 {
 		a.NumColumns = p.NumColumns
 		a.ColumnSubscribers = columnSubscribers(p, a.FullCustody)
-		proposers = a.FullCustody
 	}
 
 	if p.SyncSubnets > 0 {

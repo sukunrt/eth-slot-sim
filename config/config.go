@@ -530,9 +530,6 @@ func (c *Config) checkDataColumns() error {
 	if c.Attestation == nil {
 		return errors.New("data_columns need an attestation block (V and the committee)")
 	}
-	if len(c.Topology.Supers()) == 0 {
-		return errors.New("data_columns need supernodes (super_node_fraction > 0 or a placement)")
-	}
 	// Non-uniform: V = Σ counts ≥ N, as every count is ≥ 1.
 	if c.distUniform() && c.Attestation.Validators < c.Topology.NumNodes {
 		return fmt.Errorf("data_columns need V (%d) >= N (%d): every node must validate "+

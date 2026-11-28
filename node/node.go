@@ -91,6 +91,11 @@ type Node struct {
 	DataColumnsVerifyService     func() time.Duration
 	DataColumnsVerifyParallelism int
 
+	// SupersetAggregates turns on the aggregate rule of consensus-specs pq on the aggregate and
+	// FC aggregate topics: IGNORE an aggregate whose bits an aggregate already seen for its
+	// (slot, committee) contains, and record its bits once it validates (own publishes too).
+	SupersetAggregates bool
+
 	// RPCLogger, when non-nil, enables gossipsub's built-in debug RPC logger (every
 	// RPC sent/received, with topics + data length) — a diagnostic for how many block
 	// copies a node sources via mesh push vs gossip IWANT pull. Off by default.
@@ -108,6 +113,9 @@ type Node struct {
 	// loop, and mu is held across calls that wait on that loop (Join, Subscribe, Close).
 	vmu       sync.Mutex
 	verifiers map[string]*batchVerifier // flood class → its single-server queue (lazy; see batchClass)
+
+	amu      sync.Mutex
+	seenAggs map[aggregateKey][][]byte // SupersetAggregates: the bits seen per (slot, committee)
 
 	mu        sync.Mutex
 	topics    map[string]*pubsub.Topic
@@ -356,11 +364,28 @@ func (n *Node) registerVerifyHook(topic string) error {
 	// Publish blocks one batch cycle per message and a multi-key host's burst
 	// serializes (one finality attestation per window; the n100 37s tail).
 	self, verify := n.Host.ID(), hook
+	superset := n.SupersetAggregates && isAggregateTopic(topic)
 	hook = func(ctx context.Context, pid peer.ID, msg *pubsub.Message) pubsub.ValidationResult {
-		if pid == self {
-			return pubsub.ValidationAccept
+		var key aggregateKey
+		var bits []byte
+		if superset {
+			var err error
+			if key, bits, err = decodeAggregateBits(topic, msg.Data); err != nil {
+				return pubsub.ValidationReject
+			}
+			if pid != self && n.aggregateSeen(key, bits) {
+				return pubsub.ValidationIgnore
+			}
 		}
-		return verify(ctx, pid, msg)
+		if pid != self {
+			if r := verify(ctx, pid, msg); r != pubsub.ValidationAccept {
+				return r
+			}
+		}
+		if superset {
+			n.markAggregate(key, bits)
+		}
+		return pubsub.ValidationAccept
 	}
 	// Lift the per-topic concurrency cap (default 1024, drop-on-overflow, markSeen
 	// already done ⇒ the drop is permanent — no gossip recovery). Validation-as-sleep

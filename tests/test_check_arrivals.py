@@ -124,6 +124,11 @@ def test_check_proposers_flags_non_supernode():
     assert len(bad) == 1 and "proposer 4" in bad[0]
 
 
+def test_check_proposers_without_supernodes():
+    assert ca.check_proposers([4, 7], set()) == []
+    assert ca.check_proposers([4, 7], set(), block_origins={0: 4, 1: 9}) != []
+
+
 def test_check_proposers_flags_origin_off_schedule():
     # When per-slot block origins are known (the Shadow event path), each block must be
     # published by its slot's scheduled proposer.

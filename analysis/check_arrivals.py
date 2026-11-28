@@ -1293,13 +1293,14 @@ def check_proposers(
     supernodes: set[int],
     block_origins: dict[int, int] | None = None,
 ) -> list[str]:
-    """Cross-backend proposer guard: every scheduled proposer must be a supernode, and — when
-    per-slot block origins are available (the Shadow event path) — each block must be published
-    by its slot's scheduled proposer. Returns human-readable violations ([] means OK), so both
+    """Cross-backend proposer guard: every scheduled proposer must be a supernode (if the run
+    has any; without supernodes every node proposes in turn), and — when per-slot block
+    origins are available (the Shadow event path) — each block must be published by its
+    slot's scheduled proposer. Returns human-readable violations ([] means OK), so both
     backends fail loudly if they, or schedule.json and topology.json, ever disagree."""
     problems = []
     for slot, p in enumerate(proposers):
-        if p not in supernodes:
+        if supernodes and p not in supernodes:
             problems.append(f"slot {slot}: proposer {p} is not a supernode")
     for slot, origin in (block_origins or {}).items():
         if slot < len(proposers) and origin != proposers[slot]:

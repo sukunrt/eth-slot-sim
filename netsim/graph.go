@@ -1,6 +1,11 @@
 package netsim
 
-import "math/rand/v2"
+import (
+	"math/rand/v2"
+	"slices"
+
+	"github.com/ethp2p/slot-sim/schedule"
+)
 
 // graph is an undirected simple-graph builder with O(1) duplicate-edge checks, shared by
 // the random (peerGraph) and committee-driven (discv5Graph) peer-set builders. Edges are
@@ -35,6 +40,19 @@ func (g *graph) add(i, j int) {
 func (g *graph) randomTree(ids []int, rng *rand.Rand) {
 	for i := 1; i < len(ids); i++ {
 		g.add(ids[i], ids[rng.IntN(i)])
+	}
+}
+
+func (g *graph) linkProposers(a *schedule.Assignment, rng *rand.Rand) {
+	for _, s := range a.Slots {
+		for _, ids := range a.ColumnSubscribers {
+			if len(ids) == 0 || slices.ContainsFunc(ids, func(m int) bool {
+				return m == s.Proposer || g.edge[s.Proposer][m]
+			}) {
+				continue
+			}
+			g.add(s.Proposer, ids[rng.IntN(len(ids))])
+		}
 	}
 }
 

@@ -323,6 +323,32 @@ func TestGenerateAggregatorsClampedToSubscribers(t *testing.T) {
 	}
 }
 
+// Without supernodes there is no backbone: every node custodies CustodyFloor columns, and
+// proposers rotate over all nodes.
+func TestGenerateColumnsWithoutSupernodes(t *testing.T) {
+	p := with(decoupledParams(), func(p *DrawParams) { p.CustodyFloor, p.NumSlots = 2, 20 })
+	a := mustGenerate(t, p, nil)
+	if len(a.FullCustody) != 0 {
+		t.Fatalf("full_custody = %v, want none", a.FullCustody)
+	}
+	held := make([]int, p.N)
+	for _, members := range a.ColumnSubscribers {
+		for _, m := range members {
+			held[m]++
+		}
+	}
+	for node, n := range held {
+		if n != p.CustodyFloor {
+			t.Fatalf("node %d custodies %d columns, want %d", node, n, p.CustodyFloor)
+		}
+	}
+	for _, s := range a.Slots {
+		if s.Proposer != s.Slot%p.N {
+			t.Fatalf("slot %d proposer %d, want %d", s.Slot, s.Proposer, s.Slot%p.N)
+		}
+	}
+}
+
 func TestGenerateColumnCustody(t *testing.T) {
 	p := with(pyParams(20, 40, 2, 4), func(p *DrawParams) { p.NumColumns, p.NumSlots = 32, 4 })
 	a := mustGenerate(t, p, decoupledSupers)
@@ -449,7 +475,6 @@ func TestGenerateErrors(t *testing.T) {
 		{"too_many_committees_for_subnets", pyParams(200, 200, 65, 1), nil, ""},
 		{"full_custody_below_backbone_floor", with(pyParams(10, 20, 1, 2), columns),
 			[]int{0, 1, 2, 3}, ""},
-		{"columns_require_supernodes", with(pyParams(10, 20, 1, 2), columns), []int{}, ""},
 		{"sync_size_exceeds_n", with(pyParams(8, 16, 1, 2), func(p *DrawParams) {
 			p.SyncSize, p.SyncSubnets = 10, 2
 		}), nil, ""},

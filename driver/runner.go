@@ -383,6 +383,18 @@ func (r *NodeRunner) Prepare() {
 				slog.Error("subscribe column failed", "node", r.num, "column", c, "err", err)
 			}
 		}
+		// Without a full-custody backbone a proposer publishes the columns it does not custody
+		// by fanout, over the links the plan gave it into each column group.
+		if slices.Contains(r.view.Proposes, true) {
+			for c := range r.view.NumColumns {
+				if slices.Contains(r.view.CustodyColumns, c) {
+					continue
+				}
+				if err := r.nd.Join(validator.ColumnTopic(c)); err != nil {
+					slog.Error("join column failed", "node", r.num, "column", c, "err", err)
+				}
+			}
+		}
 	}
 	if r.sync {
 		// Every node downloads all contributions (the global topic, like aggregates); a member

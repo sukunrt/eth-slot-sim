@@ -249,6 +249,24 @@ func TestSubnetConnectsEveryGroup(t *testing.T) {
 	}
 }
 
+// Without a backbone a proposer publishes the columns it does not custody by fanout, so it
+// needs a neighbour in every column group.
+func TestSubnetLinksProposersToColumnGroups(t *testing.T) {
+	p := drawParams(30, 60, 2, 4)
+	p.NumColumns, p.CustodyFloor, p.NumSlots = 16, 1, 8
+	a, topo := build(t, p, nil)
+	adj := adjacency(topo)
+	for _, s := range a.Slots {
+		for col, subs := range a.ColumnSubscribers {
+			if len(subs) > 0 && !slices.ContainsFunc(subs, func(m int) bool {
+				return m == s.Proposer || adj[s.Proposer][m]
+			}) {
+				t.Fatalf("proposer %d has no neighbour in column %d: %v", s.Proposer, col, subs)
+			}
+		}
+	}
+}
+
 // K is a soft target: the fill ran (mean near K, well above the tree-only ~2) and no node
 // exceeds N-1.
 func TestSubnetFillReachesSoftTargetK(t *testing.T) {

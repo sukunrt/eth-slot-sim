@@ -173,6 +173,7 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		D:                        run.Gossipsub.D, DLow: run.Gossipsub.DLow, DHigh: run.Gossipsub.DHigh,
 	}
 	if q := run.PQ; q.Enabled {
+		nd.SupersetAggregates = true
 		xmss := fms(q.XMSSVerifyMs)
 		agg := fms(q.AggregateVerifyMs)
 		nd.PerItem = map[node.Kind]time.Duration{

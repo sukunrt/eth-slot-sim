@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -301,6 +302,58 @@ func TestBandwidthLogger(t *testing.T) {
 		if sent < size || topicSent < size {
 			t.Fatalf("send publish bytes = %v, on %s = %v; want >= %d", sent, blk.Topic,
 				topicSent, size)
+		}
+	})
+}
+
+// consensus-specs pq: a node ignores an aggregate whose bits an aggregate it has seen for the
+// same (slot, committee) contains — a subset or an equal set — so it neither delivers nor
+// forwards it. An aggregate with a bit no seen one holds passes, even if it is smaller, and so does
+// one only the union of the seen ones covers.
+func TestSupersetAggregatesIgnoresCoveredBits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		nw, err := netsim.New(netsim.Config{N: 2, P: 1, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
+		if err != nil {
+			t.Fatalf("netsim: %v", err)
+		}
+		t.Cleanup(nw.Close)
+		nodes := buildNodes(nw, 2)
+		nodes[1].SupersetAggregates = true
+		got := make(chan node.Received, 8)
+		nodes[1].OnReceive = func(r node.Received) { got <- r }
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		bringUp(t, ctx, nodes, nw)
+		defer func() {
+			for _, nd := range nodes {
+				nd.Close()
+			}
+		}()
+		topic := validator.FinalityAggregateTopic
+		for _, nd := range nodes {
+			if err := nd.Subscribe(topic); err != nil {
+				t.Fatalf("subscribe %d: %v", nd.Num, err)
+			}
+		}
+		time.Sleep(time.Second)
+
+		for _, a := range []struct {
+			origin int
+			bits   byte
+		}{{5, 0b0011}, {6, 0b0001}, {7, 0b0100}, {8, 0b0011}, {9, 0b0111}} {
+			msg := validator.MakeFinalityAggregate(0, 1, a.origin, 8, 64, []byte{a.bits})
+			if err := nodes[0].Publish(ctx, topic, msg.Payload); err != nil {
+				t.Fatalf("publish %d: %v", a.origin, err)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		time.Sleep(time.Second)
+		var origins []int
+		for len(got) > 0 {
+			origins = append(origins, (<-got).Origin)
+		}
+		if want := []int{5, 7, 9}; !slices.Equal(origins, want) {
+			t.Fatalf("node 1 received aggregates from %v, want %v", origins, want)
 		}
 	})
 }

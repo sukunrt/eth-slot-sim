@@ -1,0 +1,46 @@
+# Legacy PQ, proof-aggregator merge: 20 supernodes, 2000 validators, all attest each slot in 4
+# committees of 500. 16 aggregators per committee prove after 8 s; 4 proof aggregators per slot
+# merge the 4 committee aggregates and gossip the merged one; block n + 2 includes it.
+topology:
+  num_nodes: 20
+  degree: 19
+  seed: 1
+  super_node_fraction: 1.0
+  latency_multiple: 1.0
+gossipsub:
+  d: 8
+  d_low: 6
+  d_high: 12
+attestation:
+  enabled: true
+  validators: 2000
+  committees: 4
+  committee_size: 500
+  subnet_count: 4
+  subnets_per_node: 2
+  subscribe_floor: 10
+  attestation_due_ms: 4000
+  aggregate_due_ms: 8000
+  target_aggregators: 16
+data_columns:
+  enabled: true
+  num_columns: 128
+  blobs: 6
+  full_custody_fraction: 1.0
+pq:
+  enabled: true
+  merge_mode: proof_aggregators
+  inclusion_delay_slots: 2
+epbs:
+  enabled: true
+num_slots: 8
+slot_duration_seconds: 12
+block_size: 131072
+jitter_ms: 0
+startup_seconds: 300
+mesh_join_stagger_seconds: 30
+drain_seconds: 30
+stop_time_minutes: 8
+log_level: warning
+gossipsub_bandwidth_log: true
+seed: 1
