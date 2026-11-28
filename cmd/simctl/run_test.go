@@ -53,12 +53,12 @@ func runCLI(t *testing.T, args ...string) (string, error) {
 
 func TestRunRemoteForwardsArgs(t *testing.T) {
 	remoteRoot := inRepoRoot(t)
-	out, err := runCLI(t, "run", "--config", "configs/smoke.yaml", "--remote", host,
+	out, err := runCLI(t, "run", "--config", "cmd/simctl/testdata/smoke.yaml", "--remote", host,
 		"--dry-run", "--output-dir", "runs/mainnet")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	m := regexp.MustCompile(`\./\.simctl run --config configs/smoke\.yaml ` +
+	m := regexp.MustCompile(`\./\.simctl run --config cmd/simctl/testdata/smoke\.yaml ` +
 		`--output-dir runs/mainnet --run-name (run-\d{8}-\d{6}-\d{3}-[0-9a-f]{6}-n25-D8)`).
 		FindStringSubmatch(out)
 	if m == nil {
@@ -77,13 +77,13 @@ func TestRunRemoteForwardsArgs(t *testing.T) {
 
 func TestCompareRemoteForwardsArgs(t *testing.T) {
 	remoteRoot := inRepoRoot(t)
-	out, err := runCLI(t, "compare", "--config", "configs/smoke.yaml", "--remote", host,
+	out, err := runCLI(t, "compare", "--config", "cmd/simctl/testdata/smoke.yaml", "--remote", host,
 		"--dry-run", "--run-name", "run-x")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"./.simctl compare --config configs/smoke.yaml --output-dir ./runs --run-name run-x",
+		"./.simctl compare --config cmd/simctl/testdata/smoke.yaml --output-dir ./runs --run-name run-x",
 		"rm -rf -- " + remoteRoot + "/runs/run-x'",
 	} {
 		if !strings.Contains(out, want) {
@@ -95,7 +95,7 @@ func TestCompareRemoteForwardsArgs(t *testing.T) {
 func TestRunDryRunHonoursRunName(t *testing.T) {
 	inRepoRoot(t)
 	dir := t.TempDir()
-	args := []string{"run", "--config", "configs/smoke.yaml", "--dry-run",
+	args := []string{"run", "--config", "cmd/simctl/testdata/smoke.yaml", "--dry-run",
 		"--output-dir", dir, "--run-name", "run-x"}
 	if out, err := runCLI(t, args...); err != nil {
 		t.Fatalf("%v\n%s", err, out)

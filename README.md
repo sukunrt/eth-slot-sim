@@ -23,7 +23,6 @@ compare their results directly.
   (event tracing), `driver` (slot clock and node runner), `netsim` (in-process network),
   `cmd/slot-sim-node` (Shadow binary), `cmd/simctl` (command-line tool).
 - Python: `analysis` (report tools), `tests` (pytest suite).
-- `configs` (run configurations).
 
 See `AGENTS.md` for the full package map.
 
@@ -53,11 +52,11 @@ rejects unknown keys. The top-level sections are:
 - Top-level values — slot count, slot length, block size, jitter, and seeds.
 
 Each phase section is optional. A phase runs only when its section is present and enabled.
-See `configs/` for examples, from `smoke.yaml` to the `heze_compare_*` runs.
+`cmd/simctl/testdata/smoke.yaml` is a minimal example.
 
 ## Do a Shadow run
 
-1. Select a configuration file from `configs/`.
+1. Write a configuration file, for example `configs/<x>.yaml`.
 2. Run this command: `go run ./cmd/simctl run --config configs/<x>.yaml`
 3. To run on the remote host, add `--remote sukun@ethp2p`.
 
