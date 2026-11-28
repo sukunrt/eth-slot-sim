@@ -22,20 +22,22 @@ type Identity struct {
 
 // verifyClass names the validation-as-sleep queue a topic's messages route through:
 // the block's fixed per-hop delay, the width-P column verifier, or a batched single-server
-// flood queue ("one CPU per flood"). Batch classes map 1:1 onto Node.verifiers keys: the
-// present-day t≈4s/t≈8s floods share "consensus" (as today), while the decoupled floods each
-// get their own queue so they do not contend with each other.
+// flood queue ("one CPU per flood"). Batch classes map 1:1 onto Node.verifiers keys: clients
+// verify votes and aggregates in separate batches, so the t≈4s votes (attestations, sync
+// messages) and the t≈8s aggregates (aggregates, sync contributions) each have a queue, and
+// the decoupled floods each have their own.
 type verifyClass string
 
 const (
-	vcFixed         verifyClass = "fixed"     // fixed per-hop VerifyDelay sleep (the block)
-	vcColumn        verifyClass = "column"    // width-P column verifier (the bursty t=0 wave)
-	vcConsensus     verifyClass = "consensus" // attestations + aggregates + sync msgs/contributions
-	vcAC            verifyClass = "ac"        // availability votes
-	vcFCAttestation verifyClass = "fcatt"     // finality attestations
-	vcFCAgg         verifyClass = "fcagg"     // finality aggregates
-	vcPTC           verifyClass = "ptc"       // PTC votes
-	vcMerged        verifyClass = "merged"    // merged aggregates (PQ)
+	vcFixed         verifyClass = "fixed"      // fixed per-hop VerifyDelay sleep (the block)
+	vcColumn        verifyClass = "column"     // width-P column verifier (the bursty t=0 wave)
+	vcVotes         verifyClass = "votes"      // attestations + sync messages
+	vcAggregates    verifyClass = "aggregates" // aggregates + sync contributions
+	vcAC            verifyClass = "ac"         // availability votes
+	vcFCAttestation verifyClass = "fcatt"      // finality attestations
+	vcFCAgg         verifyClass = "fcagg"      // finality aggregates
+	vcPTC           verifyClass = "ptc"        // PTC votes
+	vcMerged        verifyClass = "merged"     // merged aggregates (PQ)
 )
 
 // descriptor is one message kind's registry entry: how its topic is matched, which verify
@@ -76,13 +78,13 @@ var registry = []descriptor{
 		decode: decodeAs(func(b *pb.Block) Identity {
 			return Identity{int(b.Slot), -1, -1, int(b.Origin)}
 		})},
-	{kind: KindAttestation, prefix: validator.AttestationTopicPrefix, class: vcConsensus,
+	{kind: KindAttestation, prefix: validator.AttestationTopicPrefix, class: vcVotes,
 		decode: decodeAs(func(a *pb.Attestation) Identity {
 			return Identity{int(a.Slot), int(a.Subnet), int(a.Val), int(a.Origin)}
 		})},
 	// One distinct aggregate per aggregator: the aggregator node is the identity, carried in
 	// Attester (the CSV has no origin column), Origin -1 — exactly as AggregateID encodes it.
-	{kind: KindAggregate, topic: validator.AggregateTopic, class: vcConsensus,
+	{kind: KindAggregate, topic: validator.AggregateTopic, class: vcAggregates,
 		decode: decodeAs(func(a *pb.Aggregate) Identity {
 			return Identity{int(a.Slot), int(a.Subnet), int(a.Origin), -1}
 		})},
@@ -92,11 +94,11 @@ var registry = []descriptor{
 			return Identity{int(c.Slot), int(c.Column), -1, int(c.Origin)}
 		})},
 	// One message per member: the member node is the identity, in Attester (like aggregates).
-	{kind: KindSyncMessage, prefix: validator.SyncMessageTopicPrefix, class: vcConsensus,
+	{kind: KindSyncMessage, prefix: validator.SyncMessageTopicPrefix, class: vcVotes,
 		decode: decodeAs(func(m *pb.SyncMessage) Identity {
 			return Identity{int(m.Slot), int(m.Subnet), int(m.Origin), -1}
 		})},
-	{kind: KindSyncContribution, topic: validator.SyncContributionTopic, class: vcConsensus,
+	{kind: KindSyncContribution, topic: validator.SyncContributionTopic, class: vcAggregates,
 		decode: decodeAs(func(c *pb.SyncContribution) Identity {
 			return Identity{int(c.Slot), int(c.Subnet), int(c.Origin), -1}
 		})},

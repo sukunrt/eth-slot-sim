@@ -266,11 +266,11 @@ func TestPerItemForQueue(t *testing.T) {
 			t.Errorf("perItemFor(%s) = %v, want %v", class, got, want)
 		}
 	}
-	n.PerItem = map[Kind]time.Duration{KindAttestation: 1, KindAggregate: 2}
+	n.PerItem = map[Kind]time.Duration{KindAttestation: 1, KindSyncMessage: 2}
 	defer func() {
 		if recover() == nil {
 			t.Fatal("kinds of one queue with different costs: no panic")
 		}
 	}()
-	n.perItemFor(vcConsensus)
+	n.perItemFor(vcVotes)
 }

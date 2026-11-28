@@ -52,10 +52,10 @@ func TestBuildLookupsRejectsBadTables(t *testing.T) {
 			{kind: KindBlock, topic: "/t/block", prefix: "/t/b", class: vcFixed, decode: dec}}},
 		{"neither topic nor prefix", []descriptor{{kind: KindBlock, class: vcFixed, decode: dec}}},
 		{"duplicate exact topic", []descriptor{good(),
-			{kind: KindAttestation, topic: "/t/block", class: vcConsensus, decode: dec}}},
+			{kind: KindAttestation, topic: "/t/block", class: vcVotes, decode: dec}}},
 		{"prefix prefixes prefix", []descriptor{
 			{kind: KindBlock, prefix: "/t/a_", class: vcFixed, decode: dec},
-			{kind: KindAttestation, prefix: "/t/a", class: vcConsensus, decode: dec}}},
+			{kind: KindAttestation, prefix: "/t/a", class: vcVotes, decode: dec}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
