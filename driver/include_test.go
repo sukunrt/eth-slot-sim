@@ -73,7 +73,7 @@ func TestLegacyInclusionFromConfig(t *testing.T) {
 		"no_epbs": "epbs: {enabled: false}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			runPQConfig(t, legacyYAML+epbs, func(t *testing.T, a *schedule.Assignment,
+			runConfig(t, legacyYAML+epbs, func(t *testing.T, a *schedule.Assignment,
 				clock *pubClock, _ time.Time) {
 				assertInclusions(t, a, clock.Recorder, node.KindAggregate, 1)
 			})
@@ -86,7 +86,7 @@ func TestBLSFCInclusionFromConfig(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
 	}
-	runPQConfig(t, pqFullRunYAML, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
+	runConfig(t, dcYAML, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
 		_ time.Time) {
 		assertInclusions(t, a, clock.Recorder, node.KindFinalityAggregate, 1)
 		for _, in := range clock.Inclusions() {

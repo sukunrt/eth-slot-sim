@@ -24,7 +24,7 @@ type Config struct {
 	Attestation *Attestation `json:"attestation"`
 	DataColumns *DataColumns `json:"data_columns"`
 	Sync        *Sync        `json:"sync"`
-	// Replaces attestations and sync.
+	// Replaces attestations.
 	DecoupledConsensus *DecoupledConsensus `json:"decoupled_consensus"`
 	EPBS               EPBS                `json:"epbs"`
 	PQ                 *PQ                 `json:"pq"`
@@ -557,9 +557,6 @@ func (c *Config) checkDecoupled() error {
 	}
 	if c.Attestation.Enabled {
 		return errors.New("decoupled_consensus replaces attestations: set attestation.enabled=false")
-	}
-	if c.SyncOn() {
-		return errors.New("decoupled_consensus and sync are mutually exclusive")
 	}
 	if !c.DataColumnsOn() {
 		return errors.New("decoupled_consensus needs data_columns enabled (they gate the AC vote)")

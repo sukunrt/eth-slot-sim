@@ -130,6 +130,11 @@ func TestLoads(t *testing.T) {
 			[3]any{true, 8, 2},
 		},
 		{
+			"decoupled_sync", decoupled(dcBody) + "sync:\n" + syncBody,
+			func(c *Config) any { return [2]bool{c.DecoupledOn(), c.SyncOn()} },
+			[2]bool{true, true},
+		},
+		{
 			"segregated", segregated(""),
 			func(c *Config) any {
 				dc := c.DecoupledConsensus
@@ -316,7 +321,6 @@ func TestInvalidConfig(t *testing.T) {
 		{"decoupled_fs_subnets_exceeds_n", decoupled("  ac_vote_size: 8\n  fs_subnets: 99\n"),
 			""},
 		{"decoupled_rejects_attestation_emit", decoupledYAML("true", cols8, dcBody), ""},
-		{"decoupled_rejects_sync", decoupled(dcBody) + "sync:\n" + syncBody, ""},
 		{"validator_segregation_is_gone", segregated("  validator_segregation: true\n"),
 			"unknown field"},
 		{"finality_slot_aggregation_fraction_is_gone",

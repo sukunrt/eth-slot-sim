@@ -39,7 +39,7 @@ type DrawParams struct {
 	SyncSubnets           int
 	SyncTargetAggregators int
 
-	// Decoupled consensus (replaces committees and sync; needs data columns). AcVoteSize validators
+	// Decoupled consensus (replaces committees; needs data columns). AcVoteSize validators
 	// vote on the availability chain each slot; finality subnets partition the VALIDATOR set;
 	// FinalityAttestationAggregators validators per finality committee, drawn from the whole set.
 	// Round s % k's validators attest in AC slot s, aggregators drawn every slot.
@@ -146,7 +146,7 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 		proposers = a.FullCustody
 	}
 
-	if p.SyncSubnets > 0 && !p.Decoupled {
+	if p.SyncSubnets > 0 {
 		if p.SyncSize > p.N {
 			return nil, fmt.Errorf("sync_size (%d) > N (%d)", p.SyncSize, p.N)
 		}

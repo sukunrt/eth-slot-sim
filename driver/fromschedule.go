@@ -68,7 +68,7 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 			return nil, nil, errors.New(
 				"decoupled_consensus.enabled but the schedule carries no finality chain")
 		}
-		attest, syncEmit = false, false // the AC vote replaces attestations + sync
+		attest = false // the AC vote replaces attestations
 		dc = &DecoupledParams{AcSlotsPerFinalitySlot: a.Params.AcSlotsPerFinalitySlot,
 			FCAttestationOffset:      ms(dcc.FCAttestationOffsetMs),
 			RoundAggregationFraction: dcc.RoundAggregationFraction}

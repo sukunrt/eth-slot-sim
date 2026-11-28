@@ -71,7 +71,7 @@ type NodeRunner struct {
 	jitter         time.Duration // block publish lands in [offset, offset+jitter)
 	attest         bool          // emit attestations (with a view set but false ⇒ columns-only)
 	sync           bool          // emit sync-committee messages + contributions (members only)
-	decoupled      bool          // emit AC votes + FC attestations/aggregates (not attest/sync)
+	decoupled      bool          // emit AC votes + FC attestations/aggregates (not attestations)
 	epbs           *EPBSParams   // ePBS two-phase block send (nil ⇒ the legacy single Block)
 	pq             *PQParams     // post-quantum prove/merge compute (nil ⇒ off)
 	tracer         metrics.Tracer
@@ -237,7 +237,7 @@ type RunnerConfig struct {
 	Seed uint64        // seeds the per-slot subnet-peer dial choice + the block jitter
 
 	// Decoupled (nil ⇒ off) turns on the decoupled-consensus phase, which suppresses
-	// attestation/sync emit (the AC vote replaces attestations).
+	// attestation emit (the AC vote replaces attestations).
 	Decoupled *DecoupledParams
 
 	// EPBS (nil ⇒ legacy single Block) switches the proposer to the two-phase ePBS send:
@@ -407,7 +407,7 @@ func (r *NodeRunner) Prepare() {
 		// Every node downloads all AC votes and FC aggregates (global topics, like aggregates), and
 		// persistently meshes its finality subnets (the stable receiver core; its validators'
 		// attestations ride their own drawn subnets, fanning out where the node isn't a member).
-		// Columns (subscribed above) gate the AC vote. Attestation/sync topics are not joined.
+		// Columns (subscribed above) gate the AC vote. Attestation topics are not joined.
 		if err := r.nd.Subscribe(validator.AvailabilityVoteTopic); err != nil {
 			slog.Error("subscribe availability vote topic failed", "node", r.num, "err", err)
 		}

@@ -14,8 +14,8 @@ import (
 )
 
 // runFixtureYAML is the config behind schedule/testdata/run_schedule.json: every optional block
-// on (sync excepted: decoupled replaces it) and every knob off its default, so a dropped field
-// or a missed seconds→ms conversion shows up as a wrong value.
+// on and every knob off its default, so a dropped field or a missed seconds→ms conversion shows
+// up as a wrong value.
 const runFixtureYAML = `
 topology:
   num_nodes: 12
@@ -47,6 +47,10 @@ data_columns:
   verify_service_ms: 5
   verify_parallelism_super: 12
   verify_parallelism_regular: 3
+sync:
+  size: 6
+  subnets: 2
+  target_aggregators: 2
 decoupled_consensus:
   ac_vote_size: 6
   ac_slots_per_finality_slot: 2
@@ -173,13 +177,10 @@ func hasNote(c *config.Config, sub string) bool {
 	return slices.ContainsFunc(c.Notes(), func(n string) bool { return strings.Contains(n, sub) })
 }
 
-// Present phases are written as configured; the absent one (sync) is written disabled.
+// Present phases are written as configured.
 func TestRunSectionIsResolvedConfig(t *testing.T) {
 	c := parse(t, runFixtureYAML)
 	want := *c
-	sync := config.DefaultSync()
-	sync.Enabled = false
-	want.Sync = &sync
 	if got := at(jsonOf(t, build(t, c).Doc()), "run"); !reflect.DeepEqual(got, jsonOf(t, want)) {
 		t.Fatalf("run = %v\nwant %v", got, jsonOf(t, want))
 	}

@@ -25,7 +25,7 @@ func TestLoadRunFixtureContract(t *testing.T) {
 		},
 		DataColumns: DataColumnsConfig{Blobs: 7, VerifyServiceMs: 5,
 			VerifyParallelismSuper: 12, VerifyParallelismRegular: 3},
-		Sync: SyncConfig{Enabled: false},
+		Sync: SyncConfig{Enabled: true},
 		DecoupledConsensus: DecoupledConsensusConfig{Enabled: true, FCAttestationOffsetMs: 1500,
 			RoundAggregationFraction: 70,
 			FCAttestationStagger:     true, FCAttestationStaggerTailMs: 1500,

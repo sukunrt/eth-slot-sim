@@ -120,7 +120,7 @@ go generate ./pb     # after editing .proto files
 - 100-char lines; `go vet` + modernize clean (generated `pb/*.pb.go` exempt).
 - Comment style is deliberately dense: invariants and "why", at the declaration site.
 - Feature phases are opt-in and layered: block-only → +columns → +attestations/aggregates →
-  +sync → decoupled (which replaces attestation/sync emit). Mutual exclusion is enforced in
+  +sync → decoupled (which replaces attestation emit). Mutual exclusion is enforced in
   `driver.NewNodeFromSchedule`, once, for both backends. ePBS is a send-path mode, not a
   phase: ON by default, it splits the block into consensus block + execution payload
   (columns ride the payload; votes gate on the consensus block alone) and composes with

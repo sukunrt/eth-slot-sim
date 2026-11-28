@@ -15,8 +15,8 @@ import (
 	"github.com/ethp2p/slot-sim/schedule"
 )
 
-// pqFullRunYAML is a small pq run; its pq block (with the merge mode) is appended.
-const pqFullRunYAML = `
+// dcYAML is a small decoupled run; a pq or sync block may be appended.
+const dcYAML = `
 topology: {num_nodes: 12, degree: 4, seed: 3, super_node_fraction: 0.5}
 attestation: {enabled: false, validators: 96}
 data_columns: {num_columns: 8}
@@ -37,8 +37,8 @@ drain_seconds: 12
 seed: 4
 `
 
-// runPQConfig plans yaml into schedule.json and runs it through RunNode on simnet.
-func runPQConfig(t *testing.T, yaml string,
+// runConfig plans yaml into schedule.json and runs it through RunNode on simnet.
+func runConfig(t *testing.T, yaml string,
 	check func(t *testing.T, a *schedule.Assignment, clock *pubClock, runStart time.Time)) {
 	t.Helper()
 	c, err := config.Parse([]byte(yaml))
@@ -73,10 +73,10 @@ func TestPQFromConfig(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
 	}
-	yaml := pqFullRunYAML + "pq: {merge_mode: proof_aggregators, inclusion_delay_slots: 2, " +
+	yaml := dcYAML + "pq: {merge_mode: proof_aggregators, inclusion_delay_slots: 2, " +
 		"proof_size: 20000, " +
 		"proof_aggregators: 2, merge_fan_in: 6, merge_due_ms: 11000}\n"
-	runPQConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
+	runConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
 		_ time.Time) {
 		receivers := map[metrics.MsgID]map[int]bool{}
 		for _, ar := range clock.Arrivals() {
@@ -147,10 +147,10 @@ func TestPQProposerFromConfig(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
 	}
-	yaml := strings.Replace(pqFullRunYAML, "num_slots: 3", "num_slots: 4", 1) +
+	yaml := strings.Replace(dcYAML, "num_slots: 3", "num_slots: 4", 1) +
 		"pq: {merge_mode: proposer, inclusion_delay_slots: 2, proof_size: 20000, " +
 		"merge_fan_in: 16}\n"
-	runPQConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
+	runConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
 		runStart time.Time) {
 		slotDur := time.Duration(a.Run.SlotDurationSeconds) * time.Second
 		merges := clock.Merges()

@@ -46,7 +46,7 @@ rejects unknown keys. The top-level sections are:
 - `data_columns` — column count, blob count, custody, and verify parallelism.
 - `sync` — sync-committee size, subnets, and aggregators.
 - `decoupled_consensus` — availability votes, finality subnets, rounds, and aggregators. This
-  phase replaces attestations and sync.
+  phase replaces attestations.
 - `epbs` — the two-phase block send and the PTC. It is on by default.
 - `validator_distribution` — how validators map to nodes: `uniform`, `tiered`, or `explicit`.
 - Top-level values — slot count, slot length, block size, jitter, and seeds.
