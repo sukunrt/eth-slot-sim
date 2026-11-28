@@ -10,9 +10,17 @@ import (
 )
 
 func TestPQSizes(t *testing.T) {
-	want := Sizes{ACVote: 2453, FinalityAttestation: 2509, PTCVote: 2454, Proof: 300_000}
-	if got := PQSizes(2404, 300_000); got != want {
+	want := Sizes{Attestation: 2509, SyncMessage: 2452, ACVote: 2453, FinalityAttestation: 2509,
+		PTCVote: 2454, Proof: 300_000}
+	got := PQSizes(2404, 300_000)
+	if got != want {
 		t.Fatalf("PQSizes = %+v, want %+v", got, want)
+	}
+	if n := got.Aggregate(512); n != FinalityAggregateBase+300_000+64 {
+		t.Fatalf("PQ Aggregate(512) = %d", n)
+	}
+	if n := BLSSizes.Aggregate(512); n != AggregateSize {
+		t.Fatalf("BLS Aggregate(512) = %d, want %d", n, AggregateSize)
 	}
 }
 

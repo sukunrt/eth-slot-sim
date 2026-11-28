@@ -155,11 +155,11 @@ type Inclusion struct {
 	ID         MsgID
 }
 
-// Merge is one merge of a round's FC aggregate proofs (PQ), by a proof aggregator or by the
+// Merge is one merge of a round's aggregate proofs (PQ), by a proof aggregator or by the
 // proposer of the round's inclusion slot. Start and End are the prover's: Start is after any
 // earlier job. Due is the proposer's block instant, which the merge must end by; zero for a
 // proof aggregator. RoundStart is the start of the round's slot, the origin of the others. Inputs
-// are the merged FC aggregates, one per committee, by committee.
+// are the merged aggregates (attestation or FC), one per committee, by committee.
 type Merge struct {
 	Node, Round                 int
 	Committees, Total           int // merged, and in the round
@@ -167,7 +167,7 @@ type Merge struct {
 	Inputs                      []MergeInput
 }
 
-// MergeInput is one merged FC aggregate: its committee and its aggregator node.
+// MergeInput is one merged aggregate: its committee and its aggregator node.
 type MergeInput struct{ Committee, Aggregator int }
 
 // SlogTracer is a Tracer that emits one structured slog record per event. A Shadow run

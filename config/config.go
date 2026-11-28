@@ -158,17 +158,19 @@ type EPBS struct {
 	PTCDueMs           int  `json:"ptc_due_ms"`
 }
 
-// PQ is the post-quantum mode, decoupled only. Every signed message carries an
-// XMSS signature of SignatureSize bytes, and every aggregate a STARK proof of ProofSize bytes.
-// MergeMode (no default) says who merges the FC aggregates of different committees, up to
-// MergeFanIn of them. InclusionDelaySlots (no default) says which block includes round n: the
-// block of slot n + InclusionDelaySlots (consensus-specs pq: MIN_ATTESTATION_INCLUSION_DELAY_PQ).
+// PQ is the post-quantum mode, on legacy attestations or on decoupled consensus. Every signed
+// message carries an XMSS signature of SignatureSize bytes, and every aggregate (attestation or
+// FC) a STARK proof of ProofSize bytes. Sync members send XMSS messages and nobody aggregates
+// them. Round n is slot n's committees (legacy) or FC committees (decoupled). MergeMode (no
+// default) says who merges the aggregates of a round's committees, up to MergeFanIn of them.
+// InclusionDelaySlots (no default) says which block includes round n: the block of slot n +
+// InclusionDelaySlots (consensus-specs pq: MIN_ATTESTATION_INCLUSION_DELAY_PQ).
 // proof_aggregators: each round, ProofAggregators drawn nodes merge when that many arrive, or at
 // MergeDueMs into the round, and gossip the merged aggregate. proposer: that block's proposer
 // merges round n's into its block, the merge ending by its block instant. Compute is a
 // sleep. An aggregator proves ProveMsPerSignature per attester after its
 // deadline, a merge takes MergeMsPerProof per input, and each hop verifies XMSSVerifyMs per
-// signature, AggregateVerifyMs per FC aggregate and MergedVerifyMs per merged proof. Defaults:
+// signature, AggregateVerifyMs per aggregate and MergedVerifyMs per merged proof. Defaults:
 // XMSS_SIGNATURE_SIZE of the consensus-specs pq branch, leanVM aggregation benchmarks.
 type PQ struct {
 	Enabled             bool    `json:"enabled"`
@@ -366,6 +368,9 @@ func Parse(data []byte) (*Config, error) {
 	if err := dec.Decode(&c); err != nil {
 		return nil, err
 	}
+	if c.PQOn() && c.Sync != nil && !c.set["sync.target_aggregators"] {
+		c.Sync.TargetAggregators = 0 // pq has no sync aggregation
+	}
 	return &c, c.Validate()
 }
 
@@ -442,6 +447,15 @@ func (c *Config) PQOn() bool {
 
 func (c *Config) distUniform() bool {
 	return c.ValidatorDistribution == nil || c.ValidatorDistribution.Type == "uniform"
+}
+
+// AggregationDueMs is when the aggregates of a round publish, offset into the round: the
+// finality aggregation deadline under decoupled consensus, else aggregate_due_ms.
+func (c *Config) AggregationDueMs() int {
+	if c.DecoupledOn() {
+		return c.FinalityAggregationDueMs()
+	}
+	return c.Attestation.AggregateDueMs
 }
 
 // FinalityAggregationDueMs is the finality aggregation deadline, offset into the round (the AC
@@ -603,8 +617,11 @@ func (c *Config) checkPQ() error {
 	if !c.PQOn() {
 		return nil
 	}
-	if !c.DecoupledOn() {
-		return errors.New("pq needs decoupled_consensus")
+	if !c.DecoupledOn() && !c.AttestationOn() {
+		return errors.New("pq needs attestations or decoupled_consensus")
+	}
+	if c.SyncOn() && c.Sync.TargetAggregators > 0 {
+		return errors.New("pq has no sync aggregation: sync.target_aggregators must be 0")
 	}
 	q := c.PQ
 	if q.SignatureSize <= 0 || q.ProofSize <= 0 {
@@ -622,7 +639,7 @@ func (c *Config) checkPQ() error {
 			return fmt.Errorf("pq.proof_aggregators (%d) must be in [0, N (%d)]",
 				q.ProofAggregators, c.Topology.NumNodes)
 		}
-		if aggMs := c.FinalityAggregationDueMs(); q.MergeDueMs <= aggMs {
+		if aggMs := c.AggregationDueMs(); q.MergeDueMs <= aggMs {
 			return fmt.Errorf("pq.merge_due_ms (%d) must be > the aggregation deadline (%d ms)",
 				q.MergeDueMs, aggMs)
 		}

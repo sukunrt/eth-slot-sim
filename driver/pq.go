@@ -13,10 +13,11 @@ import (
 
 // PQParams turns on the post-quantum compute (nil ⇒ off; the message sizes ride
 // RunnerConfig.Sizes). A node has one prover, and its jobs run one after another (a leanVM prove
-// uses every core). An FC aggregator proves for ProvePerSignature per attester from its
-// aggregation instant, then publishes. A merger of round n merges the FC aggregates of the first
-// MergeFanIn committees it holds (its own included), for MergePerProof per input. The block of
-// slot n + InclusionDelay includes round n.
+// uses every core). An aggregator proves for ProvePerSignature per attester from its
+// aggregation instant, then publishes. Round n is slot n's committees, or its FC committees under
+// decoupled consensus. A merger of round n merges the aggregates of the first MergeFanIn
+// committees it holds (its own included), for MergePerProof per input. The block of slot n +
+// InclusionDelay includes round n.
 //
 // MergeProofAggregators: the merger is a drawn proof aggregator. It merges at the fan-in, or at
 // MergeDue into the round what it holds (holding none, the first that arrives), and gossips one
@@ -33,7 +34,7 @@ type PQParams struct {
 	InclusionDelay    int
 }
 
-// MergeMode says who merges the FC aggregates of a round. The zero value is invalid.
+// MergeMode says who merges the aggregates of a round. The zero value is invalid.
 type MergeMode int
 
 const (
@@ -72,13 +73,31 @@ func (r *NodeRunner) reserveProverLocked(d time.Duration) (start, end time.Time)
 	return start, r.proverFree
 }
 
-func (r *NodeRunner) proveFinalityAggregate(n, c, pop int, bits []byte) {
+// proveAggregate queues the proof of committee c's aggregate for round n on the prover, then
+// publishes it and offers it to this node's own merge.
+func (r *NodeRunner) proveAggregate(n, c int, bits []byte, publish func(at time.Time)) {
 	done := r.reserveProver(time.Duration(ones(bits)) * r.pq.ProvePerSignature)
 	time.AfterFunc(time.Until(done), func() {
 		now := time.Now()
-		r.publishFinalityAggregate(n, c, pop, bits, now)
+		publish(now)
 		r.collectAggregate(n, c, heldAgg{aggregator: r.num, bits: bits, at: now})
 	})
+}
+
+// roundCommittees is the number of committees in a round: the attestation committees of a slot,
+// or the FC committees of a round under decoupled.
+func (r *NodeRunner) roundCommittees() int {
+	if r.decoupled {
+		return r.fcCommittees * len(r.view.FinalitySubscribers)
+	}
+	return r.view.Committees
+}
+
+func (r *NodeRunner) aggregateID(n, c, aggregator int) metrics.MsgID {
+	if r.decoupled {
+		return metrics.FinalityAggregateID(n, c, aggregator)
+	}
+	return metrics.AggregateID(n, c, aggregator)
 }
 
 // mergesRound reports whether this node merges round n: as a drawn proof aggregator, or as the
@@ -105,7 +124,7 @@ func (r *NodeRunner) mergeFor(n int) *mergeState {
 	}
 	m := r.merges[n]
 	if m == nil {
-		committees := r.fcCommittees * len(r.view.FinalitySubscribers)
+		committees := r.roundCommittees()
 		m = &mergeState{held: map[int]heldAgg{}, want: min(r.pq.MergeFanIn, committees),
 			total: committees}
 		r.merges[n] = m
@@ -165,7 +184,7 @@ func (r *NodeRunner) armMerge(n int, roundStart time.Time) {
 	})
 }
 
-// collectAggregate offers committee c's FC aggregate h for round n: the merger keeps the best per
+// collectAggregate offers committee c's aggregate h for round n: the merger keeps the best per
 // committee (heldAgg.better) until the merge starts, and merges once it holds its fan-in.
 func (r *NodeRunner) collectAggregate(n, c int, h heldAgg) {
 	if !r.mergesRound(n) {
@@ -269,7 +288,7 @@ func (r *NodeRunner) awaitBlockMerge(slot int) int {
 	}
 	time.Sleep(time.Until(end))
 	for i, c := range m.committees {
-		r.traceInclusion(slot, metrics.FinalityAggregateID(n, c, m.inputs[i].aggregator))
+		r.traceInclusion(slot, r.aggregateID(n, c, m.inputs[i].aggregator))
 	}
 	return size
 }

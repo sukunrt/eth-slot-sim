@@ -950,8 +950,17 @@ func TestGenerateProofAggregators(t *testing.T) {
 	if slices.EqualFunc(rounds[1:], rounds[:len(rounds)-1], slices.Equal) {
 		t.Fatal("same proof aggregators every round; want a fresh draw per round")
 	}
+	legacy, err := Generate(with(pyParams(8, 16, 2, 4), func(p *DrawParams) {
+		p.ProofAggregators = 2
+	}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := legacy.Slots[0].ProofAggregators; len(got) != 2 {
+		t.Fatalf("legacy proof aggregators %v, want 2", got)
+	}
 	for name, p := range map[string]DrawParams{
-		"not decoupled": with(pyParams(8, 16, 2, 4), func(p *DrawParams) { p.ProofAggregators = 1 }),
+		"no committees": with(pyParams(8, 16, 0, 4), func(p *DrawParams) { p.ProofAggregators = 1 }),
 		"above N":       with(decoupledParams(), func(p *DrawParams) { p.ProofAggregators = 17 }),
 	} {
 		if _, err := Generate(p, decoupledSupers); err == nil {

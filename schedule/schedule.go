@@ -178,7 +178,8 @@ type SlotPlan struct {
 	// membership or hosting); the host node carries the duty. Committee c is subnet c % S at
 	// committee position c / S (S finality subnets), so c == subnet with one committee per subnet.
 	FinalityAggregators [][]AttesterRef `json:"finality_aggregators,omitempty"`
-	// ProofAggregators = the nodes that merge this round's FC aggregates (PQ). Nil when off.
+	// ProofAggregators = the nodes that merge this round's aggregates (PQ): the slot's committees,
+	// or its FC committees under decoupled. Nil when off.
 	ProofAggregators []int `json:"proof_aggregators,omitempty"`
 	// FinalityAttestationBuckets[subnet][position] = the publish bucket (staggered FC attestations)
 	// or the committee position (FC committees) of the validator at that position of this slot's
@@ -302,6 +303,7 @@ type PTCDuty struct {
 // shared tables are slice headers into the Assignment, not copies.
 type View struct {
 	NumColumns    int // column-subnet count (0 ⇒ the column phase is off)
+	Committees    int // attestation committees per slot (C)
 	CommitteeSize int // seats per attestation committee (s_c)
 
 	// Per-AC-slot duties, indexed by slot (each len == the plan's slot count).
@@ -329,7 +331,7 @@ type View struct {
 	HasFinalityAggregators bool
 	HasProofAggregators    bool
 
-	// ProofAggregator[n] = this node merges round n's FC aggregates (PQ; n is the AC slot).
+	// ProofAggregator[n] = this node merges round n's aggregates (PQ; n is the slot).
 	ProofAggregator []bool
 
 	// Stable per-node facts.
@@ -351,6 +353,7 @@ type View struct {
 func (a *Assignment) Node(node int) View {
 	v := View{
 		NumColumns:               a.NumColumns,
+		Committees:               a.Params.C,
 		CommitteeSize:            a.Params.Sc,
 		FullCustody:              slices.Contains(a.FullCustody, node),
 		SyncSubnet:               -1,

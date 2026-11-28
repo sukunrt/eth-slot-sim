@@ -26,7 +26,7 @@ type candidate struct {
 func (r *NodeRunner) inclusionDelay(kind node.Kind) int {
 	switch kind {
 	case node.KindAggregate:
-		if r.attest {
+		if r.attest && r.pq == nil {
 			return 1
 		}
 	case node.KindFinalityAggregate:

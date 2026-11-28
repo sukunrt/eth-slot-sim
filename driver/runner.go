@@ -245,8 +245,8 @@ type RunnerConfig struct {
 	// the consensus block alone. Orthogonal to every phase — no mutual exclusions.
 	EPBS *EPBSParams
 
-	// PQ (nil ⇒ off) adds the post-quantum compute and the proof-aggregation stage; decoupled
-	// only.
+	// PQ (nil ⇒ off) adds the post-quantum compute and the proof-aggregation stage, on
+	// attestations or on decoupled consensus.
 	PQ *PQParams
 }
 
@@ -315,8 +315,8 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 		panic("driver: the plan draws proof aggregators but pq is off or merges at the proposer")
 	}
 	if q := cfg.PQ; q != nil {
-		if cfg.Decoupled == nil {
-			panic("driver: pq needs decoupled consensus")
+		if cfg.Decoupled == nil && !cfg.Attest {
+			panic("driver: pq needs attestations or decoupled consensus")
 		}
 		if q.MergeMode != MergeProofAggregators && q.MergeMode != MergeProposer {
 			panic("driver: pq without a merge mode")
@@ -403,6 +403,11 @@ func (r *NodeRunner) Prepare() {
 			slog.Error("subscribe ptc vote topic failed", "node", r.num, "err", err)
 		}
 	}
+	if r.pq != nil && r.pq.MergeMode == MergeProofAggregators {
+		if err := r.nd.Subscribe(validator.MergedAggregateTopic); err != nil {
+			slog.Error("subscribe merged aggregate topic failed", "node", r.num, "err", err)
+		}
+	}
 	if r.decoupled {
 		// Every node downloads all AC votes and FC aggregates (global topics, like aggregates), and
 		// persistently meshes its finality subnets (the stable receiver core; its validators'
@@ -413,11 +418,6 @@ func (r *NodeRunner) Prepare() {
 		}
 		if err := r.nd.Subscribe(validator.FinalityAggregateTopic); err != nil {
 			slog.Error("subscribe finality aggregate topic failed", "node", r.num, "err", err)
-		}
-		if r.pq != nil && r.pq.MergeMode == MergeProofAggregators {
-			if err := r.nd.Subscribe(validator.MergedAggregateTopic); err != nil {
-				slog.Error("subscribe merged aggregate topic failed", "node", r.num, "err", err)
-			}
 		}
 		for _, subnet := range r.view.FinalitySubnets {
 			if err := r.nd.Subscribe(validator.FinalityAttestationTopic(subnet)); err != nil {
@@ -493,6 +493,7 @@ func (r *NodeRunner) setupSlot(slot int, slotStart time.Time) {
 				r.emitAggregate(slot, ss)
 			})
 		}
+		r.armMerge(slot, slotStart)
 	} else if r.decoupled {
 		// The AC vote is the column-gated attestation, retargeted: duties come from the per-slot
 		// VRF draw, the vote rides the global topic (subscribed in Prepare — no per-subnet dial),
@@ -875,8 +876,12 @@ func (r *NodeRunner) pickFresh(members []int, stream uint64, key, subnet int,
 // aggregatePopulation is the attesting population behind one aggregate of committee c, carried
 // in schedule.json — it sizes the population-scaled aggregate: the (round, subnet) cell of the two
 // independent draws, round = n % k (n is the AC slot). FC committees: the committee's share of
-// that cell. c == subnet unless FC committees are on. 0 if out of range.
+// that cell. c == subnet unless FC committees are on. 0 if out of range. Legacy: the committee
+// size.
 func (r *NodeRunner) aggregatePopulation(n, c int) int {
+	if !r.decoupled {
+		return r.view.CommitteeSize
+	}
 	if r.fcCommittees > 1 {
 		sizes := r.view.FinalityCommitteeSizes
 		if n < 0 || n >= len(sizes) || c < 0 || c >= len(sizes[n]) {
@@ -927,7 +932,9 @@ func (r *NodeRunner) emitFinalityAggregates(n int, committees []int) {
 		pop := r.aggregatePopulation(n, c)
 		bits := r.aggregationBits(voteKey{finality: true, slot: n, committee: c}, pop, at)
 		if r.pq != nil {
-			r.proveFinalityAggregate(n, c, pop, bits)
+			r.proveAggregate(n, c, bits, func(at time.Time) {
+				r.publishFinalityAggregate(n, c, pop, bits, at)
+			})
 			continue
 		}
 		r.publishFinalityAggregate(n, c, pop, bits, at)
@@ -1097,8 +1104,9 @@ func (r *NodeRunner) onReceive(rec node.Received) {
 		r.onFinalityAttestation(rec)
 	case node.KindAggregate:
 		if agg, ok := rec.Obj.(*pb.Aggregate); ok {
-			r.offerInclusion(rec.Kind, rec.ID.Slot, rec.ID.Subnet, candidate{heldAgg: heldAgg{
-				aggregator: rec.ID.Attester, bits: agg.Bits, at: rec.At}})
+			h := heldAgg{aggregator: rec.ID.Attester, bits: agg.Bits, at: rec.At}
+			r.collectAggregate(rec.ID.Slot, rec.ID.Subnet, h)
+			r.offerInclusion(rec.Kind, rec.ID.Slot, rec.ID.Subnet, candidate{heldAgg: h})
 		}
 	case node.KindFinalityAggregate:
 		if fa, ok := rec.Obj.(*pb.FinalityAggregate); ok { // the committee rides Subnet
@@ -1358,7 +1366,8 @@ func (r *NodeRunner) emit(slot int, ss *slotState) {
 			slog.Error("join subnet failed", "node", r.num, "subnet", d.Subnet, "err", err)
 			continue
 		}
-		msg := validator.MakeAttestation(slot, d.Subnet, d.Val, r.num, d.Position, votedOrigin)
+		msg := validator.MakeAttestation(slot, d.Subnet, d.Val, r.num, d.Position, votedOrigin,
+			r.sizes.Attestation)
 		if r.aggregatesSubnet(slot, d.Subnet) {
 			r.recordVote(voteKey{slot: slot, committee: d.Subnet}, d.Position, at)
 		}
@@ -1437,7 +1446,7 @@ func (r *NodeRunner) emitSyncMessage(slot int, ss *slotState) {
 		slog.Error("join sync subnet failed", "node", r.num, "subnet", ss.syncSubnet, "err", err)
 		return
 	}
-	msg := validator.MakeSyncMessage(slot, ss.syncSubnet, r.num, votedOrigin)
+	msg := validator.MakeSyncMessage(slot, ss.syncSubnet, r.num, votedOrigin, r.sizes.SyncMessage)
 	r.tracer.OnPublish(metrics.Vote(metrics.SyncMessageID(slot, ss.syncSubnet, r.num), at,
 		votedOrigin))
 	if err := r.nd.Publish(r.runCtx, topic, msg.Payload); err != nil {
@@ -1448,22 +1457,34 @@ func (r *NodeRunner) emitSyncMessage(slot int, ss *slotState) {
 // emitAggregate publishes one aggregate for each committee this node aggregates this slot, on
 // the global aggregate topic, at most once per slot. The aggregate carries this node as its
 // origin (standing in for the aggregator's signature), so each aggregator's aggregate is
-// distinct and gossipsub does not dedup them.
+// distinct and gossipsub does not dedup them. Under pq the aggregator proves first.
 func (r *NodeRunner) emitAggregate(slot int, ss *slotState) {
 	ss.aggEmitOnce.Do(func() {
 		at := time.Now()
 		for _, subnet := range ss.aggSubnets {
 			bits := r.aggregationBits(voteKey{slot: slot, committee: subnet}, r.view.CommitteeSize,
 				at)
-			msg := validator.MakeAggregate(slot, subnet, r.num, bits)
-			r.tracer.OnPublish(metrics.Agg(metrics.AggregateID(slot, subnet, r.num), at, bits))
-			r.offerInclusion(node.KindAggregate, slot, subnet, candidate{heldAgg: heldAgg{
-				aggregator: r.num, bits: bits, at: at}})
-			if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
-				slog.Error("publish aggregate failed", "node", r.num, "slot", slot, "subnet", subnet, "err", err)
+			if r.pq != nil {
+				r.proveAggregate(slot, subnet, bits, func(at time.Time) {
+					r.publishAggregate(slot, subnet, bits, at)
+				})
+				continue
 			}
+			r.publishAggregate(slot, subnet, bits, at)
 		}
 	})
+}
+
+func (r *NodeRunner) publishAggregate(slot, subnet int, bits []byte, at time.Time) {
+	msg := validator.MakeAggregate(slot, subnet, r.num, bits,
+		r.sizes.Aggregate(r.view.CommitteeSize))
+	r.tracer.OnPublish(metrics.Agg(metrics.AggregateID(slot, subnet, r.num), at, bits))
+	r.offerInclusion(node.KindAggregate, slot, subnet, candidate{heldAgg: heldAgg{
+		aggregator: r.num, bits: bits, at: at}})
+	if err := r.nd.Publish(r.runCtx, msg.Topic, msg.Payload); err != nil {
+		slog.Error("publish aggregate failed", "node", r.num, "slot", slot, "subnet", subnet,
+			"err", err)
+	}
 }
 
 // emitSyncContribution publishes one contribution for each sync subnet this node aggregates this

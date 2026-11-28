@@ -33,8 +33,9 @@ func SyncMessageTopic(i int) string {
 // MakeSyncMessage builds one SyncCommitteeMessage as a publish-ready Message on its subnet.
 // origin is the publishing member node (the gossip origin for the loopback skip). votedOrigin
 // is the voted block's origin (proposer node) when >= 0, or the prior-head sentinel when < 0
-// (the vote is un-gated by data availability). payload is non-zero filler sized to ≈ 144 B.
-func MakeSyncMessage(slot, subnet, origin, votedOrigin int) Message {
+// (the vote is un-gated by data availability). payload is non-zero filler sized to ≈ size B
+// (Sizes.SyncMessage).
+func MakeSyncMessage(slot, subnet, origin, votedOrigin, size int) Message {
 	voted := wireOrigin(votedOrigin)
 	sm := &pb.SyncMessage{
 		Slot:        uint32(slot),
@@ -42,7 +43,7 @@ func MakeSyncMessage(slot, subnet, origin, votedOrigin int) Message {
 		Origin:      uint32(origin),
 		VotedOrigin: voted,
 	}
-	sm.Payload = sizedFiller(sm, SyncMessageSize)
+	sm.Payload = sizedFiller(sm, size)
 	buf, err := proto.Marshal(sm)
 	if err != nil {
 		panic("MakeSyncMessage: marshal: " + err.Error())

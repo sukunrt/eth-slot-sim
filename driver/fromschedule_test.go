@@ -121,8 +121,16 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 			committeesPlan(a)
 			a.Slots[0].FinalityAggregators = a.Slots[0].FinalityAggregators[:1]
 		}},
-		{"pq without decoupled", "not decoupled", func(a *schedule.Assignment) {
+		{"pq without votes", "no attestations and is not decoupled",
+			func(a *schedule.Assignment) {
+				a.Run.PQ = pqRun()
+			}},
+		{"pq with sync aggregators", "draws sync aggregators", func(a *schedule.Assignment) {
+			committeesPlan(a)
 			a.Run.PQ = pqRun()
+			a.Run.Sync.Enabled = true
+			a.SyncSubscribers = [][]int{{0, 1}}
+			a.Slots[0].SyncAggregators = [][]int{{0}}
 		}},
 		{"proof aggregators without pq", "pq is off", func(a *schedule.Assignment) {
 			committeesPlan(a)
@@ -199,8 +207,10 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 		}
 		ms := time.Millisecond
 		if got, want := nd.PerItem, map[node.Kind]time.Duration{
-			node.KindACVote: ms / 2, node.KindFinalityAttestation: ms / 2, node.KindPTCVote: ms / 2,
-			node.KindFinalityAggregate: 6 * ms, node.KindMergedAggregate: 9 * ms,
+			node.KindAttestation: ms / 2, node.KindSyncMessage: ms / 2, node.KindACVote: ms / 2,
+			node.KindFinalityAttestation: ms / 2, node.KindPTCVote: ms / 2,
+			node.KindAggregate: 6 * ms, node.KindFinalityAggregate: 6 * ms,
+			node.KindMergedAggregate: 9 * ms,
 		}; !maps.Equal(got, want) {
 			t.Fatalf("PerItem = %v, want %v", got, want)
 		}

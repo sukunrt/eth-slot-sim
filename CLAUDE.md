@@ -125,16 +125,18 @@ go generate ./pb     # after editing .proto files
   phase: ON by default, it splits the block into consensus block + execution payload
   (columns ride the payload; votes gate on the consensus block alone) and composes with
   every phase.
-- PQ (`pq:` block) is a mode on decoupled consensus: XMSS-sized signed
-  messages and STARK-proof FC aggregates proved after their deadline. `merge_mode`
+- PQ (`pq:` block) is a mode on legacy attestations or decoupled consensus: XMSS-sized
+  signed messages and STARK-proof aggregates (attestation or FC) proved after their
+  deadline. Round n is slot n's committees (legacy) or FC committees. `merge_mode`
   (no default) picks who merges them: per-round proof aggregators that gossip a merged
   aggregate (kind 13), or the proposer of slot n + `inclusion_delay_slots` into its
   block (consensus-specs pq). Either way, the block of slot n + `inclusion_delay_slots`
-  (no default) includes round n. Each node has one prover; every merge is traced.
+  (no default) includes round n. Each node has one prover; every merge is traced. Sync
+  members send XMSS messages; nobody aggregates them (`sync.target_aggregators` is 0).
 - Votes reach blocks through aggregates with real bits: an aggregator collects the
   attestations it holds before its deadline (all votes, its own validators included); a
-  block includes the aggregate with the most bits per committee (legacy: slot n − 1; BLS FC:
-  round n − 1; PQ as above). Every inclusion is traced (`include`, `inclusions.parquet`).
+  block includes the aggregate with the most bits per committee (BLS legacy: slot n − 1; BLS
+  FC: round n − 1; PQ as above). Every inclusion is traced (`include`, `inclusions.parquet`).
   FC attestations of finality slot f vote for the block of slot f·k − 1.
 
 The design/results markdowns (`*-spec.md`, `improvements.md`, `run.md`) were removed once

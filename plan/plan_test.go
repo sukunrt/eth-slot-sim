@@ -50,7 +50,6 @@ data_columns:
 sync:
   size: 6
   subnets: 2
-  target_aggregators: 2
 decoupled_consensus:
   ac_vote_size: 6
   ac_slots_per_finality_slot: 2

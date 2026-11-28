@@ -19,15 +19,15 @@ const AggregateSize = 505
 // Message on the global aggregate topic. origin is the aggregator node — it stands in for the
 // aggregator's signature, making each aggregator's aggregate distinct (so gossipsub does not
 // dedup them) and serving as the gossip origin for the loopback skip. bits are its aggregation
-// bits; they take their share of AggregateSize from the filler.
-func MakeAggregate(slot, subnet, origin int, bits []byte) Message {
+// bits; they take their share of size (Sizes.Aggregate) from the filler.
+func MakeAggregate(slot, subnet, origin int, bits []byte, size int) Message {
 	agg := &pb.Aggregate{
 		Slot:   uint32(slot),
 		Subnet: uint32(subnet),
 		Origin: uint32(origin),
 		Bits:   bits,
 	}
-	agg.Payload = sizedFiller(agg, AggregateSize)
+	agg.Payload = sizedFiller(agg, size)
 	buf, err := proto.Marshal(agg)
 	if err != nil {
 		panic("MakeAggregate: marshal: " + err.Error())

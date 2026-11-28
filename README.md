@@ -48,6 +48,8 @@ rejects unknown keys. The top-level sections are:
 - `decoupled_consensus` — availability votes, finality subnets, rounds, and aggregators. This
   phase replaces attestations.
 - `epbs` — the two-phase block send and the PTC. It is on by default.
+- `pq` — post-quantum signatures, aggregate proofs and their merge. It applies to
+  attestations or to decoupled consensus.
 - `validator_distribution` — how validators map to nodes: `uniform`, `tiered`, or `explicit`.
 - Top-level values — slot count, slot length, block size, jitter, and seeds.
 

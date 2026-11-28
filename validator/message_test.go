@@ -19,20 +19,22 @@ func TestMessageSizesAndFiller(t *testing.T) {
 		lo, hi int
 		filler func([]byte) ([]byte, error)
 	}{
-		{"attestation", MakeAttestation(1, 0, 1, 1, 0, 1), 230, 250, // SingleAttestation ~240 B
+		// SingleAttestation ~240 B
+		{"attestation", MakeAttestation(1, 0, 1, 1, 0, 1, AttestationSize), 230, 250,
 			func(b []byte) ([]byte, error) {
 				var m pb.Attestation
 				err := proto.Unmarshal(b, &m)
 				return m.Payload, err
 			}},
 		// SignedAggregateAndProof ~505 B
-		{"aggregate", MakeAggregate(1, 0, 0, make([]byte, 64)), 490, 520,
+		{"aggregate", MakeAggregate(1, 0, 0, make([]byte, 64), AggregateSize), 490, 520,
 			func(b []byte) ([]byte, error) {
 				var m pb.Aggregate
 				err := proto.Unmarshal(b, &m)
 				return m.Payload, err
 			}},
-		{"sync message", MakeSyncMessage(1, 0, 1, 1), 134, 154, // SyncCommitteeMessage ~144 B
+		// SyncCommitteeMessage ~144 B
+		{"sync message", MakeSyncMessage(1, 0, 1, 1, SyncMessageSize), 134, 154,
 			func(b []byte) ([]byte, error) {
 				var m pb.SyncMessage
 				err := proto.Unmarshal(b, &m)
@@ -79,7 +81,8 @@ func TestVoteOriginSentinel(t *testing.T) {
 		block, prior Message
 		origin       func(t *testing.T, b []byte) uint32
 	}{
-		{"attestation", MakeAttestation(1, 0, 1, 2, 0, 4), MakeAttestation(1, 0, 1, 2, 0, -1),
+		{"attestation", MakeAttestation(1, 0, 1, 2, 0, 4, AttestationSize),
+			MakeAttestation(1, 0, 1, 2, 0, -1, AttestationSize),
 			func(t *testing.T, b []byte) uint32 {
 				var m pb.Attestation
 				if err := proto.Unmarshal(b, &m); err != nil {
@@ -87,7 +90,8 @@ func TestVoteOriginSentinel(t *testing.T) {
 				}
 				return m.VotedOrigin
 			}},
-		{"sync message", MakeSyncMessage(1, 0, 2, 4), MakeSyncMessage(1, 0, 2, -1),
+		{"sync message", MakeSyncMessage(1, 0, 2, 4, SyncMessageSize),
+			MakeSyncMessage(1, 0, 2, -1, SyncMessageSize),
 			func(t *testing.T, b []byte) uint32 {
 				var m pb.SyncMessage
 				if err := proto.Unmarshal(b, &m); err != nil {
@@ -116,7 +120,8 @@ func TestVoteOriginSentinel(t *testing.T) {
 	}
 	// The predicate the runner branches on.
 	var att pb.Attestation
-	if err := proto.Unmarshal(MakeAttestation(1, 0, 1, 2, 0, 4).Payload, &att); err != nil {
+	msg := MakeAttestation(1, 0, 1, 2, 0, 4, AttestationSize)
+	if err := proto.Unmarshal(msg.Payload, &att); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	if !VotedBlock(&att) {

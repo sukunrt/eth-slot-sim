@@ -115,7 +115,7 @@ func ones(b []byte) int {
 	return n
 }
 
-// heldAgg is one FC aggregate a merger holds for a committee.
+// heldAgg is one aggregate a merger or a proposer holds for a committee.
 type heldAgg struct {
 	aggregator int
 	bits       []byte

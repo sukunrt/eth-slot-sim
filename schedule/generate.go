@@ -55,7 +55,8 @@ type DrawParams struct {
 	// committees (FC committees, when > 1). They exclude each other.
 	FCAttestationStaggerBuckets  int
 	FCCommitteesPerSubnetPerSlot int
-	// PQ: this many nodes per round merge FC aggregates (0 ⇒ none). Needs decoupled.
+	// PQ: this many nodes per round merge its aggregates (0 ⇒ none): slot n's committees, or
+	// round n's FC committees under decoupled.
 	ProofAggregators int
 
 	// Validator→node distribution. "uniform": v on node v % N. "tiered": regular nodes draw
@@ -177,8 +178,8 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 			return nil, errors.New("fc_committees_per_subnet_per_slot > 1 excludes the stagger")
 		}
 	}
-	if p.ProofAggregators > 0 && !p.Decoupled {
-		return nil, errors.New("proof_aggregators requires decoupled")
+	if p.ProofAggregators > 0 && !p.Decoupled && p.C == 0 {
+		return nil, errors.New("proof_aggregators requires committees or decoupled")
 	}
 	if p.ProofAggregators > p.N {
 		return nil, fmt.Errorf("proof_aggregators (%d) > N (%d)", p.ProofAggregators, p.N)
@@ -232,8 +233,8 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 		if p.FCCommitteesPerSubnetPerSlot > 1 {
 			a.Params.FCCommitteesPerSubnetPerSlot = p.FCCommitteesPerSubnetPerSlot
 		}
-		a.Params.ProofAggregators = p.ProofAggregators
 	}
+	a.Params.ProofAggregators = p.ProofAggregators
 	a.Slots = make([]SlotPlan, p.NumSlots)
 	for s := range a.Slots {
 		a.Slots[s] = slotPlan(p, a, s, proposers[s%len(proposers)], nodeOf)
@@ -410,7 +411,7 @@ func slotPlan(p DrawParams, a *Assignment, slot, proposer int, nodeOf func(int) 
 			sp.Aggregators = append(sp.Aggregators, aggs)
 		}
 	}
-	if a.SyncSubscribers != nil {
+	if a.SyncSubscribers != nil && p.SyncTargetAggregators > 0 {
 		r := rng(p.Seed, 7, slot)
 		sp.SyncAggregators = make([][]int, len(a.SyncSubscribers))
 		for i, subs := range a.SyncSubscribers {

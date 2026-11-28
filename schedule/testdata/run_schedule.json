@@ -24,16 +24,6 @@
       "committees": [],
       "subnet_of": [],
       "aggregators": [],
-      "sync_aggregators": [
-        [
-          2,
-          10
-        ],
-        [
-          5,
-          7
-        ]
-      ],
       "proposer": 0,
       "ac_voters": [
         {
@@ -179,16 +169,6 @@
       "committees": [],
       "subnet_of": [],
       "aggregators": [],
-      "sync_aggregators": [
-        [
-          2,
-          10
-        ],
-        [
-          0,
-          5
-        ]
-      ],
       "proposer": 7,
       "ac_voters": [
         {
@@ -336,16 +316,6 @@
       "committees": [],
       "subnet_of": [],
       "aggregators": [],
-      "sync_aggregators": [
-        [
-          2,
-          9
-        ],
-        [
-          0,
-          5
-        ]
-      ],
       "proposer": 9,
       "ac_voters": [
         {
@@ -491,16 +461,6 @@
       "committees": [],
       "subnet_of": [],
       "aggregators": [],
-      "sync_aggregators": [
-        [
-          9,
-          10
-        ],
-        [
-          0,
-          5
-        ]
-      ],
       "proposer": 0,
       "ac_voters": [
         {
@@ -855,7 +815,7 @@
       "enabled": true,
       "size": 6,
       "subnets": 2,
-      "target_aggregators": 2
+      "target_aggregators": 0
     },
     "decoupled_consensus": {
       "enabled": true,

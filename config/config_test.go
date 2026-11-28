@@ -67,6 +67,10 @@ func pq(body string) string {
 	return segregated("") + "pq:\n  merge_mode: proof_aggregators\n" + withDelay(body)
 }
 
+func pqLegacy(mode, body string) string {
+	return syncYAML(syncBody, attestOn) + "pq:\n  merge_mode: " + mode + "\n" + withDelay(body)
+}
+
 func pqProposer(body string) string {
 	return segregated("") + "pq:\n  merge_mode: proposer\n" + withDelay(body)
 }
@@ -165,6 +169,15 @@ func TestLoads(t *testing.T) {
 			"pq", pq("  merge_fan_in: 8\n"),
 			func(c *Config) any { return [3]any{c.PQOn(), c.PQ.MergeFanIn, c.PQ.SignatureSize} },
 			[3]any{true, 8, 2404},
+		},
+		{
+			// Sync aggregation is off under pq unless set.
+			"pq_legacy", pqLegacy("proof_aggregators", ""),
+			func(c *Config) any {
+				return [4]any{c.PQOn(), c.AttestationOn(), c.Sync.TargetAggregators,
+					c.AggregationDueMs()}
+			},
+			[4]any{true, true, 0, 8000},
 		},
 		{
 			"pq_proposer", pqProposer("  inclusion_delay_slots: 3\n"),
@@ -355,8 +368,18 @@ func TestInvalidConfig(t *testing.T) {
 		// The partial transport is gone: its knobs are unknown keys.
 		{"transport_is_gone", "attestation:\n  validators: 16\n  transport: classic\n",
 			"unknown field"},
-		{"pq_requires_decoupled", "topology:\n  num_nodes: 16\npq:\n  enabled: true\n",
-			"needs decoupled_consensus"},
+		{"pq_requires_votes", "topology:\n  num_nodes: 16\npq:\n  enabled: true\n",
+			"needs attestations or decoupled_consensus"},
+		{"pq_requires_attestation_enabled",
+			syncYAML(syncBody, attestOff) + "pq:\n  merge_mode: proposer\n" + withDelay(""),
+			"needs attestations or decoupled_consensus"},
+		{"pq_rejects_sync_aggregation",
+			syncYAML(syncBody+"  target_aggregators: 2\n", attestOn) +
+				"pq:\n  merge_mode: proposer\n" + withDelay(""),
+			"sync.target_aggregators must be 0"},
+		// aggregate_due_ms defaults to 8000.
+		{"pq_legacy_merge_due_after_deadline", pqLegacy("proof_aggregators",
+			"  merge_due_ms: 8000\n"), "aggregation deadline (8000 ms)"},
 		{"pq_merge_mode_required", segregated("") + "pq:\n  enabled: true\n", "merge_mode"},
 		{"pq_merge_mode_known", segregated("") + "pq:\n  merge_mode: builder\n", "merge_mode"},
 		{"pq_proposer_rejects_proof_aggregators", pqProposer("  proof_aggregators: 2\n"),

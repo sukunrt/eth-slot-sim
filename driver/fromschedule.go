@@ -122,8 +122,12 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		return nil, nil, errors.New("the plan draws proof aggregators but pq is off")
 	}
 	if q := run.PQ; q.Enabled {
-		if dc == nil {
-			return nil, nil, errors.New("pq.enabled but the plan is not decoupled")
+		if dc == nil && !attest {
+			return nil, nil, errors.New("pq.enabled but the plan has no attestations and is not " +
+				"decoupled")
+		}
+		if syncEmit && view.HasSyncAggregators {
+			return nil, nil, errors.New("pq.enabled but the plan draws sync aggregators")
 		}
 		if q.InclusionDelaySlots < 1 {
 			return nil, nil, errors.New("pq.inclusion_delay_slots < 1")
@@ -170,10 +174,12 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 	}
 	if q := run.PQ; q.Enabled {
 		xmss := fms(q.XMSSVerifyMs)
+		agg := fms(q.AggregateVerifyMs)
 		nd.PerItem = map[node.Kind]time.Duration{
-			node.KindACVote: xmss, node.KindFinalityAttestation: xmss, node.KindPTCVote: xmss,
-			node.KindFinalityAggregate: fms(q.AggregateVerifyMs),
-			node.KindMergedAggregate:   fms(q.MergedVerifyMs),
+			node.KindAttestation: xmss, node.KindSyncMessage: xmss, node.KindACVote: xmss,
+			node.KindFinalityAttestation: xmss, node.KindPTCVote: xmss,
+			node.KindAggregate: agg, node.KindFinalityAggregate: agg,
+			node.KindMergedAggregate: fms(q.MergedVerifyMs),
 		}
 	}
 	if view.NumColumns > 0 { // size the column verifier from this node's custody role

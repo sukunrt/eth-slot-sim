@@ -113,11 +113,11 @@ func draw(c *config.Config) (*schedule.Assignment, error) {
 		p.AcSlotsPerFinalitySlot = dc.AcSlotsPerFinalitySlot
 		p.FsSubnets = dc.FsSubnets
 		p.FinalityAttestationAggregators = dc.FinalityAttestationAggregators
-		if c.PQOn() && c.PQ.MergeMode == config.PQMergeProofAggregators {
-			p.ProofAggregators = c.PQ.ProofAggregators
-		}
 		p.FCAttestationStaggerBuckets = c.FCAttestationStaggerBuckets()
 		p.FCCommitteesPerSubnetPerSlot = dc.FCCommitteesPerSubnetPerSlot
+	}
+	if c.PQOn() && c.PQ.MergeMode == config.PQMergeProofAggregators {
+		p.ProofAggregators = c.PQ.ProofAggregators
 	}
 	return schedule.Generate(p, c.Topology.Supers())
 }

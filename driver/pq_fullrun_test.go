@@ -204,3 +204,120 @@ func TestPQProposerFromConfig(t *testing.T) {
 		}
 	})
 }
+
+// legacyPQYAML is legacyYAML with four slots, so blocks 2 and 3 include rounds 0 and 1, and a
+// sync committee, which under pq sends messages and no contributions.
+var legacyPQYAML = strings.Replace(legacyYAML, "num_slots: 3", "num_slots: 4", 1) +
+	"sync: {size: 6, subnets: 2}\n"
+
+// PQ on legacy attestations: aggregators prove, each proof aggregator merges the slot's 4
+// committees and gossips one merged aggregate to every other node, and block n + 2 includes the
+// merged aggregate of slot n with the most bits. Sync members vote; nobody contributes.
+func TestLegacyPQFromConfig(t *testing.T) {
+	if raceEnabled {
+		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
+	}
+	yaml := legacyPQYAML + "pq: {merge_mode: proof_aggregators, inclusion_delay_slots: 2, " +
+		"proof_size: 20000, proof_aggregators: 2, merge_fan_in: 4, merge_due_ms: 11000}\n"
+	runConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
+		_ time.Time) {
+		receivers := map[metrics.MsgID]map[int]bool{}
+		for _, ar := range clock.Arrivals() {
+			switch ar.ID.Kind {
+			case node.KindMergedAggregate:
+				if receivers[ar.ID] == nil {
+					receivers[ar.ID] = map[int]bool{}
+				}
+				receivers[ar.ID][ar.Node] = true
+			case node.KindSyncContribution:
+				t.Fatalf("sync contribution under pq: %+v", ar)
+			}
+		}
+		for slot := range a.Params.NumSlots {
+			assertSyncCoverageNoLeakage(t, a, clock.Recorder, slot)
+			for _, agg := range a.Slots[slot].ProofAggregators {
+				id := metrics.MergedAggregateID(slot, agg)
+				if got := len(receivers[id]); got != a.Params.N-1 {
+					t.Errorf("slot %d node %d merged aggregate reached %d nodes, want %d",
+						slot, agg, got, a.Params.N-1)
+				}
+			}
+		}
+		if len(receivers) != 2*a.Params.NumSlots {
+			t.Fatalf("%d merged aggregates arrived, want %d", len(receivers), 2*a.Params.NumSlots)
+		}
+		mergedBits := map[metrics.MsgID]int{}
+		for _, m := range clock.Merges() {
+			if m.Committees != 4 || m.Total != 4 {
+				t.Errorf("merge %+v: want 4 of 4 committees", m)
+			}
+			n := 0
+			for _, in := range m.Inputs {
+				n += ones(clock.Bits(metrics.AggregateID(m.Round, in.Committee, in.Aggregator)))
+			}
+			mergedBits[metrics.MergedAggregateID(m.Round, m.Node)] = n
+		}
+		incs := clock.Inclusions()
+		if len(incs) != a.Params.NumSlots-2 {
+			t.Fatalf("inclusions %+v, want one per block 2..%d", incs, a.Params.NumSlots-1)
+		}
+		for _, in := range incs {
+			if in.ID.Kind != node.KindMergedAggregate || in.Node != a.Slots[in.Slot].Proposer ||
+				in.ID.Slot != in.Slot-2 || mergedBits[in.ID] == 0 {
+				t.Fatalf("inclusion %+v: want a slot %d merged aggregate by proposer %d",
+					in, in.Slot-2, a.Slots[in.Slot].Proposer)
+			}
+			for id, n := range mergedBits {
+				if id.Slot == in.ID.Slot && n > mergedBits[in.ID] {
+					t.Errorf("block %d includes %+v (%d bits), not %+v (%d bits)", in.Slot,
+						in.ID, mergedBits[in.ID], id, n)
+				}
+			}
+		}
+	})
+}
+
+// The proposer merge on legacy attestations: the proposer of slot n + 2 merges slot n's 4
+// committees by its block instant, and its block includes exactly the aggregates it merged.
+func TestLegacyPQProposerFromConfig(t *testing.T) {
+	if raceEnabled {
+		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
+	}
+	yaml := legacyPQYAML + "pq: {merge_mode: proposer, inclusion_delay_slots: 2, " +
+		"proof_size: 20000, merge_fan_in: 16}\n"
+	runConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
+		runStart time.Time) {
+		slotDur := time.Duration(a.Run.SlotDurationSeconds) * time.Second
+		merges := clock.Merges()
+		if len(merges) != a.Params.NumSlots-2 {
+			t.Fatalf("merges %+v, want one per slot 0..%d", merges, a.Params.NumSlots-3)
+		}
+		want := map[metrics.Inclusion]bool{}
+		for _, m := range merges {
+			if m.Node != a.Slots[m.Round+2].Proposer || m.Committees != 4 || m.Total != 4 ||
+				m.End.After(m.Due) ||
+				!m.RoundStart.Equal(runStart.Add(time.Duration(m.Round)*slotDur)) {
+				t.Errorf("merge %+v: want slot %d's proposer %d, 4 of 4, ending by due",
+					m, m.Round+2, a.Slots[m.Round+2].Proposer)
+			}
+			for _, in := range m.Inputs {
+				want[metrics.Inclusion{Node: m.Node, Slot: m.Round + 2,
+					ID: metrics.AggregateID(m.Round, in.Committee, in.Aggregator)}] = true
+			}
+		}
+		incs := clock.Inclusions()
+		if len(incs) != len(want) {
+			t.Fatalf("%d inclusions, want %d", len(incs), len(want))
+		}
+		for _, in := range incs {
+			if !want[in] {
+				t.Errorf("inclusion %+v not a merged input", in)
+			}
+		}
+		for _, ar := range clock.Arrivals() {
+			if ar.ID.Kind == node.KindMergedAggregate {
+				t.Fatalf("merged aggregate gossiped under the proposer merge: %+v", ar)
+			}
+		}
+	})
+}
