@@ -182,6 +182,26 @@ def test_equivalence_classic_kinds(tmp_path, capsys):
     assert raw["proposer_guard"]["ok"]
 
 
+def test_equivalence_legacy_merged(tmp_path, capsys):
+    """pq on legacy: slot 0's merged aggregate of proof aggregator 2 reaches every other node;
+    slot 1's misses node 4."""
+    sched = _classic_schedule()
+    sched["run"] = {"pq": {"enabled": True, "merge_mode": "proof_aggregators",
+                           "inclusion_delay_slots": 2}}
+    for sp in sched["slots"]:
+        sp["aggregators"], sp["sync_aggregators"] = [[], []], []
+        sp["proof_aggregators"] = [2]
+    lines = [
+        _pub(13, 0, -1, 2, -1, 9_000),
+        *[_arr(i, 13, 0, -1, 2, -1, 9_500 + i) for i in (0, 1, 3, 4)],
+        _pub(13, 1, -1, 2, -1, 21_000),
+        *[_arr(i, 13, 1, -1, 2, -1, 21_500 + i) for i in (0, 1, 3)],
+    ]
+    run = _write_run(tmp_path, 5, lines, schedule=sched, supernodes={0})
+    raw = _assert_equivalent(run, capsys)
+    assert raw["kinds"]["merged_aggregates"]["missing"] == 1
+
+
 def _decoupled_schedule():
     """n=4, k=2, segregated: per-AC-slot rounds, aggregator draws every slot,
     validator_counts (host = val). The (1,1,2) finality-aggregate draw never publishes,

@@ -245,11 +245,15 @@ def _chain(
 def inclusion_report(schedule_data: dict, votes: Votes, bits: Bits,
                      inclusions: Iterable[Inclusion], merge_inputs: MergeInputs) -> dict:
     """Whose vote reached a block: for each vote chain the run has (legacy attestations →
-    aggregates → block n + 1; FC attestations → FC aggregates (→ merged aggregate) → block
-    n + d, d = pq.inclusion_delay_slots under pq, else 1), per slot how many published
-    attestations are in some aggregate and how many in an included one. Bits map to validators
-    through schedule.json, as the Go schedule deals committee positions."""
+    aggregates, or FC attestations → FC aggregates, (→ merged aggregate) → block n + d,
+    d = pq.inclusion_delay_slots under pq, else 1), per slot how many published attestations
+    are in some aggregate and how many in an included one. Bits map to validators through
+    schedule.json, as the Go schedule deals committee positions."""
     num_slots = schedule_data["params"]["num_slots"]
+    merged_kind = (FINALITY_AGGREGATE_KIND if schedule_data.get("finality_subscribers")
+                   else AGGREGATE_KIND)
+    pq = schedule_data.get("run", {}).get("pq") or {}
+    delay = pq.get("inclusion_delay_slots", 1) if pq.get("enabled") else 1
     aggregated: dict[int, dict] = {AGGREGATE_KIND: {}, FINALITY_AGGREGATE_KIND: {}}
     for (kind, slot, committee, _agg), b in bits.items():
         aggregated[kind].setdefault((slot, committee), []).append(b)
@@ -257,7 +261,7 @@ def inclusion_report(schedule_data: dict, votes: Votes, bits: Bits,
     for _block, kind, slot, subnet, attester in inclusions:
         if kind == MERGED_AGGREGATE_KIND:
             parts = [(c, a) for c, a in merge_inputs.get((slot, attester), [])]
-            kind = FINALITY_AGGREGATE_KIND
+            kind = merged_kind
         else:
             parts = [(subnet, attester)]
         for c, a in parts:
@@ -271,11 +275,9 @@ def inclusion_report(schedule_data: dict, votes: Votes, bits: Bits,
                 for r in refs:
                     seats[(sp["slot"], r["subnet"], r["val"])] = (r["subnet"], r["position"])
         rep["attestations"] = _chain(
-            ATTEST_KIND, 1, num_slots, lambda slot, subnet, val: seats.get((slot, subnet, val)),
+            ATTEST_KIND, delay, num_slots, lambda slot, subnet, val: seats.get((slot, subnet, val)),
             votes, aggregated[AGGREGATE_KIND], included[AGGREGATE_KIND])
     if any(k[0] == FINALITY_ATTESTATION_KIND for k in votes):
-        pq = schedule_data.get("run", {}).get("pq") or {}
-        delay = pq.get("inclusion_delay_slots", 1) if pq.get("enabled") else 1
         fc = _fc_position(schedule_data)
         rep["finality_attestations"] = _chain(
             FINALITY_ATTESTATION_KIND, delay, num_slots, lambda slot, _sub, val: fc(slot, val),
@@ -1239,7 +1241,7 @@ def analyze_finality_aggregates_csv(path: Path, schedule_data: dict) -> Aggregat
 
 
 def _merged_aggregate_published(schedule_data: dict) -> tuple[set[tuple[int, int, int]], int]:
-    """The merged aggregates (AC slot, -1, proof aggregator) of a pq run — one per proof
+    """The merged aggregates (slot, -1, proof aggregator) of a pq run — one per proof
     aggregator per slot (slots[].proof_aggregators) — and N."""
     published = {
         (sp["slot"], -1, node)
@@ -1631,13 +1633,13 @@ def build_report(run_dir: Path) -> dict:
                 if cov:
                     _print_coverage_at_deadline(kinds, cov, schedule_data)
 
-            if any(sp.get("proof_aggregators") for sp in schedule_data["slots"]):
-                mares = analyze_merged_aggregates(pubs, arrs, schedule_data)
-                ok = ok and mares.ok
-                kinds["merged_aggregates"] = _kind_report(
-                    "merged aggregate", "merged aggregates (distinct)",
-                    mares, pubs, arrs, MERGED_AGGREGATE_KIND,
-                )
+        if any(sp.get("proof_aggregators") for sp in schedule_data["slots"]):
+            mares = analyze_merged_aggregates(pubs, arrs, schedule_data)
+            ok = ok and mares.ok
+            kinds["merged_aggregates"] = _kind_report(
+                "merged aggregate", "merged aggregates (distinct)",
+                mares, pubs, arrs, MERGED_AGGREGATE_KIND,
+            )
 
         counts = schedule_data.get("validator_counts")
         if counts:

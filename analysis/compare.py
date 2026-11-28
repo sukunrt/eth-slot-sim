@@ -94,10 +94,10 @@ def compare(run_dir: Path) -> dict[str, Any]:
             comparison["finality_aggregates"] = both(
                 ca.analyze_finality_aggregates, ca.analyze_finality_aggregates_csv,
                 _agg_summary, schedule_data)
-        if any(sp.get("proof_aggregators") for sp in slots):
-            comparison["merged_aggregates"] = both(
-                ca.analyze_merged_aggregates, ca.analyze_merged_aggregates_csv,
-                _agg_summary, schedule_data)
+    if any(sp.get("proof_aggregators") for sp in slots):
+        comparison["merged_aggregates"] = both(
+            ca.analyze_merged_aggregates, ca.analyze_merged_aggregates_csv,
+            _agg_summary, schedule_data)
 
     # Proposer guard: every scheduled proposer is a supernode, and every Shadow block was
     # published by its slot's proposer. Both backends read one schedule.json, so a failure

@@ -1088,3 +1088,31 @@ def test_inclusion_report_legacy():
     assert att["not_covered"] == [1]
     assert (att["published"], att["aggregated"], att["included"],
             att["included_voted_block"]) == (4, 3, 2, 1)
+
+
+def test_inclusion_report_legacy_pq_merged():
+    """Legacy under pq, d = 2: block 2 includes node 7's merged aggregate of slot 0, which merged
+    committee 0's aggregate of aggregator 4 (vals 10, 11) and committee 1's of aggregator 6
+    (val 12). Slot 1's block (3) is past the run: not covered."""
+    def seat(val, subnet, pos):
+        return {"node": val % 4, "val": val, "subnet": subnet, "position": pos}
+
+    schedule = {
+        "params": {"n": 8, "num_slots": 3},
+        "run": {"pq": {"enabled": True, "merge_mode": "proof_aggregators",
+                       "inclusion_delay_slots": 2}},
+        "slots": [
+            {"slot": 0, "committees": [[seat(10, 0, 0), seat(11, 0, 1)],
+                                       [seat(12, 1, 0), seat(13, 1, 1)]]},
+            {"slot": 1, "committees": [[seat(10, 0, 0)]]},
+            {"slot": 2, "committees": []},
+        ],
+    }
+    votes = {(2, 0, 0, 10): 0, (2, 0, 0, 11): 0, (2, 0, 1, 12): 0, (2, 0, 1, 13): 0,
+             (2, 1, 0, 10): 0}
+    bits = {(3, 0, 0, 4): b"\x03", (3, 0, 1, 6): b"\x01"}
+    merges = {(0, 7): [(0, 4), (1, 6)]}
+    rep = ca.inclusion_report(schedule, votes, bits, [(2, 13, 0, -1, 7)], merges)
+    att = rep["attestations"]
+    assert att["delay"] == 2 and att["not_covered"] == [1]
+    assert (att["published"], att["aggregated"], att["included"]) == (4, 3, 3)
