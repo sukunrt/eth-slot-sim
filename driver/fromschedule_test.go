@@ -2,9 +2,12 @@ package driver_test
 
 import (
 	"maps"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/ethp2p/slot-sim/driver"
 	"github.com/ethp2p/slot-sim/metrics"
@@ -241,4 +244,24 @@ func TestNewNodeFromScheduleBandwidthLog(t *testing.T) {
 			t.Fatalf("gossipsub_bandwidth_log=%v: logger set = %v", on, set)
 		}
 	}
+}
+
+// A built node holds its own view, not the schedule: under Shadow every process loads the
+// whole schedule, and RunNode drops it after the build.
+func TestBuiltNodeDoesNotHoldTheSchedule(t *testing.T) {
+	a, err := schedule.Load(filepath.Join("..", "schedule", "testdata", "run_schedule.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := weak.Make(a)
+	nd, err := buildNode0(t, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a = nil
+	runtime.GC()
+	if whole.Value() != nil {
+		t.Fatal("the node or its runner holds the schedule")
+	}
+	runtime.KeepAlive(nd)
 }

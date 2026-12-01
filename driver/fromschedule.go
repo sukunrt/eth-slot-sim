@@ -253,23 +253,27 @@ func RunNode(ctx context.Context, be Backend, tracer metrics.Tracer,
 	if err != nil {
 		return err
 	}
+	// The node keeps its own view, knobs and peers. The schedule of the other nodes is
+	// garbage from here: a Shadow process must not hold it for the whole run.
+	run, peers, numSlots := a.Run, a.PeersOf(nodeNum), a.Params.NumSlots
+	a = nil
 	if err := nd.Start(ctx); err != nil {
 		return fmt.Errorf("start node %d: %w", nodeNum, err)
 	}
 	// Stagger the dial and the join so a large fleet doesn't connect then GRAFT in
 	// lockstep; the startup window then lets every node settle and mesh before slot 0.
-	sleepUpTo(seconds(a.Run.DialStaggerSeconds))
-	nd.ConnectToPeers(a.PeersOf(nodeNum))
-	sleepUpTo(seconds(a.Run.MeshJoinStaggerSeconds))
+	sleepUpTo(seconds(run.DialStaggerSeconds))
+	nd.ConnectToPeers(peers)
+	sleepUpTo(seconds(run.MeshJoinStaggerSeconds))
 	if err := nd.JoinTopics(ctx); err != nil {
 		return fmt.Errorf("join topics on node %d: %w", nodeNum, err)
 	}
 	runner.Prepare() // subscribe this node's own subnets, before the settle
 
-	runStart := programStart.Add(seconds(a.Run.StartupSeconds))
+	runStart := programStart.Add(seconds(run.StartupSeconds))
 	time.Sleep(time.Until(runStart))
-	runner.Run(ctx, runStart, a.Params.NumSlots)
-	time.Sleep(seconds(a.Run.DrainSeconds)) // capture the last block's dissemination tail
+	runner.Run(ctx, runStart, numSlots)
+	time.Sleep(seconds(run.DrainSeconds)) // capture the last block's dissemination tail
 	nd.Close()
 	return nil
 }
