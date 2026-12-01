@@ -1,6 +1,0 @@
-topology: {num_nodes: 80, degree: 10, seed: 9, super_node_fraction: 0.15}
-attestation: {committees: 3, committee_size: 30, target_aggregators: 4}
-data_columns: {num_columns: 16}
-validator_distribution: {type: tiered, regular: {weights: [0.5, 0.3, 0.2]}, super: {min: 5, max: 400, mean: 60}, seed: 13}
-num_slots: 3
-seed: 2

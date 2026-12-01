@@ -1,14 +1,14 @@
 package schedule
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
+	"math/rand/v2"
 	"slices"
 	"sort"
-
-	"github.com/ethp2p/slot-sim/pyrand"
 )
 
 // DrawParams are the draw knobs. V, C and s_c are independent (only C·s_c ≤ V). A phase is
@@ -73,15 +73,61 @@ type DrawParams struct {
 	ExplicitCounts []int
 }
 
-// rng is the generator for one draw stream, keyed by integers only.
-func rng(seed int64, stream ...int) *pyrand.Rand {
-	mixed := big.NewInt(seed)
-	mul := big.NewInt(1_000_003)
+// NewRand is the generator for one draw stream, keyed by integers only: ChaCha8 seeded with
+// the SHA-256 of the key, so every (seed, stream...) key gets its own stream.
+func NewRand(seed int64, stream ...int) *rand.Rand {
+	key := binary.LittleEndian.AppendUint64(nil, uint64(seed))
 	for _, s := range stream {
-		mixed.Mul(mixed, mul)
-		mixed.Add(mixed, big.NewInt(int64(s)))
+		key = binary.LittleEndian.AppendUint64(key, uint64(s))
 	}
-	return pyrand.New(mixed)
+	return rand.New(rand.NewChaCha8(sha256.Sum256(key)))
+}
+
+func sample(r *rand.Rand, n, k int) []int {
+	if k < 0 || k > n {
+		panic(fmt.Sprintf("sample %d of %d", k, n))
+	}
+	moved := make(map[int]int, k)
+	at := func(i int) int {
+		if v, ok := moved[i]; ok {
+			return v
+		}
+		return i
+	}
+	out := make([]int, k)
+	for i := range out {
+		j := i + r.IntN(n-i)
+		out[i] = at(j)
+		moved[j] = at(i)
+	}
+	return out
+}
+
+func sampleFrom[T any](r *rand.Rand, pop []T, k int) []T {
+	out := make([]T, k)
+	for i, j := range sample(r, len(pop), k) {
+		out[i] = pop[j]
+	}
+	return out
+}
+
+func shuffle(r *rand.Rand, xs []int) {
+	r.Shuffle(len(xs), func(i, j int) { xs[i], xs[j] = xs[j], xs[i] })
+}
+
+func choice(r *rand.Rand, weights []float64) int {
+	total := 0.0
+	for _, w := range weights {
+		total += w
+	}
+	x := r.Float64() * total
+	for i, w := range weights {
+		if x < w {
+			return i
+		}
+		x -= w
+	}
+	return len(weights) - 1
 }
 
 // Generate draws the plan. Block proposers rotate over the sorted supernodes (all nodes when
@@ -135,12 +181,12 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 		}
 	}
 	if p.NumColumns > 0 && len(supers) > 0 {
-		f := pyrand.Round(p.FullCustodyFraction * float64(len(supers)))
+		f := int(math.RoundToEven(p.FullCustodyFraction * float64(len(supers))))
 		if f < p.ColumnBackboneFloor {
 			return nil, fmt.Errorf("full-custody F=%d < column_backbone_floor (%d): "+
 				"raise full_custody_fraction or super_node_fraction", f, p.ColumnBackboneFloor)
 		}
-		a.FullCustody = pyrand.SampleFrom(rng(p.Seed, 4), supers, f)
+		a.FullCustody = sampleFrom(NewRand(p.Seed, 4), supers, f)
 		slices.Sort(a.FullCustody)
 		proposers = a.FullCustody
 	}
@@ -156,7 +202,7 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 		if p.SyncSubnets > p.SyncSize {
 			return nil, fmt.Errorf("sync_subnets (%d) > sync_size (%d)", p.SyncSubnets, p.SyncSize)
 		}
-		members := rng(p.Seed, 6).Sample(p.N, p.SyncSize)
+		members := sample(NewRand(p.Seed, 6), p.N, p.SyncSize)
 		a.SyncSubscribers = make([][]int, p.SyncSubnets)
 		for j, node := range members {
 			a.SyncSubscribers[j%p.SyncSubnets] = append(a.SyncSubscribers[j%p.SyncSubnets], node)
@@ -198,25 +244,25 @@ func Generate(p DrawParams, supers []int) (*Assignment, error) {
 			return nil, fmt.Errorf("fs_subnets (%d) > N (%d)", p.FsSubnets, p.N)
 		}
 		a.FinalitySubscribers = drawSubscribers(p, p.FsSubnets, 9)
-		r := rng(p.Seed, 12)
+		r := NewRand(p.Seed, 12)
 		a.FinalitySubnetOf = make([]int, p.V)
 		a.ValidatorsPerSubnet = make([]int, p.FsSubnets)
 		for v := range a.FinalitySubnetOf {
-			a.FinalitySubnetOf[v] = r.Below(p.FsSubnets)
+			a.FinalitySubnetOf[v] = r.IntN(p.FsSubnets)
 			a.ValidatorsPerSubnet[a.FinalitySubnetOf[v]]++
 		}
 		k := p.AcSlotsPerFinalitySlot
 		if k < 1 {
 			return nil, errors.New("decoupled needs ac_slots_per_finality_slot >= 1")
 		}
-		r = rng(p.Seed, 13)
+		r = NewRand(p.Seed, 13)
 		a.FinalityRoundOf = make([]int, p.V)
 		a.ValidatorsPerRoundSubnet = make([][]int, k)
 		for i := range a.ValidatorsPerRoundSubnet {
 			a.ValidatorsPerRoundSubnet[i] = make([]int, p.FsSubnets)
 		}
 		for v := range a.FinalityRoundOf {
-			a.FinalityRoundOf[v] = r.Below(k)
+			a.FinalityRoundOf[v] = r.IntN(k)
 			a.ValidatorsPerRoundSubnet[a.FinalityRoundOf[v]][a.FinalitySubnetOf[v]]++
 		}
 	}
@@ -266,20 +312,20 @@ func validatorCounts(p DrawParams, supers []int) ([]int, error) {
 		return nil, fmt.Errorf("super_mean (%v) must lie in [super_min, super_max] [%d, %d]",
 			p.SuperMean, p.SuperMin, p.SuperMax)
 	}
-	r := rng(p.DistSeed, 11)
+	r := NewRand(p.DistSeed, 11)
 	mu := lognormMu(lo, hi, p.SuperMean, superSigma)
 	counts := make([]int, p.N)
 	for node := range counts {
 		if slices.Contains(supers, node) {
 			for {
-				x := r.Lognormvariate(mu, superSigma)
+				x := math.Exp(mu + superSigma*r.NormFloat64())
 				if lo <= x && x <= hi {
-					counts[node] = pyrand.Round(x)
+					counts[node] = int(math.RoundToEven(x))
 					break
 				}
 			}
 		} else {
-			counts[node] = r.Choice(p.RegularWeights) + 1
+			counts[node] = choice(r, p.RegularWeights) + 1
 		}
 	}
 	return counts, nil
@@ -316,14 +362,14 @@ func lognormMu(lo, hi, mean, sigma float64) float64 {
 // min(SubnetsPerNode, count) random subnets, then each subnet below the floor is topped up,
 // so it has ≥ min(SubscribeFloor, N) subscribers (its mesh core).
 func drawSubscribers(p DrawParams, count, stream int) [][]int {
-	r := rng(p.Seed, stream)
+	r := NewRand(p.Seed, stream)
 	subs := make([]map[int]bool, count)
 	for i := range subs {
 		subs[i] = map[int]bool{}
 	}
 	spn := min(p.SubnetsPerNode, count)
 	for node := range p.N {
-		for _, s := range r.Sample(count, spn) {
+		for _, s := range sample(r, count, spn) {
 			subs[s][node] = true
 		}
 	}
@@ -334,7 +380,7 @@ func drawSubscribers(p DrawParams, count, stream int) [][]int {
 // columnSubscribers: column i's custodians are the full-custody backbone plus the ordinary
 // nodes that drew i.
 func columnSubscribers(p DrawParams, fullCustody []int) [][]int {
-	r := rng(p.Seed, 5)
+	r := NewRand(p.Seed, 5)
 	cols := make([]map[int]bool, p.NumColumns)
 	for i := range cols {
 		cols[i] = map[int]bool{}
@@ -347,7 +393,7 @@ func columnSubscribers(p DrawParams, fullCustody []int) [][]int {
 		if slices.Contains(fullCustody, node) {
 			continue
 		}
-		for _, c := range r.Sample(p.NumColumns, custody) {
+		for _, c := range sample(r, p.NumColumns, custody) {
 			cols[c][node] = true
 		}
 	}
@@ -357,7 +403,7 @@ func columnSubscribers(p DrawParams, fullCustody []int) [][]int {
 	return sortedSets(cols)
 }
 
-func topUp(r *pyrand.Rand, sets []map[int]bool, floor, n int) {
+func topUp(r *rand.Rand, sets []map[int]bool, floor, n int) {
 	for _, s := range sets {
 		if len(s) >= floor {
 			continue
@@ -368,7 +414,7 @@ func topUp(r *pyrand.Rand, sets []map[int]bool, floor, n int) {
 				extra = append(extra, node)
 			}
 		}
-		pyrand.Shuffle(r, extra)
+		shuffle(r, extra)
 		for _, node := range extra[:floor-len(s)] {
 			s[node] = true
 		}
@@ -401,33 +447,33 @@ func slotPlan(p DrawParams, a *Assignment, slot, proposer int, nodeOf func(int) 
 	}
 	global := func(int) int { return 0 }
 	if !p.Decoupled {
-		vals := rng(p.Seed, 2, slot).Sample(p.V, p.C*p.Sc)
-		aggRng := rng(p.Seed, 3, slot)
+		vals := sample(NewRand(p.Seed, 2, slot), p.V, p.C*p.Sc)
+		aggRng := NewRand(p.Seed, 3, slot)
 		for ci := range p.C {
 			seats := refs(vals[ci*p.Sc:(ci+1)*p.Sc], func(int) int { return ci })
 			sp.Committees = append(sp.Committees, seats)
 			sp.SubnetOf = append(sp.SubnetOf, ci)
 			subs := a.SubnetSubscribers[ci]
-			aggs := pyrand.SampleFrom(aggRng, subs, min(p.TargetAggregators, len(subs)))
+			aggs := sampleFrom(aggRng, subs, min(p.TargetAggregators, len(subs)))
 			slices.Sort(aggs)
 			sp.Aggregators = append(sp.Aggregators, aggs)
 		}
 	}
 	if a.SyncSubscribers != nil && p.SyncTargetAggregators > 0 {
-		r := rng(p.Seed, 7, slot)
+		r := NewRand(p.Seed, 7, slot)
 		sp.SyncAggregators = make([][]int, len(a.SyncSubscribers))
 		for i, subs := range a.SyncSubscribers {
-			sp.SyncAggregators[i] = pyrand.SampleFrom(r, subs, min(p.SyncTargetAggregators, len(subs)))
+			sp.SyncAggregators[i] = sampleFrom(r, subs, min(p.SyncTargetAggregators, len(subs)))
 			slices.Sort(sp.SyncAggregators[i])
 		}
 	}
 	if p.Decoupled {
-		sp.ACVoters = refs(rng(p.Seed, 8, slot).Sample(p.V, p.AcVoteSize), global)
-		aggRng := rng(p.Seed, 10, slot)
+		sp.ACVoters = refs(sample(NewRand(p.Seed, 8, slot), p.V, p.AcVoteSize), global)
+		aggRng := NewRand(p.Seed, 10, slot)
 		committees := p.FCCommitteesPerSubnetPerSlot * p.FsSubnets
 		sp.FinalityAggregators = make([][]AttesterRef, committees)
 		for c := range committees {
-			vals := aggRng.Sample(p.V, min(p.FinalityAttestationAggregators, p.V))
+			vals := sample(aggRng, p.V, min(p.FinalityAttestationAggregators, p.V))
 			sp.FinalityAggregators[c] = refs(vals, func(int) int { return c % p.FsSubnets })
 		}
 	}
@@ -439,28 +485,29 @@ func slotPlan(p DrawParams, a *Assignment, slot, proposer int, nodeOf func(int) 
 		cells := a.ValidatorsPerRoundSubnet[slot%p.AcSlotsPerFinalitySlot]
 		sp.FinalityAttestationBuckets = make([][]int, len(cells))
 		for subnet, size := range cells {
-			sp.FinalityAttestationBuckets[subnet] = dealBuckets(rng(p.Seed, 15, slot, subnet), size, buckets)
+			r := NewRand(p.Seed, 15, slot, subnet)
+			sp.FinalityAttestationBuckets[subnet] = dealBuckets(r, size, buckets)
 		}
 	}
 	if p.ProofAggregators > 0 {
-		sp.ProofAggregators = rng(p.Seed, 16, slot).Sample(p.N, p.ProofAggregators)
+		sp.ProofAggregators = sample(NewRand(p.Seed, 16, slot), p.N, p.ProofAggregators)
 		slices.Sort(sp.ProofAggregators)
 	}
 	if p.PTCSize > 0 {
-		sp.PTCVoters = refs(rng(p.Seed, 14, slot).Sample(p.V, min(p.PTCSize, p.V)), global)
+		sp.PTCVoters = refs(sample(NewRand(p.Seed, 14, slot), p.V, min(p.PTCSize, p.V)), global)
 	}
 	return sp
 }
 
 // dealBuckets deals a cell's shuffled positions round-robin from a random start bucket, so
 // bucket sizes differ by ≤ 1 and small cells do not pile into bucket 0.
-func dealBuckets(r *pyrand.Rand, size, buckets int) []int {
+func dealBuckets(r *rand.Rand, size, buckets int) []int {
 	order := make([]int, size)
 	for i := range order {
 		order[i] = i
 	}
-	pyrand.Shuffle(r, order)
-	start := r.Below(buckets)
+	shuffle(r, order)
+	start := r.IntN(buckets)
 	out := make([]int, size)
 	for i, pos := range order {
 		out[pos] = (start + i) % buckets

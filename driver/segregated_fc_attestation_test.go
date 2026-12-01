@@ -273,7 +273,7 @@ func TestSegregatedStaggeredFCAttestations(t *testing.T) {
 	})
 }
 
-// Staggered finality attestations end to end: simctl's staggered fixture (Python-drawn buckets
+// Staggered finality attestations end to end: simctl's staggered fixture (drawn buckets
 // 0..2) runs through RunNode, the path both backends take. Every validator publishes once per fslot
 // at its slot start + bucket × step (fc_attestation_offset_ms is ignored), each round reaches its
 // subnet, the attestations reach the slot's aggregators before the round deadline, and the

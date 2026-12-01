@@ -109,7 +109,7 @@ run output. Python only analyzes.
 - A behavior change is its own step.
 
 Known behavior changes:
-- A Go RNG in place of `pyrand` (optional): same seed, different draw.
+- A Go RNG in place of `pyrand`: same seed, different draw. Done (ChaCha8).
 - Block validation vs block processing split (same for the payload).
 - The new PTC rule.
 

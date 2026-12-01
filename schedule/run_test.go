@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// The Python→Go run-section contract: a schedule.json build_schedule_doc actually produced
-// unmarshals into Run with every field carrying its non-default value. A renamed or dropped
-// key leaves a field zero and fails here. tests/test_runner.py asserts the fixture is current.
+// The run-section contract: a schedule.json the planner produced unmarshals into Run with
+// every field carrying its non-default value. A renamed or dropped key leaves a field zero and
+// fails here. plan.TestRunFixtureIsCurrent asserts the fixture is current.
 func TestLoadRunFixtureContract(t *testing.T) {
 	a, err := Load(filepath.Join("testdata", "run_schedule.json"))
 	if err != nil {

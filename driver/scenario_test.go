@@ -156,7 +156,7 @@ func (s *scenario) run(t *testing.T, numSlots int) time.Time {
 // genAssignment builds a sized assignment the way schedule.Generate does: each node
 // subscribes `spn` random subnets, any subnet under `floor` is topped up, and each slot
 // independently draws C committees of s_c. A test fixture builder — it need not match
-// Python's RNG, since the test asserts against this assignment's own subscriber sets.
+// the planner's draw, since the test asserts against this assignment's own subscriber sets.
 func genAssignment(n, v, c, sc, spn, floor int, seed uint64) *schedule.Assignment {
 	subsSets := make([]map[int]bool, c)
 	for i := range subsSets {

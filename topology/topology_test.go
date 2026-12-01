@@ -1,10 +1,10 @@
 package topology
 
 import (
+	"math"
 	"slices"
 	"testing"
 
-	"github.com/ethp2p/slot-sim/pyrand"
 	"github.com/ethp2p/slot-sim/schedule"
 )
 
@@ -157,7 +157,7 @@ func TestPlaceSetsCountryBandwidthAndLatency(t *testing.T) {
 		if !ok {
 			lat = 100
 		}
-		if want := pyrand.Round(float64(lat) * 2); e.LatencyMs != want {
+		if want := int(math.RoundToEven(float64(lat) * 2)); e.LatencyMs != want {
 			t.Fatalf("edge %d→%d latency %d, want %d", e.Source, e.Target, e.LatencyMs, want)
 		}
 	}

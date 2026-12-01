@@ -23,13 +23,11 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   proto + `validator.Make*` + one registry entry (+ a Python analyzer). Verification is
   modeled as sleep: fixed per-hop (block), width-P semaphore (columns), batched
   single-server queues (floods).
-- `pyrand/` — CPython 3.13's `random.Random`, draw for draw (Mersenne Twister, sample,
-  shuffle, choices, lognormvariate). The planner was ported from Python with it, so each
-  seed's plan is the one Python drew.
 - `config/` — the run config: YAML decoded strictly (unknown keys fail), all defaults and
   cross-checks in one file. `Resolved()` is schedule.json's `run` section.
 - `schedule/` — `schedule.json`: `generate.go` draws it (the topology seam: validators →
-  nodes → committees/subnets/custody/sync/finality membership, drawn once), the rest is the
+  nodes → committees/subnets/custody/sync/finality membership, drawn once; every draw stream,
+  topology's too, is a ChaCha8 `NewRand(seed, stream...)`), the rest is the
   nodes' reader and per-node accessors. The file also carries `run` (the resolved config;
   `schedule.Run` mirrors the knobs the nodes read, with the same names — no per-field
   defaults) and `peers` (each node's long-lived neighbours), so it is the ONLY input either
@@ -38,8 +36,7 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   (`Random` for block-only, `Subnet` for scheduled runs, `Place` for a fixed placement),
   latency with `latency_multiple` baked in.
 - `plan/` — config → draw + topology + peer graph; writes `schedule.json`, `topology.json`
-  and `config.yaml` into the run dir. `testdata/golden.json` pins the draws (hashes recorded
-  when the Go planner matched the Python one); `-update` only for a deliberate draw change.
+  and `config.yaml` into the run dir.
 - `shadow/` — `shadow.yaml` and its inline GML network, plus a GML parser (`ParseGML`,
   `ParseGMLGraph`): the round-trip test reads the graph in `shadow.yaml` back and checks it
   equals the topology.

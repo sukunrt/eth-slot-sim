@@ -13,13 +13,13 @@
   },
   "subnet_subscribers": [
     [
-      1,
+      0,
       2,
       4,
       5
     ],
     [
-      0,
+      1,
       3
     ]
   ],
@@ -29,40 +29,40 @@
       "committees": [
         [
           {
-            "node": 1,
-            "val": 7,
+            "node": 3,
+            "val": 3,
             "subnet": 0,
             "position": 0
           },
           {
-            "node": 4,
-            "val": 10,
+            "node": 1,
+            "val": 7,
             "subnet": 0,
             "position": 1
           },
           {
-            "node": 3,
-            "val": 3,
+            "node": 0,
+            "val": 0,
             "subnet": 0,
             "position": 2
           }
         ],
         [
           {
-            "node": 0,
-            "val": 0,
+            "node": 1,
+            "val": 1,
             "subnet": 1,
             "position": 0
           },
           {
-            "node": 0,
-            "val": 6,
+            "node": 4,
+            "val": 4,
             "subnet": 1,
             "position": 1
           },
           {
-            "node": 2,
-            "val": 2,
+            "node": 5,
+            "val": 5,
             "subnet": 1,
             "position": 2
           }
@@ -72,19 +72,19 @@
         0,
         1
       ],
+      "proposer": 0,
       "aggregators": [
         [
-          1,
+          0,
           2,
           4,
           5
         ],
         [
-          0,
+          1,
           3
         ]
-      ],
-      "proposer": 0
+      ]
     }
   ]
 }

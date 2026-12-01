@@ -9,12 +9,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"math/big"
+	"math"
+	"math/rand/v2"
 	"os"
 	"slices"
 	"sync"
 
-	"github.com/ethp2p/slot-sim/pyrand"
 	"github.com/ethp2p/slot-sim/schedule"
 )
 
@@ -123,10 +123,10 @@ func Known(name string) bool {
 
 type countrySelector struct {
 	cumulative []int
-	rng        *pyrand.Rand
+	rng        *rand.Rand
 }
 
-func newCountrySelector(rng *pyrand.Rand) *countrySelector {
+func newCountrySelector(rng *rand.Rand) *countrySelector {
 	s := &countrySelector{rng: rng}
 	total := 0
 	for _, c := range countries() {
@@ -138,7 +138,7 @@ func newCountrySelector(rng *pyrand.Rand) *countrySelector {
 
 func (s *countrySelector) next() string {
 	cs := countries()
-	r := s.rng.Below(s.cumulative[len(s.cumulative)-1])
+	r := s.rng.IntN(s.cumulative[len(s.cumulative)-1])
 	for i, cum := range s.cumulative {
 		if r < cum {
 			return cs[i].name
@@ -163,11 +163,10 @@ func SupernodeIDs(numNodes int, fraction float64, seed int64) []int {
 	if fraction <= 0.0001 {
 		return nil
 	}
-	s := new(big.Int).Mul(big.NewInt(seed), big.NewInt(1_000_003))
-	rng := pyrand.New(s.Add(s, big.NewInt(superStream)))
+	rng := schedule.NewRand(seed, superStream)
 	supers := []int{0}
 	for i := 1; i < numNodes; i++ {
-		if rng.Random() < fraction {
+		if rng.Float64() < fraction {
 			supers = append(supers, i)
 		}
 	}
@@ -205,7 +204,7 @@ func (p Params) latency(src, dst string) int {
 	if !ok {
 		lat = 100
 	}
-	return max(pyrand.Round(float64(lat)*p.LatencyMultiple), p.MinLatencyMs)
+	return max(int(math.RoundToEven(float64(lat)*p.LatencyMultiple)), p.MinLatencyMs)
 }
 
 func (p Params) nodes(sel *countrySelector) []Node {
@@ -233,16 +232,16 @@ func (p Params) edges(nodes []Node, adj []map[int]bool) []Edge {
 // Random is the block-only graph: a random spanning tree, then random fill toward degree K
 // where both ends are below K.
 func Random(p Params) *Topology {
-	rng := pyrand.NewInt(p.Seed)
+	rng := schedule.NewRand(p.Seed)
 	nodes := p.nodes(newCountrySelector(rng))
 	g := newGraph(p.NumNodes)
 	for i := 1; i < p.NumNodes; i++ {
-		g.add(i, rng.Below(i))
+		g.add(i, rng.IntN(i))
 	}
 	maxAttempts := p.NumNodes * 10
 	for u := range p.NumNodes {
 		for attempts := 0; len(g.adj[u]) < p.Degree && attempts < maxAttempts; attempts++ {
-			v := rng.Below(p.NumNodes)
+			v := rng.IntN(p.NumNodes)
 			if v != u && !g.adj[u][v] && len(g.adj[v]) < p.Degree {
 				g.add(u, v)
 			}
@@ -259,7 +258,7 @@ func Random(p Params) *Topology {
 // subnets, then random fill toward K. Group edges count toward K, so the real degree can
 // exceed it. Mirrors netsim's discv5Graph.
 func Subnet(p Params, a *schedule.Assignment) *Topology {
-	rng := pyrand.NewInt(p.Seed)
+	rng := schedule.NewRand(p.Seed)
 	nodes := p.nodes(newCountrySelector(rng))
 	g := newGraph(p.NumNodes)
 	all := make([]int, p.NumNodes)
@@ -323,13 +322,13 @@ func (g *graph) add(i, j int) {
 	g.adj[j][i] = true
 }
 
-func (g *graph) randomTree(ids []int, rng *pyrand.Rand) {
+func (g *graph) randomTree(ids []int, rng *rand.Rand) {
 	for i := 1; i < len(ids); i++ {
-		g.add(ids[i], ids[rng.Below(i)])
+		g.add(ids[i], ids[rng.IntN(i)])
 	}
 }
 
-func (g *graph) groupFill(ids []int, k int, rng *pyrand.Rand) {
+func (g *graph) groupFill(ids []int, k int, rng *rand.Rand) {
 	members := make(map[int]bool, len(ids))
 	for _, id := range ids {
 		members[id] = true
@@ -343,7 +342,7 @@ func (g *graph) groupFill(ids []int, k int, rng *pyrand.Rand) {
 			}
 		}
 		for tries := 0; inGroup < target && tries < k*4; {
-			peer := ids[rng.Below(len(ids))]
+			peer := ids[rng.IntN(len(ids))]
 			tries++
 			if peer == i || g.adj[i][peer] {
 				continue
@@ -354,7 +353,7 @@ func (g *graph) groupFill(ids []int, k int, rng *pyrand.Rand) {
 	}
 }
 
-func (g *graph) linkProposers(a *schedule.Assignment, rng *pyrand.Rand) {
+func (g *graph) linkProposers(a *schedule.Assignment, rng *rand.Rand) {
 	for _, s := range a.Slots {
 		for _, ids := range a.ColumnSubscribers {
 			if len(ids) == 0 || slices.ContainsFunc(ids, func(m int) bool {
@@ -362,15 +361,15 @@ func (g *graph) linkProposers(a *schedule.Assignment, rng *pyrand.Rand) {
 			}) {
 				continue
 			}
-			g.add(s.Proposer, ids[rng.Below(len(ids))])
+			g.add(s.Proposer, ids[rng.IntN(len(ids))])
 		}
 	}
 }
 
-func (g *graph) fill(k int, rng *pyrand.Rand) {
+func (g *graph) fill(k int, rng *rand.Rand) {
 	for i := range g.adj {
 		for tries := 0; len(g.adj[i]) < k && tries < k*4; tries++ {
-			g.add(i, rng.Below(len(g.adj)))
+			g.add(i, rng.IntN(len(g.adj)))
 		}
 	}
 }

@@ -6,10 +6,9 @@ import (
 	"testing"
 )
 
-// The contract test: a schedule.json that the Python planner actually produced
-// unmarshals into the Go structs and the accessors agree with the raw data. This
-// guards the Python→Go schema handoff — a renamed/missing field would leave a struct
-// field zero and the self-consistency checks would fail.
+// The contract test: a schedule.json that the planner produced unmarshals into the Go
+// structs and the accessors agree with the raw data. A renamed/missing field would leave a
+// struct field zero and the self-consistency checks would fail.
 func TestLoadFixtureContract(t *testing.T) {
 	a, err := Load(filepath.Join("testdata", "schedule.json"))
 	if err != nil {
@@ -113,9 +112,9 @@ func TestLoadFixtureContract(t *testing.T) {
 	}
 }
 
-// TestLoadDecoupledFixtureContract guards the Python→Go schema handoff for the decoupled-consensus
-// fields: a schedule.json that the Python planner actually produced unmarshals into the structs and
-// the accessors agree. A renamed/missing json tag would leave a field zero.
+// TestLoadDecoupledFixtureContract guards the schema of the decoupled-consensus fields: a
+// schedule.json that the planner produced unmarshals into the structs and the accessors agree.
+// A renamed/missing json tag would leave a field zero.
 func TestLoadDecoupledFixtureContract(t *testing.T) {
 	a, err := Load(filepath.Join("testdata", "segregated_schedule.json"))
 	if err != nil {
@@ -232,9 +231,9 @@ func TestLoadDecoupledFixtureContract(t *testing.T) {
 	}
 }
 
-// TestLoadSegregatedFixtureContract guards the Python→Go schema handoff for the
-// validator-segregation fields: a schedule.json produced by the Python planner with
-// validator_segregation on unmarshals into the new fields and the slot-keyed accessors agree.
+// TestLoadSegregatedFixtureContract guards the schema of the validator-segregation fields: a
+// schedule.json produced by the planner with validator_segregation on unmarshals into the new
+// fields and the slot-keyed accessors agree.
 func TestLoadSegregatedFixtureContract(t *testing.T) {
 	a, err := Load(filepath.Join("testdata", "segregated_schedule.json"))
 	if err != nil {
@@ -355,9 +354,9 @@ func TestLoadSegregatedFixtureContract(t *testing.T) {
 	}
 }
 
-// TestLoadStaggeredFixtureContract guards the Python→Go handoff of the FC-attestation stagger draw:
-// every slot carries one bucket per (subnet, round) cell position, the deal is balanced per
-// cell, and each finality duty carries its cell position's bucket.
+// TestLoadStaggeredFixtureContract guards the FC-attestation stagger draw: every slot carries
+// one bucket per (subnet, round) cell position, the deal is balanced per cell, and each
+// finality duty carries its cell position's bucket.
 func TestLoadStaggeredFixtureContract(t *testing.T) {
 	plain, err := Load(filepath.Join("testdata", "segregated_schedule.json"))
 	if err != nil {
@@ -407,10 +406,9 @@ func TestLoadStaggeredFixtureContract(t *testing.T) {
 	}
 }
 
-// TestLoadCommitteesFixtureContract guards the Python→Go handoff of FC committees (X = 2,
-// S = 3): X·S aggregator lists per slot with committee c on subnet c % S, committee positions
-// below X on every duty, aggregations as committee indices, and committee sizes that sum to the
-// cell sizes.
+// TestLoadCommitteesFixtureContract guards FC committees (X = 2, S = 3): X·S aggregator lists
+// per slot with committee c on subnet c % S, committee positions below X on every duty,
+// aggregations as committee indices, and committee sizes that sum to the cell sizes.
 func TestLoadCommitteesFixtureContract(t *testing.T) {
 	a, err := Load(filepath.Join("testdata", "committees_schedule.json"))
 	if err != nil {
