@@ -9,44 +9,86 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ethp2p/slot-sim/config"
 )
 
-// pyParams has the Python planner's Params(n, v, c, sc) defaults: DrawParams has none.
-func pyParams(n, v, c, sc int) DrawParams {
-	return DrawParams{
-		N: n, V: v, C: c, Sc: sc,
-		SubnetCount: 64, SubnetsPerNode: 2, SubscribeFloor: 10, TargetAggregators: 16,
-		Seed: 1, NumSlots: 1,
-		CustodyFloor: 8, FullCustodyFraction: 0.5, ColumnBackboneFloor: 3,
-		SyncTargetAggregators: 16, FCCommitteesPerSubnetPerSlot: 1,
-		Dist: "uniform", RegularWeights: []float64{0.65, 0.25, 0.10},
-		SuperMin: 1, SuperMax: 1000, SuperMean: 200, DistSeed: 7,
-	}
+// pyConfig has the Python planner's Params(n, v, c, sc) defaults: attestations on, one slot,
+// no supernodes, the other phases off. EPBS is off, so no PTC is drawn.
+func pyConfig(n, v, c, sc int) *config.Config {
+	cfg := config.Default()
+	cfg.Topology.NumNodes = n
+	a := &cfg.Attestation
+	a.Enabled, a.Validators, a.Committees, a.CommitteeSize = true, v, c, sc
+	cfg.EPBS.Enabled = false
+	cfg.NumSlots = 1
+	return &cfg
 }
 
-func with(p DrawParams, f func(*DrawParams)) DrawParams {
-	f(&p)
-	return p
+func with(c *config.Config, f func(*config.Config)) *config.Config {
+	out := *c
+	f(&out)
+	return &out
 }
 
-func decoupledParams() DrawParams {
-	return with(pyParams(16, 32, 0, 0), func(p *DrawParams) {
-		p.NumColumns, p.Decoupled, p.NumSlots = 8, true, 4
-		p.AcVoteSize, p.AcSlotsPerFinalitySlot = 8, 2
-		p.FsSubnets, p.FinalityAttestationAggregators = 2, 2
+func decoupledConfig() *config.Config {
+	return with(pyConfig(16, 32, 0, 0), func(c *config.Config) {
+		c.Attestation.Enabled = false
+		c.DataColumns.Enabled, c.DataColumns.NumColumns, c.NumSlots = true, 8, 4
+		dc := &c.DecoupledConsensus
+		dc.Enabled, dc.AcVoteSize, dc.AcSlotsPerFinalitySlot = true, 8, 2
+		dc.FsSubnets, dc.FinalityAttestationAggregators = 2, 2
 	})
 }
 
-func tieredParams() DrawParams {
-	return with(decoupledParams(), func(p *DrawParams) { p.Dist = "tiered" })
+func tieredConfig() *config.Config {
+	return with(decoupledConfig(), func(c *config.Config) {
+		c.ValidatorDistribution.Type = "tiered"
+	})
+}
+
+// stagger turns on the FC-attestation stagger with this many buckets: 1 s steps over the
+// aggregation deadline less the tail.
+func stagger(c *config.Config, buckets int) {
+	dc := &c.DecoupledConsensus
+	dc.FCAttestationStagger, dc.FCAttestationStaggerStepMs = true, 1000
+	dc.FCAttestationStaggerTailMs = finalityAggregationDueMs(c) - buckets*1000
+}
+
+func proofAggregators(c *config.Config, n int) *config.Config {
+	return with(c, func(c *config.Config) {
+		q := &c.PQ
+		q.Enabled, q.MergeMode, q.InclusionDelaySlots = true, config.PQMergeProofAggregators, 2
+		q.ProofAggregators = n
+	})
 }
 
 // F = round(0.5·8) = 4 full-custody nodes, above the backbone floor.
 var decoupledSupers = []int{0, 1, 2, 3, 4, 5, 6, 7}
 
-func mustGenerate(t *testing.T, p DrawParams, supers []int) *Assignment {
+// place puts every node in one country and makes supers the supernodes. Nil supers keep the
+// config without a placement: no supernodes at super_node_fraction 0.
+func place(c *config.Config, supers []int) *config.Config {
+	if supers == nil {
+		return c
+	}
+	return with(c, func(c *config.Config) {
+		c.Topology.Placement = make([]config.NodePlacement, c.Topology.NumNodes)
+		for i := range c.Topology.Placement {
+			c.Topology.Placement[i] = config.NodePlacement{Country: "ireland",
+				Supernode: slices.Contains(supers, i)}
+		}
+	})
+}
+
+func generate(c *config.Config, supers []int) (*Assignment, error) {
+	a, _, err := Generate(place(c, supers))
+	return a, err
+}
+
+func mustGenerate(t *testing.T, c *config.Config, supers []int) *Assignment {
 	t.Helper()
-	a, err := Generate(p, supers)
+	a, err := generate(c, supers)
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -110,11 +152,12 @@ func attesters(sp SlotPlan) []AttesterRef {
 }
 
 func TestGenerateValidatorToNodeIsPartition(t *testing.T) {
-	p := with(pyParams(16, 32, 1, 8), func(p *DrawParams) { p.NumSlots = 3 })
-	a := mustGenerate(t, p, nil)
+	c := with(pyConfig(16, 32, 1, 8), func(c *config.Config) { c.NumSlots = 3 })
+	a := mustGenerate(t, c, nil)
+	n, v := c.Topology.NumNodes, c.Attestation.Validators
 	for _, sp := range a.Slots {
 		for _, r := range attesters(sp) {
-			if r.Node != r.Val%p.N || r.Val < 0 || r.Val >= p.V {
+			if r.Node != r.Val%n || r.Val < 0 || r.Val >= v {
 				t.Fatalf("slot %d: ref %+v not on node val %% N", sp.Slot, r)
 			}
 		}
@@ -122,18 +165,21 @@ func TestGenerateValidatorToNodeIsPartition(t *testing.T) {
 }
 
 func TestGenerateExactlyCCommitteesOfSc(t *testing.T) {
-	p := with(pyParams(16, 32, 2, 4), func(p *DrawParams) { p.NumSlots = 5 })
-	a := mustGenerate(t, p, nil)
-	if len(a.Slots) != p.NumSlots {
-		t.Fatalf("slots = %d, want %d", len(a.Slots), p.NumSlots)
+	c := with(pyConfig(16, 32, 2, 4), func(c *config.Config) { c.NumSlots = 5 })
+	a := mustGenerate(t, c, nil)
+	at := c.Attestation
+	if len(a.Slots) != c.NumSlots {
+		t.Fatalf("slots = %d, want %d", len(a.Slots), c.NumSlots)
 	}
 	for _, sp := range a.Slots {
-		if len(sp.Committees) != p.C {
-			t.Fatalf("slot %d: %d committees, want %d", sp.Slot, len(sp.Committees), p.C)
+		if len(sp.Committees) != at.Committees {
+			t.Fatalf("slot %d: %d committees, want %d", sp.Slot, len(sp.Committees),
+				at.Committees)
 		}
 		for _, com := range sp.Committees {
-			if len(com) != p.Sc {
-				t.Fatalf("slot %d: committee size %d, want %d", sp.Slot, len(com), p.Sc)
+			if len(com) != at.CommitteeSize {
+				t.Fatalf("slot %d: committee size %d, want %d", sp.Slot, len(com),
+					at.CommitteeSize)
 			}
 			for pos, r := range com {
 				if r.Position != pos {
@@ -145,15 +191,15 @@ func TestGenerateExactlyCCommitteesOfSc(t *testing.T) {
 		for _, r := range attesters(sp) {
 			vals[r.Val] = true
 		}
-		if len(vals) != p.C*p.Sc {
-			t.Fatalf("slot %d: %d distinct attesters, want %d", sp.Slot, len(vals), p.C*p.Sc)
+		if want := at.Committees * at.CommitteeSize; len(vals) != want {
+			t.Fatalf("slot %d: %d distinct attesters, want %d", sp.Slot, len(vals), want)
 		}
 	}
 }
 
 func TestGenerateCommitteeToSubnetIsIdentity(t *testing.T) {
-	p := with(pyParams(8, 64, 4, 8), func(p *DrawParams) { p.NumSlots = 2 })
-	a := mustGenerate(t, p, nil)
+	c := with(pyConfig(8, 64, 4, 8), func(c *config.Config) { c.NumSlots = 2 })
+	a := mustGenerate(t, c, nil)
 	for _, sp := range a.Slots {
 		if !slices.Equal(sp.SubnetOf, []int{0, 1, 2, 3}) {
 			t.Fatalf("slot %d: subnet_of = %v, want identity", sp.Slot, sp.SubnetOf)
@@ -169,71 +215,73 @@ func TestGenerateCommitteeToSubnetIsIdentity(t *testing.T) {
 }
 
 func TestGenerateSubnetSubscribersMeetFloor(t *testing.T) {
-	p := pyParams(30, 60, 4, 4)
-	a := mustGenerate(t, p, nil)
-	if len(a.SubnetSubscribers) != p.C {
-		t.Fatalf("subnet_subscribers len %d, want %d", len(a.SubnetSubscribers), p.C)
+	c := pyConfig(30, 60, 4, 4)
+	a := mustGenerate(t, c, nil)
+	n, at := c.Topology.NumNodes, c.Attestation
+	if len(a.SubnetSubscribers) != at.Committees {
+		t.Fatalf("subnet_subscribers len %d, want %d", len(a.SubnetSubscribers), at.Committees)
 	}
 	seen := map[int]bool{}
 	for s, members := range a.SubnetSubscribers {
-		if len(members) < min(p.SubscribeFloor, p.N) {
+		if len(members) < min(at.SubscribeFloor, n) {
 			t.Fatalf("subnet %d: %d subscribers < floor", s, len(members))
 		}
 		if !sortedDistinct(members) {
 			t.Fatalf("subnet %d: %v not sorted distinct", s, members)
 		}
 		for _, m := range members {
-			if m < 0 || m >= p.N {
+			if m < 0 || m >= n {
 				t.Fatalf("subnet %d: subscriber %d out of range", s, m)
 			}
 			seen[m] = true
 		}
 	}
-	if len(seen) != p.N {
-		t.Fatalf("%d of %d nodes subscribe a subnet", len(seen), p.N)
+	if len(seen) != n {
+		t.Fatalf("%d of %d nodes subscribe a subnet", len(seen), n)
 	}
 }
 
 func TestGenerateSubnetSubscribersFloorCappedAtN(t *testing.T) {
-	a := mustGenerate(t, pyParams(5, 10, 1, 2), nil)
+	a := mustGenerate(t, pyConfig(5, 10, 1, 2), nil)
 	if len(a.SubnetSubscribers[0]) != 5 {
 		t.Fatalf("subscribers = %v, want all 5 nodes", a.SubnetSubscribers[0])
 	}
 }
 
 func TestGenerateDeterministicPerSeed(t *testing.T) {
-	base := with(pyParams(16, 64, 2, 8), func(p *DrawParams) { p.Seed, p.NumSlots = 7, 3 })
+	base := with(pyConfig(16, 64, 2, 8), func(c *config.Config) { c.Seed, c.NumSlots = 7, 3 })
 	if !reflect.DeepEqual(mustGenerate(t, base, nil), mustGenerate(t, base, nil)) {
 		t.Fatal("same seed, different plans")
 	}
-	other := with(base, func(p *DrawParams) { p.Seed = 8 })
-	if reflect.DeepEqual(mustGenerate(t, other, nil), mustGenerate(t, base, nil)) {
-		t.Fatal("seed+1 gave the same plan")
+	other := with(base, func(c *config.Config) { c.Seed = 8 })
+	if reflect.DeepEqual(mustGenerate(t, other, nil).Slots, mustGenerate(t, base, nil).Slots) {
+		t.Fatal("seed+1 gave the same slots")
 	}
 }
 
 // The contract tests in schedule_test.go load these files, so the Go draw must still
 // produce them byte-for-byte.
 func TestGenerateMatchesCommittedFixtures(t *testing.T) {
-	decoupled := with(pyParams(12, 24, 0, 0), func(p *DrawParams) {
-		p.NumColumns, p.Decoupled, p.NumSlots = 4, true, 4
-		p.AcVoteSize, p.AcSlotsPerFinalitySlot = 4, 2
-		p.FsSubnets, p.FinalityAttestationAggregators = 3, 2
+	decoupled := with(decoupledConfig(), func(c *config.Config) {
+		c.Topology.NumNodes, c.Attestation.Validators = 12, 24
+		c.DataColumns.NumColumns = 4
+		dc := &c.DecoupledConsensus
+		dc.AcVoteSize, dc.FsSubnets = 4, 3
 	})
 	cases := []struct {
 		fixture string
-		p       DrawParams
+		c       *config.Config
 		supers  []int
 	}{
-		{"schedule.json", with(pyParams(6, 12, 2, 3), func(p *DrawParams) {
-			p.SubnetsPerNode, p.SubscribeFloor = 1, 2
+		{"schedule.json", with(pyConfig(6, 12, 2, 3), func(c *config.Config) {
+			c.Attestation.SubnetsPerNode, c.Attestation.SubscribeFloor = 1, 2
 		}), nil},
 		{"segregated_schedule.json", decoupled, decoupledSupers},
-		{"staggered_schedule.json", with(decoupled, func(p *DrawParams) {
-			p.FCAttestationStaggerBuckets = 3
+		{"staggered_schedule.json", with(decoupled, func(c *config.Config) {
+			stagger(c, 3)
 		}), decoupledSupers},
-		{"committees_schedule.json", with(decoupled, func(p *DrawParams) {
-			p.FCCommitteesPerSubnetPerSlot = 2
+		{"committees_schedule.json", with(decoupled, func(c *config.Config) {
+			c.DecoupledConsensus.FCCommitteesPerSubnetPerSlot = 2
 		}), decoupledSupers},
 	}
 	for _, tc := range cases {
@@ -246,8 +294,9 @@ func TestGenerateMatchesCommittedFixtures(t *testing.T) {
 			if err := json.Unmarshal(data, &want); err != nil {
 				t.Fatal(err)
 			}
-			got := jsonMap(t, mustGenerate(t, tc.p, tc.supers))
+			got := jsonMap(t, mustGenerate(t, tc.c, tc.supers))
 			delete(got, "run")
+			delete(got, "peers")
 			for k := range want {
 				if !reflect.DeepEqual(got[k], want[k]) {
 					t.Errorf("key %q differs from the fixture", k)
@@ -263,9 +312,8 @@ func TestGenerateMatchesCommittedFixtures(t *testing.T) {
 }
 
 func TestGenerateProposersAreSupernodesRoundRobin(t *testing.T) {
-	p := with(pyParams(10, 40, 2, 4), func(p *DrawParams) { p.NumSlots = 5 })
-	supers := []int{9, 3, 5}
-	a := mustGenerate(t, p, supers)
+	c := with(pyConfig(10, 40, 2, 4), func(c *config.Config) { c.NumSlots = 5 })
+	a := mustGenerate(t, c, []int{9, 3, 5})
 	var got []int
 	for _, sp := range a.Slots {
 		got = append(got, sp.Proposer)
@@ -276,11 +324,11 @@ func TestGenerateProposersAreSupernodesRoundRobin(t *testing.T) {
 }
 
 func TestGenerateProposersCyclicWithoutSupernodes(t *testing.T) {
-	p := with(pyParams(4, 16, 1, 2), func(p *DrawParams) { p.NumSlots = 6 })
+	c := with(pyConfig(4, 16, 1, 2), func(c *config.Config) { c.NumSlots = 6 })
 	want := []int{0, 1, 2, 3, 0, 1}
 	for _, supers := range [][]int{nil, {}} {
 		var got []int
-		for _, sp := range mustGenerate(t, p, supers).Slots {
+		for _, sp := range mustGenerate(t, c, supers).Slots {
 			got = append(got, sp.Proposer)
 		}
 		if !slices.Equal(got, want) {
@@ -290,17 +338,19 @@ func TestGenerateProposersCyclicWithoutSupernodes(t *testing.T) {
 }
 
 func TestGenerateAggregatorsAreSubscribers(t *testing.T) {
-	p := with(pyParams(40, 80, 4, 4), func(p *DrawParams) {
-		p.TargetAggregators, p.NumSlots = 6, 3
+	c := with(pyConfig(40, 80, 4, 4), func(c *config.Config) {
+		c.Attestation.TargetAggregators, c.NumSlots = 6, 3
 	})
-	a := mustGenerate(t, p, nil)
+	a := mustGenerate(t, c, nil)
+	at := c.Attestation
 	for _, sp := range a.Slots {
-		if len(sp.Aggregators) != p.C {
-			t.Fatalf("slot %d: %d aggregator lists, want %d", sp.Slot, len(sp.Aggregators), p.C)
+		if len(sp.Aggregators) != at.Committees {
+			t.Fatalf("slot %d: %d aggregator lists, want %d", sp.Slot, len(sp.Aggregators),
+				at.Committees)
 		}
 		for ci, aggs := range sp.Aggregators {
 			subs := a.SubnetSubscribers[sp.SubnetOf[ci]]
-			if len(aggs) != min(p.TargetAggregators, len(subs)) {
+			if len(aggs) != min(at.TargetAggregators, len(subs)) {
 				t.Fatalf("slot %d committee %d: %d aggregators", sp.Slot, ci, len(aggs))
 			}
 			if !sortedDistinct(aggs) || !subset(aggs, subs) {
@@ -312,52 +362,59 @@ func TestGenerateAggregatorsAreSubscribers(t *testing.T) {
 }
 
 func TestGenerateAggregatorsClampedToSubscribers(t *testing.T) {
-	p := with(pyParams(12, 24, 1, 2), func(p *DrawParams) { p.SubscribeFloor = 5 })
-	a := mustGenerate(t, p, nil)
+	c := with(pyConfig(12, 24, 1, 2), func(c *config.Config) { c.Attestation.SubscribeFloor = 5 })
+	a := mustGenerate(t, c, nil)
 	subs := a.SubnetSubscribers[0]
-	if len(subs) > p.TargetAggregators {
-		t.Fatalf("%d subscribers > target %d", len(subs), p.TargetAggregators)
+	if target := c.Attestation.TargetAggregators; len(subs) > target {
+		t.Fatalf("%d subscribers > target %d", len(subs), target)
 	}
 	if !slices.Equal(a.Slots[0].Aggregators[0], subs) {
 		t.Fatalf("aggregators %v, want every subscriber %v", a.Slots[0].Aggregators[0], subs)
 	}
 }
 
-// Without supernodes there is no backbone: every node custodies CustodyFloor columns, and
+// Without supernodes there is no backbone: every node custodies custody_floor columns, and
 // proposers rotate over all nodes.
 func TestGenerateColumnsWithoutSupernodes(t *testing.T) {
-	p := with(decoupledParams(), func(p *DrawParams) { p.CustodyFloor, p.NumSlots = 2, 20 })
-	a := mustGenerate(t, p, nil)
+	c := with(decoupledConfig(), func(c *config.Config) {
+		c.DataColumns.CustodyFloor, c.NumSlots = 2, 20
+	})
+	a := mustGenerate(t, c, nil)
+	n := c.Topology.NumNodes
 	if len(a.FullCustody) != 0 {
 		t.Fatalf("full_custody = %v, want none", a.FullCustody)
 	}
-	held := make([]int, p.N)
+	held := make([]int, n)
 	for _, members := range a.ColumnSubscribers {
 		for _, m := range members {
 			held[m]++
 		}
 	}
-	for node, n := range held {
-		if n != p.CustodyFloor {
-			t.Fatalf("node %d custodies %d columns, want %d", node, n, p.CustodyFloor)
+	for node, got := range held {
+		if got != c.DataColumns.CustodyFloor {
+			t.Fatalf("node %d custodies %d columns, want %d", node, got,
+				c.DataColumns.CustodyFloor)
 		}
 	}
 	for _, s := range a.Slots {
-		if s.Proposer != s.Slot%p.N {
-			t.Fatalf("slot %d proposer %d, want %d", s.Slot, s.Proposer, s.Slot%p.N)
+		if s.Proposer != s.Slot%n {
+			t.Fatalf("slot %d proposer %d, want %d", s.Slot, s.Proposer, s.Slot%n)
 		}
 	}
 }
 
 func TestGenerateColumnCustody(t *testing.T) {
-	p := with(pyParams(20, 40, 2, 4), func(p *DrawParams) { p.NumColumns, p.NumSlots = 32, 4 })
-	a := mustGenerate(t, p, decoupledSupers)
+	c := with(pyConfig(20, 40, 2, 4), func(c *config.Config) {
+		c.DataColumns.Enabled, c.DataColumns.NumColumns, c.NumSlots = true, 32, 4
+	})
+	a := mustGenerate(t, c, decoupledSupers)
+	n, cols := c.Topology.NumNodes, c.DataColumns
 	if len(a.FullCustody) != 4 || !subset(a.FullCustody, decoupledSupers) ||
 		!sortedDistinct(a.FullCustody) {
 		t.Fatalf("full_custody = %v, want 4 sorted supernodes", a.FullCustody)
 	}
-	if len(a.ColumnSubscribers) != p.NumColumns {
-		t.Fatalf("column_subscribers len %d, want %d", len(a.ColumnSubscribers), p.NumColumns)
+	if len(a.ColumnSubscribers) != cols.NumColumns {
+		t.Fatalf("column_subscribers len %d, want %d", len(a.ColumnSubscribers), cols.NumColumns)
 	}
 	held := map[int]int{}
 	for col, members := range a.ColumnSubscribers {
@@ -368,16 +425,16 @@ func TestGenerateColumnCustody(t *testing.T) {
 			t.Fatalf("column %d: %v not sorted distinct", col, members)
 		}
 		for _, m := range members {
-			if m < 0 || m >= p.N {
+			if m < 0 || m >= n {
 				t.Fatalf("column %d: custodian %d out of range", col, m)
 			}
 			held[m]++
 		}
 	}
-	for node := range p.N {
-		want := p.CustodyFloor
+	for node := range n {
+		want := cols.CustodyFloor
 		if slices.Contains(a.FullCustody, node) {
-			want = p.NumColumns
+			want = cols.NumColumns
 		}
 		if held[node] != want {
 			t.Fatalf("node %d holds %d columns, want %d", node, held[node], want)
@@ -391,27 +448,28 @@ func TestGenerateColumnCustody(t *testing.T) {
 }
 
 func TestGenerateSyncSubscribersPartitionEven(t *testing.T) {
-	p := with(pyParams(40, 80, 2, 4), func(p *DrawParams) {
-		p.SyncSize, p.SyncSubnets, p.NumSlots = 20, 4, 2
+	c := with(pyConfig(40, 80, 2, 4), func(c *config.Config) {
+		c.Sync.Enabled, c.Sync.Size, c.Sync.Subnets, c.NumSlots = true, 20, 4, 2
 	})
-	a := mustGenerate(t, p, nil)
-	if len(a.SyncSubscribers) != p.SyncSubnets {
-		t.Fatalf("sync_subscribers len %d, want %d", len(a.SyncSubscribers), p.SyncSubnets)
+	a := mustGenerate(t, c, nil)
+	n, size, subnets := c.Topology.NumNodes, c.Sync.Size, c.Sync.Subnets
+	if len(a.SyncSubscribers) != subnets {
+		t.Fatalf("sync_subscribers len %d, want %d", len(a.SyncSubscribers), subnets)
 	}
 	var flat []int
 	for _, subs := range a.SyncSubscribers {
 		flat = append(flat, subs...)
 	}
-	if len(flat) != p.SyncSize || countDistinct(flat) != p.SyncSize {
-		t.Fatalf("members %v, want %d distinct", flat, p.SyncSize)
+	if len(flat) != size || countDistinct(flat) != size {
+		t.Fatalf("members %v, want %d distinct", flat, size)
 	}
 	for _, m := range flat {
-		if m < 0 || m >= p.N {
+		if m < 0 || m >= n {
 			t.Fatalf("member %d out of range", m)
 		}
 	}
-	lo, hi := p.SyncSize/p.SyncSubnets, p.SyncSize/p.SyncSubnets
-	if p.SyncSize%p.SyncSubnets != 0 {
+	lo, hi := size/subnets, size/subnets
+	if size%subnets != 0 {
 		hi++
 	}
 	for i, subs := range a.SyncSubscribers {
@@ -422,17 +480,18 @@ func TestGenerateSyncSubscribersPartitionEven(t *testing.T) {
 }
 
 func TestGenerateSyncAggregatorsClamped(t *testing.T) {
-	p := with(pyParams(40, 80, 2, 4), func(p *DrawParams) {
-		p.SyncSize, p.SyncSubnets, p.SyncTargetAggregators, p.NumSlots = 20, 4, 3, 3
+	c := with(pyConfig(40, 80, 2, 4), func(c *config.Config) {
+		c.Sync = config.Sync{Enabled: true, Size: 20, Subnets: 4, TargetAggregators: 3}
+		c.NumSlots = 3
 	})
-	a := mustGenerate(t, p, nil)
+	a := mustGenerate(t, c, nil)
 	for _, sp := range a.Slots {
-		if len(sp.SyncAggregators) != p.SyncSubnets {
+		if len(sp.SyncAggregators) != c.Sync.Subnets {
 			t.Fatalf("slot %d: %d sync aggregator lists", sp.Slot, len(sp.SyncAggregators))
 		}
 		for i, aggs := range sp.SyncAggregators {
 			subs := a.SyncSubscribers[i]
-			if len(aggs) != min(p.SyncTargetAggregators, len(subs)) ||
+			if len(aggs) != min(c.Sync.TargetAggregators, len(subs)) ||
 				!sortedDistinct(aggs) || !subset(aggs, subs) {
 				t.Fatalf("slot %d subnet %d: aggregators %v, members %v", sp.Slot, i, aggs, subs)
 			}
@@ -441,7 +500,7 @@ func TestGenerateSyncAggregatorsClamped(t *testing.T) {
 }
 
 func TestGenerateDisabledPhasesOmitKeys(t *testing.T) {
-	a := mustGenerate(t, pyParams(8, 16, 2, 4), []int{0, 1})
+	a := mustGenerate(t, pyConfig(8, 16, 2, 4), []int{0, 1})
 	d := jsonMap(t, a)
 	for _, k := range []string{
 		"column_subscribers", "full_custody", "num_columns", "sync_subscribers",
@@ -463,50 +522,60 @@ func TestGenerateDisabledPhasesOmitKeys(t *testing.T) {
 	}
 }
 
+// The checks are Validate's, except the emergent V of a tiered or explicit distribution,
+// which only the draw knows.
 func TestGenerateErrors(t *testing.T) {
-	columns := func(p *DrawParams) { p.NumColumns = 16 }
+	columns := func(c *config.Config) {
+		c.DataColumns.Enabled, c.DataColumns.NumColumns = true, 16
+	}
+	explicit := func(counts ...int) func(*config.Config) {
+		return func(c *config.Config) {
+			c.ValidatorDistribution.Type, c.ValidatorDistribution.Counts = "explicit", counts
+		}
+	}
 	cases := []struct {
 		name   string
-		p      DrawParams
+		c      *config.Config
 		supers []int
 		match  string
 	}{
-		{"oversized_committees", pyParams(4, 8, 2, 8), nil, ""},
-		{"too_many_committees_for_subnets", pyParams(200, 200, 65, 1), nil, ""},
-		{"full_custody_below_backbone_floor", with(pyParams(10, 20, 1, 2), columns),
+		{"oversized_committees", pyConfig(4, 8, 2, 8), nil, ""},
+		{"too_many_committees_for_subnets", pyConfig(200, 200, 65, 1), nil, ""},
+		{"full_custody_below_backbone_floor", with(pyConfig(10, 20, 1, 2), columns),
 			[]int{0, 1, 2, 3}, ""},
-		{"sync_size_exceeds_n", with(pyParams(8, 16, 1, 2), func(p *DrawParams) {
-			p.SyncSize, p.SyncSubnets = 10, 2
+		{"sync_size_exceeds_n", with(pyConfig(8, 16, 1, 2), func(c *config.Config) {
+			c.Sync.Enabled, c.Sync.Size, c.Sync.Subnets = true, 10, 2
 		}), nil, ""},
-		{"sync_subnets_exceeds_size", with(pyParams(20, 40, 1, 2), func(p *DrawParams) {
-			p.SyncSize, p.SyncSubnets = 4, 8
+		{"sync_subnets_exceeds_size", with(pyConfig(20, 40, 1, 2), func(c *config.Config) {
+			c.Sync.Enabled, c.Sync.Size, c.Sync.Subnets = true, 4, 8
 		}), nil, ""},
-		{"decoupled_requires_columns", with(decoupledParams(), func(p *DrawParams) {
-			p.NumColumns = 0
+		{"decoupled_requires_columns", with(decoupledConfig(), func(c *config.Config) {
+			c.DataColumns.NumColumns = 0
 		}), decoupledSupers, ""},
-		{"ac_vote_size_exceeds_v", with(decoupledParams(), func(p *DrawParams) {
-			p.AcVoteSize = 100
+		{"ac_vote_size_exceeds_v", with(decoupledConfig(), func(c *config.Config) {
+			c.DecoupledConsensus.AcVoteSize = 100
 		}), decoupledSupers, ""},
-		{"fs_subnets_exceeds_n", with(decoupledParams(), func(p *DrawParams) {
-			p.FsSubnets = 100
+		{"fs_subnets_exceeds_n", with(decoupledConfig(), func(c *config.Config) {
+			c.DecoupledConsensus.FsSubnets = 100
 		}), decoupledSupers, ""},
-		{"tiered_requires_supers", tieredParams(), []int{}, "supernodes"},
-		{"stagger_requires_decoupled", with(pyParams(8, 16, 2, 4), func(p *DrawParams) {
-			p.FCAttestationStaggerBuckets = 3
-		}), []int{0, 1}, "requires decoupled"},
-		{"fc_committees_at_least_one", with(decoupledParams(), func(p *DrawParams) {
-			p.FCCommitteesPerSubnetPerSlot = 0
+		{"tiered_requires_supers", tieredConfig(), []int{}, "supernodes"},
+		{"fc_committees_at_least_one", with(decoupledConfig(), func(c *config.Config) {
+			c.DecoupledConsensus.FCCommitteesPerSubnetPerSlot = 0
 		}), decoupledSupers, ">= 1"},
-		{"fc_committees_require_decoupled", with(pyParams(8, 16, 2, 4), func(p *DrawParams) {
-			p.FCCommitteesPerSubnetPerSlot = 2
-		}), []int{0, 1}, "requires decoupled"},
-		{"fc_committees_exclude_stagger", with(decoupledParams(), func(p *DrawParams) {
-			p.FCAttestationStaggerBuckets, p.FCCommitteesPerSubnetPerSlot = 3, 2
+		{"fc_committees_exclude_stagger", with(decoupledConfig(), func(c *config.Config) {
+			stagger(c, 3)
+			c.DecoupledConsensus.FCCommitteesPerSubnetPerSlot = 2
 		}), decoupledSupers, "stagger"},
+		{"committees_exceed_emergent_v", with(pyConfig(4, 64, 2, 8), explicit(1, 1, 1, 1)),
+			nil, "C*s_c (16) > V (4)"},
+		{"ac_vote_size_exceeds_emergent_v", with(decoupledConfig(), func(c *config.Config) {
+			explicit(slices.Repeat([]int{1}, 16)...)(c)
+			c.DecoupledConsensus.AcVoteSize = 20
+		}), decoupledSupers, "ac_vote_size (20) > V (16)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Generate(tc.p, tc.supers)
+			_, err := generate(tc.c, tc.supers)
 			if err == nil {
 				t.Fatal("Generate succeeded, want an error")
 			}
@@ -518,8 +587,8 @@ func TestGenerateErrors(t *testing.T) {
 }
 
 func TestGenerateFinalitySubscribersAttestationStyle(t *testing.T) {
-	p := with(decoupledParams(), func(p *DrawParams) { p.FsSubnets = 4 })
-	a := mustGenerate(t, p, decoupledSupers)
+	c := with(decoupledConfig(), func(c *config.Config) { c.DecoupledConsensus.FsSubnets = 4 })
+	a := mustGenerate(t, c, decoupledSupers)
 	if len(a.FinalitySubscribers) != 4 {
 		t.Fatalf("finality_subscribers len %d, want 4", len(a.FinalitySubscribers))
 	}
@@ -543,7 +612,7 @@ func TestGenerateFinalitySubscribersAttestationStyle(t *testing.T) {
 }
 
 func TestGenerateFinalitySubnetOfPartitionsValidators(t *testing.T) {
-	a := mustGenerate(t, decoupledParams(), decoupledSupers)
+	a := mustGenerate(t, decoupledConfig(), decoupledSupers)
 	if len(a.FinalitySubnetOf) != 32 {
 		t.Fatalf("finality_subnet_of len %d, want 32", len(a.FinalitySubnetOf))
 	}
@@ -555,7 +624,7 @@ func TestGenerateFinalitySubnetOfPartitionsValidators(t *testing.T) {
 }
 
 func TestGenerateFinalitySubnetOfTieredCoversEmergentV(t *testing.T) {
-	a := mustGenerate(t, tieredParams(), decoupledSupers)
+	a := mustGenerate(t, tieredConfig(), decoupledSupers)
 	if len(a.FinalitySubnetOf) != a.Params.V {
 		t.Fatalf("finality_subnet_of len %d, want V=%d", len(a.FinalitySubnetOf), a.Params.V)
 	}
@@ -567,7 +636,7 @@ func TestGenerateFinalitySubnetOfTieredCoversEmergentV(t *testing.T) {
 }
 
 func TestGenerateValidatorsPerSubnetCountsDraw(t *testing.T) {
-	a := mustGenerate(t, decoupledParams(), decoupledSupers)
+	a := mustGenerate(t, decoupledConfig(), decoupledSupers)
 	want := make([]int, 2)
 	for _, s := range a.FinalitySubnetOf {
 		want[s]++
@@ -578,7 +647,7 @@ func TestGenerateValidatorsPerSubnetCountsDraw(t *testing.T) {
 }
 
 func TestGenerateACVotersFreshPerSlot(t *testing.T) {
-	a := mustGenerate(t, decoupledParams(), decoupledSupers)
+	a := mustGenerate(t, decoupledConfig(), decoupledSupers)
 	var seen [][]int
 	for _, sp := range a.Slots {
 		if len(sp.ACVoters) != 8 {
@@ -608,10 +677,11 @@ func TestGenerateACVotersFreshPerSlot(t *testing.T) {
 // With this seed and sparse subscribe sets, some aggregator's host must sit outside its
 // subnet: aggregators come from the whole validator set, not the members.
 func TestGenerateFCAggregatorsFromEntireValidatorSet(t *testing.T) {
-	p := with(decoupledParams(), func(p *DrawParams) {
-		p.NumSlots, p.FsSubnets, p.SubnetsPerNode, p.SubscribeFloor = 8, 4, 1, 1
+	c := with(decoupledConfig(), func(c *config.Config) {
+		c.NumSlots, c.DecoupledConsensus.FsSubnets = 8, 4
+		c.Attestation.SubnetsPerNode, c.Attestation.SubscribeFloor = 1, 1
 	})
-	a := mustGenerate(t, p, decoupledSupers)
+	a := mustGenerate(t, c, decoupledSupers)
 	for _, sp := range a.Slots {
 		for subnet, aggs := range sp.FinalityAggregators {
 			for _, r := range aggs {
@@ -625,7 +695,7 @@ func TestGenerateFCAggregatorsFromEntireValidatorSet(t *testing.T) {
 }
 
 func TestGenerateDecoupledProposersAreFullCustody(t *testing.T) {
-	a := mustGenerate(t, decoupledParams(), decoupledSupers)
+	a := mustGenerate(t, decoupledConfig(), decoupledSupers)
 	if len(a.FullCustody) == 0 {
 		t.Fatal("no full-custody set")
 	}
@@ -637,7 +707,7 @@ func TestGenerateDecoupledProposersAreFullCustody(t *testing.T) {
 }
 
 func TestGenerateFinalityRoundOfPartitionsValidators(t *testing.T) {
-	a := mustGenerate(t, decoupledParams(), decoupledSupers)
+	a := mustGenerate(t, decoupledConfig(), decoupledSupers)
 	if len(a.FinalityRoundOf) != 32 {
 		t.Fatalf("finality_round_of len %d, want 32", len(a.FinalityRoundOf))
 	}
@@ -649,8 +719,7 @@ func TestGenerateFinalityRoundOfPartitionsValidators(t *testing.T) {
 }
 
 func TestGenerateFinalityRoundOfTieredCoversEmergentV(t *testing.T) {
-	p := with(decoupledParams(), func(p *DrawParams) { p.Dist = "tiered" })
-	a := mustGenerate(t, p, decoupledSupers)
+	a := mustGenerate(t, tieredConfig(), decoupledSupers)
 	if len(a.FinalityRoundOf) != a.Params.V {
 		t.Fatalf("finality_round_of len %d, want V=%d", len(a.FinalityRoundOf), a.Params.V)
 	}
@@ -662,7 +731,7 @@ func TestGenerateFinalityRoundOfTieredCoversEmergentV(t *testing.T) {
 }
 
 func TestGenerateValidatorsPerRoundSubnetCountsDraws(t *testing.T) {
-	a := mustGenerate(t, decoupledParams(), decoupledSupers)
+	a := mustGenerate(t, decoupledConfig(), decoupledSupers)
 	want := [][]int{{0, 0}, {0, 0}}
 	for v, r := range a.FinalityRoundOf {
 		want[r][a.FinalitySubnetOf[v]]++
@@ -688,7 +757,7 @@ func TestGenerateValidatorsPerRoundSubnetCountsDraws(t *testing.T) {
 
 // Every AC slot is a round with a fresh aggregator draw.
 func TestGenerateFCAggregatorsPerSlotDraw(t *testing.T) {
-	a := mustGenerate(t, with(decoupledParams(), func(p *DrawParams) { p.NumSlots = 8 }),
+	a := mustGenerate(t, with(decoupledConfig(), func(c *config.Config) { c.NumSlots = 8 }),
 		decoupledSupers)
 	var seen [][]int
 	for _, sp := range a.Slots {
@@ -721,12 +790,13 @@ func TestGenerateFCAggregatorsPerSlotDraw(t *testing.T) {
 }
 
 func TestGenerateFCAttestationBucketsDealtPerCell(t *testing.T) {
-	p := with(decoupledParams(), func(p *DrawParams) {
-		p.V, p.NumSlots, p.FCAttestationStaggerBuckets = 64, 6, 3
+	c := with(decoupledConfig(), func(c *config.Config) {
+		c.Attestation.Validators, c.NumSlots = 64, 6
+		stagger(c, 3)
 	})
-	a := mustGenerate(t, p, decoupledSupers)
-	if !reflect.DeepEqual(a, mustGenerate(t, p, decoupledSupers)) {
-		t.Fatal("same params, different plans")
+	a := mustGenerate(t, c, decoupledSupers)
+	if !reflect.DeepEqual(a, mustGenerate(t, c, decoupledSupers)) {
+		t.Fatal("same config, different plans")
 	}
 	for _, sp := range a.Slots {
 		cells := a.ValidatorsPerRoundSubnet[sp.Slot%2]
@@ -758,7 +828,7 @@ func TestGenerateFCAttestationBucketsDealtPerCell(t *testing.T) {
 }
 
 func TestGenerateFCAttestationBucketsAbsentWithoutStagger(t *testing.T) {
-	for _, s := range jsonSlots(t, mustGenerate(t, decoupledParams(), decoupledSupers)) {
+	for _, s := range jsonSlots(t, mustGenerate(t, decoupledConfig(), decoupledSupers)) {
 		if _, ok := s["finality_attestation_buckets"]; ok {
 			t.Fatalf("slot %v: finality_attestation_buckets without the stagger", s["slot"])
 		}
@@ -768,14 +838,15 @@ func TestGenerateFCAttestationBucketsAbsentWithoutStagger(t *testing.T) {
 // X = 3, S = 2: six aggregator lists per slot, committee c on subnet c % 2. The first S lists
 // are the one-committee draw, and the committee deal is the 3-bucket stagger deal.
 func TestGenerateFCCommitteesDraw(t *testing.T) {
-	base := with(decoupledParams(), func(p *DrawParams) { p.V, p.NumSlots = 64, 4 })
-	a := mustGenerate(t, with(base, func(p *DrawParams) {
-		p.FCCommitteesPerSubnetPerSlot = 3
+	base := with(decoupledConfig(), func(c *config.Config) {
+		c.Attestation.Validators, c.NumSlots = 64, 4
+	})
+	a := mustGenerate(t, with(base, func(c *config.Config) {
+		c.DecoupledConsensus.FCCommitteesPerSubnetPerSlot = 3
 	}), decoupledSupers)
 	one := mustGenerate(t, base, decoupledSupers)
-	staggered := mustGenerate(t, with(base, func(p *DrawParams) {
-		p.FCAttestationStaggerBuckets = 3
-	}), decoupledSupers)
+	staggered := mustGenerate(t, with(base, func(c *config.Config) { stagger(c, 3) }),
+		decoupledSupers)
 	for i, sp := range a.Slots {
 		if len(sp.FinalityAggregators) != 6 {
 			t.Fatalf("slot %d: %d committees, want 6", i, len(sp.FinalityAggregators))
@@ -808,11 +879,12 @@ func TestGenerateFCCommitteesDraw(t *testing.T) {
 }
 
 func TestGenerateAggregatorsVaryAcrossSlots(t *testing.T) {
-	p := with(pyParams(40, 80, 2, 4), func(p *DrawParams) {
-		p.SubscribeFloor, p.TargetAggregators, p.Seed, p.NumSlots = 20, 4, 7, 4
+	c := with(pyConfig(40, 80, 2, 4), func(c *config.Config) {
+		c.Attestation.SubscribeFloor, c.Attestation.TargetAggregators = 20, 4
+		c.Seed, c.NumSlots = 7, 4
 	})
 	var perSlot [][]int
-	for _, sp := range mustGenerate(t, p, nil).Slots {
+	for _, sp := range mustGenerate(t, c, nil).Slots {
 		perSlot = append(perSlot, sp.Aggregators[0])
 	}
 	if countDistinct(perSlot) < 2 {
@@ -821,7 +893,7 @@ func TestGenerateAggregatorsVaryAcrossSlots(t *testing.T) {
 }
 
 func TestGenerateTieredCounts(t *testing.T) {
-	a := mustGenerate(t, tieredParams(), decoupledSupers)
+	a := mustGenerate(t, tieredConfig(), decoupledSupers)
 	if len(a.ValidatorCounts) != 16 {
 		t.Fatalf("validator_counts len %d, want 16", len(a.ValidatorCounts))
 	}
@@ -845,7 +917,7 @@ func TestGenerateTieredCounts(t *testing.T) {
 }
 
 func TestGenerateTieredRefsUseContiguousRanges(t *testing.T) {
-	a := mustGenerate(t, tieredParams(), decoupledSupers)
+	a := mustGenerate(t, tieredConfig(), decoupledSupers)
 	starts := []int{0}
 	for _, c := range a.ValidatorCounts {
 		starts = append(starts, starts[len(starts)-1]+c)
@@ -883,25 +955,28 @@ func TestGenerateTieredRefsUseContiguousRanges(t *testing.T) {
 }
 
 func TestGenerateTieredDeterministicPerDistSeed(t *testing.T) {
-	a := mustGenerate(t, tieredParams(), decoupledSupers)
-	b := mustGenerate(t, tieredParams(), decoupledSupers)
+	a := mustGenerate(t, tieredConfig(), decoupledSupers)
+	b := mustGenerate(t, tieredConfig(), decoupledSupers)
 	if !slices.Equal(a.ValidatorCounts, b.ValidatorCounts) {
-		t.Fatal("same dist_seed, different counts")
+		t.Fatal("same distribution seed, different counts")
 	}
-	c := mustGenerate(t, with(tieredParams(), func(p *DrawParams) { p.DistSeed = 8 }),
-		decoupledSupers)
+	c := mustGenerate(t, with(tieredConfig(), func(c *config.Config) {
+		c.ValidatorDistribution.Seed = 8
+	}), decoupledSupers)
 	if slices.Equal(a.ValidatorCounts, c.ValidatorCounts) {
-		t.Fatal("dist_seed+1 gave the same counts")
+		t.Fatal("distribution seed+1 gave the same counts")
 	}
 }
 
 func TestGenerateTieredSuperMeanCalibrated(t *testing.T) {
-	p := with(tieredParams(), func(p *DrawParams) { p.N, p.FsSubnets = 1000, 4 })
+	c := with(tieredConfig(), func(c *config.Config) {
+		c.Topology.NumNodes, c.DecoupledConsensus.FsSubnets = 1000, 4
+	})
 	supers := make([]int, 500)
 	for i := range supers {
 		supers[i] = i
 	}
-	a := mustGenerate(t, p, supers)
+	a := mustGenerate(t, c, supers)
 	sum := 0
 	for _, node := range supers {
 		sum += a.ValidatorCounts[node]
@@ -918,22 +993,22 @@ func TestGenerateExplicitCounts(t *testing.T) {
 		counts[i] = i + 1
 		sum += i + 1
 	}
-	p := with(decoupledParams(), func(p *DrawParams) {
-		p.Dist, p.ExplicitCounts = "explicit", counts
+	c := with(decoupledConfig(), func(c *config.Config) {
+		c.ValidatorDistribution.Type, c.ValidatorDistribution.Counts = "explicit", counts
 	})
-	a := mustGenerate(t, p, decoupledSupers)
+	a := mustGenerate(t, c, decoupledSupers)
 	if !slices.Equal(a.ValidatorCounts, counts) || a.Params.V != sum {
 		t.Fatalf("counts %v V %d, want %v V %d", a.ValidatorCounts, a.Params.V, counts, sum)
 	}
-	p.ExplicitCounts = []int{1, 2}
-	if _, err := Generate(p, decoupledSupers); err == nil ||
-		!strings.Contains(err.Error(), "length N") {
-		t.Fatalf("short explicit_counts: err = %v, want a length N error", err)
+	c.ValidatorDistribution.Counts = []int{1, 2}
+	if _, err := generate(c, decoupledSupers); err == nil ||
+		!strings.Contains(err.Error(), "length num_nodes") {
+		t.Fatalf("short counts: err = %v, want a length num_nodes error", err)
 	}
 }
 
 func TestGenerateUniformOmitsValidatorCounts(t *testing.T) {
-	a := mustGenerate(t, decoupledParams(), decoupledSupers)
+	a := mustGenerate(t, decoupledConfig(), decoupledSupers)
 	if a.ValidatorCounts != nil {
 		t.Fatalf("validator_counts = %v under uniform", a.ValidatorCounts)
 	}
@@ -943,11 +1018,10 @@ func TestGenerateUniformOmitsValidatorCounts(t *testing.T) {
 }
 
 // PQ: P distinct nodes per round from their own stream, so the other draws do not move; none
-// at P = 0, and decoupled is required.
+// at P = 0, and committees or decoupled are required.
 func TestGenerateProofAggregators(t *testing.T) {
-	base := mustGenerate(t, decoupledParams(), decoupledSupers)
-	a := mustGenerate(t, with(decoupledParams(), func(p *DrawParams) { p.ProofAggregators = 3 }),
-		decoupledSupers)
+	base := mustGenerate(t, proofAggregators(decoupledConfig(), 0), decoupledSupers)
+	a := mustGenerate(t, proofAggregators(decoupledConfig(), 3), decoupledSupers)
 	if a.Params.ProofAggregators != 3 || base.Params.ProofAggregators != 0 {
 		t.Fatalf("params proof_aggregators = %d, base %d", a.Params.ProofAggregators,
 			base.Params.ProofAggregators)
@@ -975,20 +1049,18 @@ func TestGenerateProofAggregators(t *testing.T) {
 	if slices.EqualFunc(rounds[1:], rounds[:len(rounds)-1], slices.Equal) {
 		t.Fatal("same proof aggregators every round; want a fresh draw per round")
 	}
-	legacy, err := Generate(with(pyParams(8, 16, 2, 4), func(p *DrawParams) {
-		p.ProofAggregators = 2
-	}), nil)
+	legacy, err := generate(proofAggregators(pyConfig(8, 16, 2, 4), 2), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := legacy.Slots[0].ProofAggregators; len(got) != 2 {
 		t.Fatalf("legacy proof aggregators %v, want 2", got)
 	}
-	for name, p := range map[string]DrawParams{
-		"no committees": with(pyParams(8, 16, 0, 4), func(p *DrawParams) { p.ProofAggregators = 1 }),
-		"above N":       with(decoupledParams(), func(p *DrawParams) { p.ProofAggregators = 17 }),
+	for name, c := range map[string]*config.Config{
+		"no committees": proofAggregators(pyConfig(8, 16, 0, 4), 1),
+		"above N":       proofAggregators(decoupledConfig(), 17),
 	} {
-		if _, err := Generate(p, decoupledSupers); err == nil {
+		if _, err := generate(c, decoupledSupers); err == nil {
 			t.Errorf("%s: Generate succeeded, want an error", name)
 		}
 	}

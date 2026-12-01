@@ -1,8 +1,9 @@
 // Package config is the run configuration: one YAML file, decoded strictly (an unknown or
-// stale key is an error), with every default and every cross-check in this file. A phase is
-// on when its block is present (and enabled). The resolved config is schedule.json's run
-// section, with the same names, so a knob has one name in YAML, JSON and Go. The json tags
-// name the YAML keys too.
+// stale key is an error), with every default in this file. Every block is always there: an
+// absent phase block is its defaults with enabled false, and a present one is on unless it
+// sets enabled: false. EPBS is on by default. The config is schedule.json's run section, with
+// the same names, so a knob has one name in YAML, JSON and Go. The json tags name the YAML
+// keys too. The cross-checks are in schedule.Validate.
 package config
 
 import (
@@ -11,31 +12,28 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 
 	"go.yaml.in/yaml/v3"
-
-	"github.com/ethp2p/slot-sim/topology"
 )
 
 type Config struct {
-	Topology    Topology     `json:"topology"`
-	Gossipsub   Gossipsub    `json:"gossipsub"`
-	Attestation *Attestation `json:"attestation"`
-	DataColumns *DataColumns `json:"data_columns"`
-	Sync        *Sync        `json:"sync"`
+	Topology    Topology    `json:"topology"`
+	Gossipsub   Gossipsub   `json:"gossipsub"`
+	Attestation Attestation `json:"attestation"`
+	DataColumns DataColumns `json:"data_columns"`
+	Sync        Sync        `json:"sync"`
 	// Replaces attestations.
-	DecoupledConsensus *DecoupledConsensus `json:"decoupled_consensus"`
-	EPBS               EPBS                `json:"epbs"`
-	PQ                 *PQ                 `json:"pq"`
-	// Absent or uniform: validator v on node v % N.
-	ValidatorDistribution *ValidatorDistribution `json:"validator_distribution"`
-	NumSlots              int                    `json:"num_slots"`
-	SlotDurationSeconds   int                    `json:"slot_duration_seconds"`
-	BlockSize             int                    `json:"block_size"`
-	VerifyDelayMs         int                    `json:"verify_delay_ms"`
-	OffsetMs              int                    `json:"offset_ms"`
-	JitterMs              int                    `json:"jitter_ms"`
+	DecoupledConsensus DecoupledConsensus `json:"decoupled_consensus"`
+	EPBS               EPBS               `json:"epbs"`
+	PQ                 PQ                 `json:"pq"`
+	// Uniform (the default): validator v on node v % N.
+	ValidatorDistribution ValidatorDistribution `json:"validator_distribution"`
+	NumSlots              int                   `json:"num_slots"`
+	SlotDurationSeconds   int                   `json:"slot_duration_seconds"`
+	BlockSize             int                   `json:"block_size"`
+	VerifyDelayMs         int                   `json:"verify_delay_ms"`
+	OffsetMs              int                   `json:"offset_ms"`
+	JitterMs              int                   `json:"jitter_ms"`
 	// Bring-up: a node dials within DialStaggerSeconds, joins within MeshJoinStaggerSeconds
 	// more, then settles until StartupSeconds (slot 0). DrainSeconds keeps the receive loops
 	// alive after the last slot for the dissemination tail.
@@ -83,9 +81,9 @@ type Gossipsub struct {
 	DHigh int `json:"d_high"`
 }
 
-// Attestation: present ⇒ the run has a schedule (V and the deadlines). Enabled adds the
-// block→attestation response; the column, sync and decoupled phases keep the block with
-// Enabled false.
+// Attestation holds V and the deadlines, which the schedule draw and the column, sync and
+// decoupled phases read also when Enabled is false. Enabled adds the block→attestation
+// response.
 type Attestation struct {
 	Enabled           bool    `json:"enabled"`
 	Validators        int     `json:"validators"` // V
@@ -209,14 +207,21 @@ type SuperTier struct {
 	Mean float64 `json:"mean"`
 }
 
+// Default is the config of an empty file: every phase block at its defaults with Enabled
+// false, EPBS on.
 func Default() Config {
-	bw := topology.DefaultBandwidth
-	return Config{
+	c := Config{
 		Topology: Topology{NumNodes: 25, Degree: 8, Seed: 42, LatencyMultiple: 1.0,
-			HomeUploadMbps: bw.HomeUp, HomeDownloadMbps: bw.HomeDown,
-			SuperUploadMbps: bw.SuperUp, SuperDownloadMbps: bw.SuperDown},
+			HomeUploadMbps: 25, HomeDownloadMbps: 50, SuperUploadMbps: 1024,
+			SuperDownloadMbps: 1024},
 		Gossipsub:              Gossipsub{D: 8, DLow: 6, DHigh: 12},
+		Attestation:            DefaultAttestation(),
+		DataColumns:            DefaultDataColumns(),
+		Sync:                   DefaultSync(),
+		DecoupledConsensus:     DefaultDecoupledConsensus(),
 		EPBS:                   DefaultEPBS(),
+		PQ:                     DefaultPQ(),
+		ValidatorDistribution:  DefaultValidatorDistribution(),
 		NumSlots:               5,
 		SlotDurationSeconds:    12,
 		BlockSize:              128 * 1024,
@@ -230,6 +235,20 @@ func Default() Config {
 		LogLevel:               "info",
 		Seed:                   1,
 		RPCLogNode:             -1,
+	}
+	for _, on := range c.phases() {
+		*on = false
+	}
+	return c
+}
+
+func (c *Config) phases() map[string]*bool {
+	return map[string]*bool{
+		"attestation":         &c.Attestation.Enabled,
+		"data_columns":        &c.DataColumns.Enabled,
+		"sync":                &c.Sync.Enabled,
+		"decoupled_consensus": &c.DecoupledConsensus.Enabled,
+		"pq":                  &c.PQ.Enabled,
 	}
 }
 
@@ -295,7 +314,7 @@ func DefaultValidatorDistribution() ValidatorDistribution {
 	}
 }
 
-// Load reads and validates a config file.
+// Load reads and decodes a config file. It does not validate: schedule.Validate does.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -308,9 +327,9 @@ func Load(path string) (*Config, error) {
 	return c, nil
 }
 
-// Parse decodes in two passes: the first finds which optional blocks are present, so each
-// gets its defaults before the strict second pass (YAML → JSON → struct) fills in the YAML's
-// values.
+// Parse decodes in two passes: the first finds which blocks are present, so each present,
+// non-null phase block is on before the strict second pass (YAML → JSON → struct) fills in
+// the YAML's values. It returns decode errors only.
 func Parse(data []byte) (*Config, error) {
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
@@ -319,7 +338,7 @@ func Parse(data []byte) (*Config, error) {
 	c := Default()
 	c.set = map[string]bool{}
 	if len(root.Content) == 0 {
-		return &c, c.Validate()
+		return &c, nil
 	}
 	doc := root.Content[0]
 	if doc.Kind != yaml.MappingNode {
@@ -339,39 +358,24 @@ func Parse(data []byte) (*Config, error) {
 		c.set[k] = true
 	}
 	present := func(key string) bool { return keys[key] != nil && keys[key].Tag != "!!null" }
-	if present("attestation") {
-		a := DefaultAttestation()
-		c.Attestation = &a
-	}
-	if present("data_columns") {
-		d := DefaultDataColumns()
-		c.DataColumns = &d
-	}
-	if present("sync") {
-		s := DefaultSync()
-		c.Sync = &s
-	}
-	if present("decoupled_consensus") {
-		d := DefaultDecoupledConsensus()
-		c.DecoupledConsensus = &d
-	}
-	if present("pq") {
-		q := DefaultPQ()
-		c.PQ = &q
-	}
-	if present("validator_distribution") {
-		v := DefaultValidatorDistribution()
-		c.ValidatorDistribution = &v
+	for key, on := range c.phases() {
+		*on = present(key)
 	}
 	dec := json.NewDecoder(bytes.NewReader(asJSON))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
 		return nil, err
 	}
-	if c.PQOn() && c.Sync != nil && !c.set["sync.target_aggregators"] {
+	if c.PQ.Enabled && present("sync") && !c.set["sync.target_aggregators"] {
 		c.Sync.TargetAggregators = 0 // pq has no sync aggregation
 	}
-	return &c, c.Validate()
+	return &c, nil
+}
+
+// IsSet reports whether the dotted YAML key (for example "pq.merge_due_ms") is in the parsed
+// file. It is false for a config built in Go.
+func (c *Config) IsSet(key string) bool {
+	return c.set[key]
 }
 
 func collectKeys(n *yaml.Node, prefix string, out map[string]*yaml.Node) {
@@ -385,364 +389,7 @@ func collectKeys(n *yaml.Node, prefix string, out map[string]*yaml.Node) {
 	}
 }
 
-// Notes are the knobs the YAML sets but the run ignores.
-func (c *Config) Notes() []string {
-	var notes []string
-	vd := c.ValidatorDistribution
-	if vd != nil && vd.Type != "uniform" && c.set["attestation.validators"] {
-		notes = append(notes, fmt.Sprintf(
-			"validator_distribution=%s: V is emergent — attestation.validators ignored", vd.Type))
-	}
-	dc := c.DecoupledConsensus
-	if c.DecoupledOn() && c.set["decoupled_consensus.fc_attestation_offset_ms"] &&
-		dc.FCAttestationOffsetMs != 0 {
-		mode := ""
-		if dc.FCAttestationStagger {
-			mode = "fc_attestation_stagger"
-		}
-		if dc.FCCommitteesPerSubnetPerSlot > 1 {
-			mode = "fc_committees_per_subnet_per_slot"
-		}
-		if mode != "" {
-			notes = append(notes, fmt.Sprintf("%s: fc_attestation_offset_ms (%d) ignored", mode, dc.FCAttestationOffsetMs))
-		}
-	}
-	return notes
-}
-
-// Supers is the sorted supernode set: from the placement if there is one, else the seeded
-// draw.
-func (t *Topology) Supers() []int {
-	if t.Placement == nil {
-		return topology.SupernodeIDs(t.NumNodes, t.SuperNodeFraction, t.Seed)
-	}
-	var out []int
-	for i, p := range t.Placement {
-		if p.Supernode {
-			out = append(out, i)
-		}
-	}
-	return out
-}
-
-func (c *Config) AttestationOn() bool {
-	return c.Attestation != nil && c.Attestation.Enabled
-}
-
-func (c *Config) DataColumnsOn() bool {
-	return c.DataColumns != nil && c.DataColumns.Enabled
-}
-
-func (c *Config) SyncOn() bool {
-	return c.Sync != nil && c.Sync.Enabled
-}
-
-func (c *Config) DecoupledOn() bool {
-	return c.DecoupledConsensus != nil && c.DecoupledConsensus.Enabled
-}
-
-func (c *Config) PQOn() bool {
-	return c.PQ != nil && c.PQ.Enabled
-}
-
-func (c *Config) distUniform() bool {
-	return c.ValidatorDistribution == nil || c.ValidatorDistribution.Type == "uniform"
-}
-
-// AggregationDueMs is when the aggregates of a round publish, offset into the round: the
-// finality aggregation deadline under decoupled consensus, else aggregate_due_ms.
-func (c *Config) AggregationDueMs() int {
-	if c.DecoupledOn() {
-		return c.FinalityAggregationDueMs()
-	}
-	return c.Attestation.AggregateDueMs
-}
-
-// FinalityAggregationDueMs is the finality aggregation deadline, offset into the round (the AC
-// slot): RoundAggregationFraction% of it.
-func (c *Config) FinalityAggregationDueMs() int {
-	return c.DecoupledConsensus.RoundAggregationFraction * c.SlotDurationSeconds * 1000 / 100
-}
-
-// FCAttestationStaggerBuckets is ceil((deadline − tail) / step): bucket b attests at b·step and the
-// last bucket stays before deadline − tail. 0 when the stagger is off.
-func (c *Config) FCAttestationStaggerBuckets() int {
-	if !c.DecoupledOn() || !c.DecoupledConsensus.FCAttestationStagger {
-		return 0
-	}
-	dc := c.DecoupledConsensus
-	window := c.FinalityAggregationDueMs() - dc.FCAttestationStaggerTailMs
-	return (window + dc.FCAttestationStaggerStepMs - 1) / dc.FCAttestationStaggerStepMs
-}
-
-func (c *Config) Validate() error {
-	t := &c.Topology
-	if min(t.HomeUploadMbps, t.HomeDownloadMbps, t.SuperUploadMbps, t.SuperDownloadMbps) <= 0 {
-		return errors.New("topology bandwidths must be positive")
-	}
-	if t.Placement != nil {
-		if len(t.Placement) != t.NumNodes {
-			return fmt.Errorf("placement has %d nodes, not %d", len(t.Placement), t.NumNodes)
-		}
-		if t.SuperNodeFraction > 0 {
-			return errors.New("set placement or super_node_fraction, not both")
-		}
-		var unknown []string
-		for _, p := range t.Placement {
-			if !topology.Known(p.Country) && !slices.Contains(unknown, p.Country) {
-				unknown = append(unknown, p.Country)
-			}
-		}
-		if unknown != nil {
-			slices.Sort(unknown)
-			return fmt.Errorf("placement has unknown countries: %q", unknown)
-		}
-	}
-	if !slices.Contains([]string{"error", "warning", "info", "debug", "trace"}, c.LogLevel) {
-		return fmt.Errorf("log_level %q: want error|warning|info|debug|trace", c.LogLevel)
-	}
-	if vd := c.ValidatorDistribution; vd != nil &&
-		!slices.Contains([]string{"uniform", "tiered", "explicit"}, vd.Type) {
-		return fmt.Errorf("validator_distribution.type %q: want uniform|tiered|explicit", vd.Type)
-	}
-	// A worst-case-staggered node joins at MeshJoinStaggerSeconds and must still settle
-	// before slot 0, else it publishes into an unformed mesh.
-	if c.StartupSeconds <= c.MeshJoinStaggerSeconds {
-		return fmt.Errorf("startup_seconds (%d) must exceed mesh_join_stagger_seconds (%d)",
-			c.StartupSeconds, c.MeshJoinStaggerSeconds)
-	}
-	for _, check := range []func() error{
-		c.checkDataColumns, c.checkSync, c.checkDecoupled, c.checkPQ,
-		c.checkValidatorDistribution,
-	} {
-		if err := check(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (c *Config) checkDataColumns() error {
-	if !c.DataColumnsOn() {
-		return nil
-	}
-	// Custody needs the schedule, built from the attestation block.
-	if c.Attestation == nil {
-		return errors.New("data_columns need an attestation block (V and the committee)")
-	}
-	// Non-uniform: V = Σ counts ≥ N, as every count is ≥ 1.
-	if c.distUniform() && c.Attestation.Validators < c.Topology.NumNodes {
-		return fmt.Errorf("data_columns need V (%d) >= N (%d): every node must validate "+
-			"(uniform custody)", c.Attestation.Validators, c.Topology.NumNodes)
-	}
-	return nil
-}
-
-func (c *Config) checkSync() error {
-	if !c.SyncOn() {
-		return nil
-	}
-	if c.Attestation == nil {
-		return errors.New("sync needs an attestation block (it reuses the attestation deadlines)")
-	}
-	n := c.Topology.NumNodes
-	if c.Sync.Size > n {
-		return fmt.Errorf("sync.size (%d) > N (%d): members are a subset of the nodes", c.Sync.Size, n)
-	}
-	if c.Sync.Subnets > c.Sync.Size {
-		return fmt.Errorf("sync.subnets (%d) > sync.size (%d)", c.Sync.Subnets, c.Sync.Size)
-	}
-	return nil
-}
-
-func (c *Config) checkDecoupled() error {
-	dc := c.DecoupledConsensus
-	if dc == nil {
-		return nil
-	}
-	if !dc.Enabled {
-		return nil
-	}
-	if c.Attestation == nil {
-		return errors.New("decoupled_consensus needs an attestation block (it reuses V + the deadline)")
-	}
-	if c.Attestation.Enabled {
-		return errors.New("decoupled_consensus replaces attestations: set attestation.enabled=false")
-	}
-	if !c.DataColumnsOn() {
-		return errors.New("decoupled_consensus needs data_columns enabled (they gate the AC vote)")
-	}
-	n := c.Topology.NumNodes
-	if c.distUniform() && dc.AcVoteSize > c.Attestation.Validators {
-		return fmt.Errorf("ac_vote_size (%d) > V (%d)", dc.AcVoteSize, c.Attestation.Validators)
-	}
-	if dc.FsSubnets > n {
-		return fmt.Errorf("fs_subnets (%d) > N (%d)", dc.FsSubnets, n)
-	}
-	if dc.RoundAggregationFraction <= 0 || dc.RoundAggregationFraction >= 100 {
-		return errors.New("round_aggregation_fraction must be in (0, 100)")
-	}
-	aggMs := c.FinalityAggregationDueMs()
-	x := dc.FCCommitteesPerSubnetPerSlot
-	const knob = "fc_committees_per_subnet_per_slot"
-	switch {
-	case x < 1:
-		return fmt.Errorf("%s must be >= 1", knob)
-	case x > 1:
-		if dc.FCAttestationStagger {
-			return fmt.Errorf("%s > 1 excludes fc_attestation_stagger", knob)
-		}
-		if x > aggMs {
-			return fmt.Errorf("%s (%d) > the aggregation deadline (%d ms)", knob, x, aggMs)
-		}
-	case dc.FCAttestationStagger:
-		if dc.FCAttestationStaggerStepMs <= 0 {
-			return errors.New("fc_attestation_stagger_step_ms must be > 0")
-		}
-		if dc.FCAttestationStaggerTailMs < 0 || dc.FCAttestationStaggerTailMs >= aggMs {
-			return fmt.Errorf("fc_attestation_stagger_tail_ms (%d) must be in [0, the aggregation "+
-				"deadline (%d ms))", dc.FCAttestationStaggerTailMs, aggMs)
-		}
-	case dc.FCAttestationOffsetMs >= aggMs:
-		return fmt.Errorf("fc_attestation_offset_ms (%d) must be < the aggregation deadline "+
-			"(%d ms)", dc.FCAttestationOffsetMs, aggMs)
-	}
-	return nil
-}
-
-func (c *Config) checkPQ() error {
-	if !c.PQOn() {
-		return nil
-	}
-	if !c.DecoupledOn() && !c.AttestationOn() {
-		return errors.New("pq needs attestations or decoupled_consensus")
-	}
-	if c.SyncOn() && c.Sync.TargetAggregators > 0 {
-		return errors.New("pq has no sync aggregation: sync.target_aggregators must be 0")
-	}
-	q := c.PQ
-	if q.SignatureSize <= 0 || q.ProofSize <= 0 {
-		return errors.New("pq.signature_size and pq.proof_size must be > 0")
-	}
-	if q.MergeFanIn < 1 {
-		return errors.New("pq.merge_fan_in must be >= 1")
-	}
-	if q.InclusionDelaySlots < 1 {
-		return errors.New("pq.inclusion_delay_slots must be >= 1")
-	}
-	switch q.MergeMode {
-	case PQMergeProofAggregators:
-		if q.ProofAggregators < 0 || q.ProofAggregators > c.Topology.NumNodes {
-			return fmt.Errorf("pq.proof_aggregators (%d) must be in [0, N (%d)]",
-				q.ProofAggregators, c.Topology.NumNodes)
-		}
-		if aggMs := c.AggregationDueMs(); q.MergeDueMs <= aggMs {
-			return fmt.Errorf("pq.merge_due_ms (%d) must be > the aggregation deadline (%d ms)",
-				q.MergeDueMs, aggMs)
-		}
-		// The latest merge (at merge_due_ms, merge_fan_in inputs) must end before the block of
-		// slot n + inclusion_delay_slots, or that block can never include it.
-		end := float64(q.MergeDueMs) + float64(q.MergeFanIn)*q.MergeMsPerProof
-		block := q.InclusionDelaySlots*c.SlotDurationSeconds*1000 + c.OffsetMs
-		if end >= float64(block) {
-			return fmt.Errorf("pq: the merge can end at %.0f ms into the round, not before the "+
-				"block of slot n + inclusion_delay_slots (%d ms)", end, block)
-		}
-	case PQMergeProposer:
-		for _, k := range []string{"proof_aggregators", "merge_due_ms"} {
-			if c.set["pq."+k] {
-				return fmt.Errorf("pq.%s is for merge_mode: proof_aggregators", k)
-			}
-		}
-	default:
-		return fmt.Errorf("pq.merge_mode %q: set proof_aggregators or proposer", q.MergeMode)
-	}
-	if min(q.ProveMsPerSignature, q.MergeMsPerProof, q.XMSSVerifyMs, q.AggregateVerifyMs,
-		q.MergedVerifyMs) < 0 {
-		return errors.New("pq compute times must be >= 0")
-	}
-	return nil
-}
-
-func (c *Config) checkValidatorDistribution() error {
-	vd := c.ValidatorDistribution
-	if vd == nil || vd.Type == "uniform" {
-		return nil
-	}
-	if c.Attestation == nil {
-		return errors.New("validator_distribution needs an attestation block (the schedule gate)")
-	}
-	switch vd.Type {
-	case "tiered":
-		if len(c.Topology.Supers()) == 0 {
-			return errors.New("tiered validator_distribution needs supernodes " +
-				"(super_node_fraction > 0 or a placement)")
-		}
-		sum := 0.0
-		for _, w := range vd.Regular.Weights {
-			if w < 0 {
-				return errors.New("regular.weights must be non-empty and non-negative")
-			}
-			sum += w
-		}
-		if len(vd.Regular.Weights) == 0 || sum <= 0 {
-			return errors.New("regular.weights must be non-empty and non-negative")
-		}
-		s := vd.Super
-		if !(1 <= s.Min && float64(s.Min) <= s.Mean && s.Mean <= float64(s.Max)) {
-			return errors.New("super tier needs 1 <= min <= mean <= max")
-		}
-	case "explicit":
-		if vd.Counts == nil || len(vd.Counts) != c.Topology.NumNodes {
-			return errors.New("explicit validator_distribution needs counts of length num_nodes")
-		}
-		floor := 0
-		if c.DataColumnsOn() {
-			floor = 1
-		}
-		for _, n := range vd.Counts {
-			if n < floor {
-				return fmt.Errorf("explicit counts must all be >= %d (data-columns custody)", floor)
-			}
-		}
-	}
-	return nil
-}
-
-// Resolved is the config with every absent phase written as disabled (with its defaults):
-// schedule.json's run section. Go readers have no per-field defaults, so every key is written.
-func (c *Config) Resolved() Config {
-	r := *c
-	a := DefaultAttestation()
-	a.Enabled = false
-	if c.Attestation != nil {
-		a = *c.Attestation
-	}
-	r.Attestation = &a
-	if c.DataColumns == nil {
-		d := DefaultDataColumns()
-		d.Enabled = false
-		r.DataColumns = &d
-	}
-	if c.Sync == nil {
-		s := DefaultSync()
-		s.Enabled = false
-		r.Sync = &s
-	}
-	if c.DecoupledConsensus == nil {
-		d := DefaultDecoupledConsensus()
-		d.Enabled = false
-		r.DecoupledConsensus = &d
-	}
-	if c.PQ == nil {
-		q := DefaultPQ()
-		q.Enabled = false
-		r.PQ = &q
-	}
-	return r
-}
-
-// YAML is the config as given (absent phases null), in field order.
+// YAML writes every key, in field order: Parse of it gives the same values back.
 func (c *Config) YAML() ([]byte, error) {
 	asJSON, err := json.Marshal(c)
 	if err != nil {

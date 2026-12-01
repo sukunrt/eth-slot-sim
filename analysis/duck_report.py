@@ -9,7 +9,7 @@ tuple per arrival is ever built.
 
 The contract: build_report(run_dir, parquet_dir) returns (and writes to analysis.json)
 EXACTLY the dict check_arrivals.build_report produces for the same run — pinned by the
-equivalence tests in tests/test_duck_report.py. Anything schedule-shaped (membership sets,
+equivalence tests in analysis/tests/test_duck_report.py. Anything schedule-shaped (membership sets,
 published-aggregate draws, receiver rules) is NOT re-derived here: it is imported from
 check_arrivals and only the per-event heavy lifting moves to SQL. Extend both paths
 together, and extend the equivalence test with them.

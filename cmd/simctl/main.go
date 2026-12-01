@@ -1,5 +1,5 @@
-// Command simctl runs one slot simulation: it builds the plan from a config, writes the run
-// dir (schedule.json, topology.json, config.yaml, shadow.yaml), builds slot-sim-node and runs
+// Command simctl runs one slot simulation: it draws the run from a config, writes the run dir
+// (schedule.json, topology.json, config.yaml, shadow.yaml), builds slot-sim-node and runs
 // Shadow, locally or on a remote host. compare runs the same run dir on Shadow and simnet and
 // prints the arrival-CDF comparison.
 //
@@ -15,6 +15,7 @@ import (
 
 	"github.com/ethp2p/slot-sim/config"
 	"github.com/ethp2p/slot-sim/remote"
+	"github.com/ethp2p/slot-sim/schedule"
 )
 
 // unconfirmedExit (EX_TEMPFAIL): the remote run is not confirmed done, so nothing was tarred
@@ -64,6 +65,9 @@ func run(args []string) error {
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		return err
+	}
+	if err := schedule.Validate(cfg); err != nil {
+		return fmt.Errorf("%s: %w", *configPath, err)
 	}
 	if *host != "" {
 		return runRemote(*host, command, *configPath, *outputDir, *runName, cfg, *dryRun)

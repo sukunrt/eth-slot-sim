@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/ethp2p/slot-sim/config"
 	"github.com/ethp2p/slot-sim/driver"
 	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/netsim"
@@ -32,12 +33,12 @@ var _ driver.Backend = (*netsim.Netsim)(nil)
 // startup − mesh_join_stagger > a few gossipsub heartbeats (700 ms each), else a
 // worst-case-staggered joiner has no settle before slot 0. rpc_log_node must be set
 // explicitly: 0 names node 0.
-func testRun() schedule.Run {
-	return schedule.Run{
+func testRun() config.Config {
+	return config.Config{
 		SlotDurationSeconds: 12, BlockSize: 1024,
 		StartupSeconds: 3, DialStaggerSeconds: 1, MeshJoinStaggerSeconds: 1, DrainSeconds: 12,
 		RPCLogNode: -1,
-		Gossipsub:  schedule.GossipsubConfig{D: 8, DLow: 6, DHigh: 12},
+		Gossipsub:  config.Gossipsub{D: 8, DLow: 6, DHigh: 12},
 	}
 }
 
@@ -223,7 +224,7 @@ func (s *scenario) run(t *testing.T, numSlots int) time.Time {
 // genAssignment builds a sized assignment the way schedule.Generate does: each node
 // subscribes `spn` random subnets, any subnet under `floor` is topped up, and each slot
 // independently draws C committees of s_c. A test fixture builder — it need not match
-// the planner's draw, since the test asserts against this assignment's own subscriber sets.
+// Generate's draw, since the test asserts against this assignment's own subscriber sets.
 func genAssignment(n, v, c, sc, spn, floor int, seed uint64) *schedule.Assignment {
 	subsSets := make([]map[int]bool, c)
 	for i := range subsSets {
@@ -1660,7 +1661,7 @@ func TestFCCommitteesFromSchedule(t *testing.T) {
 			t.Fatalf("Load: %v", err)
 		}
 		a.Run = testRun()
-		a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
+		a.Run.DecoupledConsensus = config.DecoupledConsensus{Enabled: true,
 			FCAttestationOffsetMs: 5000, RoundAggregationFraction: 75,
 			FCCommitteesPerSubnetPerSlot: 2}
 		nw := fleetNetsim(t, a, netsim.Config{N: a.Params.N, P: 6, Seed: 1,
@@ -2793,7 +2794,7 @@ func TestStaggeredFCAttestationsFromSchedule(t *testing.T) {
 			t.Fatalf("Load: %v", err)
 		}
 		a.Run = testRun()
-		a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
+		a.Run.DecoupledConsensus = config.DecoupledConsensus{Enabled: true,
 			FCAttestationOffsetMs: 5000, RoundAggregationFraction: 75,
 			FCAttestationStagger: true, FCAttestationStaggerTailMs: 2000,
 			FCAttestationStaggerStepMs: 1000}

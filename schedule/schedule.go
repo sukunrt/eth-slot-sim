@@ -1,22 +1,26 @@
-// Package schedule is the per-run schedule: the proposer schedule, the attestation committees
-// + subnet subscribers, the data-column custody, and the sync and finality memberships.
-// Generate draws it (generate.go), once per run, in the planner (the topology seam:
-// validators→nodes→committees→subnets); the nodes unmarshal schedule.json into typed values
-// and read it through per-node accessors. The exported structs are exactly the schedule.json
-// schema, so the unmarshal output and a hand-built value are the same type — tests build
-// arbitrary schedules as in-memory literals, independent of the generator.
+// Package schedule plans a run from its one input, the config. Validate cross-checks the
+// config. Generate draws the schedule once (the topology seam: validators → nodes →
+// committees → subnets; proposers, column custody, sync and finality memberships) and then the
+// topology, whose peer graph serves the drawn node groups. schedule.json carries the draw, the
+// config (run) and the peer graph (peers), so it is the only input either backend needs. The
+// nodes unmarshal it into typed values and read it through per-node accessors. The exported
+// structs are exactly the schedule.json schema, so tests build arbitrary schedules as
+// literals, independent of Generate.
 package schedule
 
 import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
+
+	"github.com/ethp2p/slot-sim/config"
 )
 
-// Params are the assignment knobs (V, C, s_c independent; only C·s_c ≤ V is enforced,
-// in the generator). Fields mirror schedule.json.
+// Params are the effective draw knobs: schedule.json's params section, a contract with the
+// Python analysis. V is Σ ValidatorCounts under a tiered or explicit distribution.
 type Params struct {
 	N              int `json:"n"`
 	V              int `json:"v"`
@@ -44,106 +48,6 @@ type Params struct {
 	// PTCSize is the per-slot VRF-selected Payload Timeliness Committee size (ePBS; 0 ⇒ no
 	// PTC votes drawn).
 	PTCSize int `json:"ptc_size,omitempty"`
-}
-
-// Run is the scenario: the resolved config (config.Config.Resolved), with every default filled
-// in and each absent phase written as disabled. Run mirrors only the knobs the nodes read, with
-// the same names (snake_case in JSON, CamelCase here). It has no per-field defaults: an omitted
-// key unmarshals to a zero that is a wrong value, so the planner writes every key.
-// RPCLogNode's off value is -1.
-type Run struct {
-	SlotDurationSeconds int `json:"slot_duration_seconds"`
-	BlockSize           int `json:"block_size"`
-	VerifyDelayMs       int `json:"verify_delay_ms"`
-	OffsetMs            int `json:"offset_ms"`
-	JitterMs            int `json:"jitter_ms"`
-
-	// Bring-up cadence: a node dials within DialStaggerSeconds, joins within
-	// MeshJoinStaggerSeconds more, then settles until programStart + StartupSeconds (slot 0).
-	// DrainSeconds keeps the receive loops alive after the last slot.
-	StartupSeconds         int `json:"startup_seconds"`
-	DialStaggerSeconds     int `json:"dial_stagger_seconds"`
-	MeshJoinStaggerSeconds int `json:"mesh_join_stagger_seconds"`
-	DrainSeconds           int `json:"drain_seconds"`
-
-	RPCLogNode            int  `json:"rpc_log_node"`
-	GossipsubBandwidthLog bool `json:"gossipsub_bandwidth_log"`
-
-	Gossipsub          GossipsubConfig          `json:"gossipsub"`
-	Attestation        AttestationConfig        `json:"attestation"`
-	DataColumns        DataColumnsConfig        `json:"data_columns"`
-	Sync               SyncConfig               `json:"sync"`
-	DecoupledConsensus DecoupledConsensusConfig `json:"decoupled_consensus"`
-	EPBS               EPBSConfig               `json:"epbs"`
-	PQ                 PQConfig                 `json:"pq"`
-}
-
-type GossipsubConfig struct {
-	D     int `json:"d"`
-	DLow  int `json:"d_low"`
-	DHigh int `json:"d_high"`
-}
-
-// AttestationConfig's deadlines are read by the sync and decoupled phases too (the AC vote uses
-// AttestationDueMs), so they matter even when Enabled is false. The batch knobs size every
-// batched verify queue, not only the attestation one.
-type AttestationConfig struct {
-	Enabled          bool    `json:"enabled"`
-	AttestationDueMs int     `json:"attestation_due_ms"`
-	AggregateDueMs   int     `json:"aggregate_due_ms"`
-	PrepMs           int     `json:"prep_ms"`
-	VerifyDelayMs    int     `json:"verify_delay_ms"`
-	PerItemMs        float64 `json:"per_item_ms"` // fractional: 0.01 ⇒ 10µs
-	BatchWindowMs    int     `json:"batch_window_ms"`
-	BatchMaxItems    int     `json:"batch_max_items"`
-}
-
-// DataColumnsConfig sizes the per-node column verifier; custody membership lives in the plan.
-type DataColumnsConfig struct {
-	Blobs                    int `json:"blobs"` // 0: no columns published or custodied
-	VerifyServiceMs          int `json:"verify_service_ms"`
-	VerifyParallelismSuper   int `json:"verify_parallelism_super"`
-	VerifyParallelismRegular int `json:"verify_parallelism_regular"`
-}
-
-type SyncConfig struct {
-	Enabled bool `json:"enabled"`
-}
-
-// DecoupledConsensusConfig carries the finality-chain timing. The round size comes from the
-// plan (Params.AcSlotsPerFinalitySlot).
-type DecoupledConsensusConfig struct {
-	Enabled                      bool `json:"enabled"`
-	FCAttestationOffsetMs        int  `json:"fc_attestation_offset_ms"`
-	RoundAggregationFraction     int  `json:"round_aggregation_fraction"`
-	FCAttestationStagger         bool `json:"fc_attestation_stagger"`
-	FCAttestationStaggerTailMs   int  `json:"fc_attestation_stagger_tail_ms"`
-	FCAttestationStaggerStepMs   int  `json:"fc_attestation_stagger_step_ms"`
-	FCCommitteesPerSubnetPerSlot int  `json:"fc_committees_per_subnet_per_slot"`
-}
-
-type EPBSConfig struct {
-	Enabled            bool `json:"enabled"`
-	ConsensusBlockSize int  `json:"consensus_block_size"`
-	PayloadOffsetMs    int  `json:"payload_offset_ms"`
-	PayloadJitterMs    int  `json:"payload_jitter_ms"`
-	PTCDueMs           int  `json:"ptc_due_ms"`
-}
-
-// PQConfig is the post-quantum send path. The proof aggregators come from the plan.
-type PQConfig struct {
-	Enabled             bool    `json:"enabled"`
-	SignatureSize       int     `json:"signature_size"`
-	ProofSize           int     `json:"proof_size"`
-	MergeMode           string  `json:"merge_mode"`
-	InclusionDelaySlots int     `json:"inclusion_delay_slots"`
-	MergeFanIn          int     `json:"merge_fan_in"`
-	MergeDueMs          int     `json:"merge_due_ms"`
-	ProveMsPerSignature float64 `json:"prove_ms_per_signature"`
-	MergeMsPerProof     float64 `json:"merge_ms_per_proof"`
-	XMSSVerifyMs        float64 `json:"xmss_verify_ms"`
-	AggregateVerifyMs   float64 `json:"aggregate_verify_ms"`
-	MergedVerifyMs      float64 `json:"merged_verify_ms"`
 }
 
 // AttesterRef is one committee seat: which node publishes, which validator, on which
@@ -187,16 +91,10 @@ type SlotPlan struct {
 	FinalityAttestationBuckets [][]int `json:"finality_attestation_buckets,omitempty"`
 }
 
-// Assignment is the whole run's plan: the stable per-subnet subscribe set plus the
-// per-slot committee draws.
+// Assignment is schedule.json: the stable memberships, the per-slot draws, the config and the
+// peer graph.
 type Assignment struct {
 	Params Params `json:"params"`
-	// Run is the scenario both backends execute; Peers[i] is node i's sorted long-lived
-	// neighbour list, drawn from the same topology Shadow's GML is built from. Both are
-	// written by the planner for every run — a hand-built test assignment may leave Peers nil
-	// (PeersOf then returns nil and the node dials nothing).
-	Run   Run     `json:"run"`
-	Peers [][]int `json:"peers,omitempty"`
 	// SubnetSubscribers[s] = nodes subscribing active subnet s (stable for the run); the
 	// receivers/relayers a publisher dials into.
 	SubnetSubscribers [][]int `json:"subnet_subscribers"`
@@ -232,11 +130,17 @@ type Assignment struct {
 	// = V) — they size the cell-scaled round aggregate. Drawn by Generate.
 	FinalityRoundOf          []int   `json:"finality_round_of,omitempty"`
 	ValidatorsPerRoundSubnet [][]int `json:"validators_per_round_subnet,omitempty"`
-	// ValidatorCounts[node] = hosted-validator count (the Dist seam). When present, validator ids are contiguous by node: node i
-	// hosts [Σ counts[:i], Σ counts[:i+1]) and Params.V = Σ counts. Empty ⇒ uniform v % N.
-	// Drawn by Generate, carried here verbatim.
+	// ValidatorCounts[node] = hosted-validator count, under a tiered or explicit
+	// validator_distribution. When present, validator ids are contiguous by node: node i hosts
+	// [Σ counts[:i], Σ counts[:i+1]) and Params.V = Σ counts. Empty ⇒ uniform v % N.
 	ValidatorCounts []int      `json:"validator_counts,omitempty"`
 	Slots           []SlotPlan `json:"slots"`
+	// Run is the config both backends execute. Load sets no defaults, so Generate writes every
+	// key. Peers[i] is node i's sorted long-lived neighbours, from the topology that Shadow's GML
+	// is built from. A hand-built assignment may leave Peers nil: PeersOf then returns nil and
+	// the node dials nothing.
+	Run   config.Config `json:"run"`
+	Peers [][]int       `json:"peers,omitempty"`
 
 	// ranks caches the finality position tables (built once on first use, so the finality
 	// draws must not be mutated afterward).
@@ -244,7 +148,7 @@ type Assignment struct {
 	indexes committeeIndexes
 }
 
-// Load reads a schedule.json written by the planner (package plan).
+// Load reads a schedule.json written by Save.
 func Load(path string) (*Assignment, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -255,6 +159,29 @@ func Load(path string) (*Assignment, error) {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	return &a, nil
+}
+
+// Save writes schedule.json through a temp file and a rename, so a reader never sees a
+// partial file.
+func (a *Assignment) Save(path string) error {
+	data, err := json.MarshalIndent(a, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // PeersOf returns node's long-lived neighbours. Nil for a node outside the table, so an
@@ -298,9 +225,9 @@ type PTCDuty struct {
 // View is one node's slice of the plan, materialized once by Assignment.Node: the node's own
 // duties per slot plus the shared membership tables it needs (dial targets, aggregate sizing).
 // Plain data — a test can build one as a literal. It is the only handle a NodeRunner holds on
-// the plan, so a runner can never ask about another node's duties. The zero value is the
-// no-plan view (block-only runs): empty Proposes ⇒ cyclic proposers, and no duties owed. The
-// shared tables are slice headers into the Assignment, not copies.
+// the plan, so a runner can never ask about another node's duties. The zero value owes no
+// duties (empty Proposes ⇒ cyclic proposers). The shared tables are slice headers into the
+// Assignment, not copies.
 type View struct {
 	NumColumns    int // column-subnet count (0 ⇒ the column phase is off)
 	Committees    int // attestation committees per slot (C)
@@ -498,7 +425,7 @@ func (a *Assignment) MaxFinalityAttestationBucket() int {
 // finalityAttestationDuties returns the finality attestations node owes in round `slot` — one (val,
 // subnet) pair per hosted validator, the subnet from FinalitySubnetOf (one node's keys can land on
 // many subnets; it fans out where it isn't a member): the hosted validators whose FinalityRoundOf
-// round is slot % k. With ValidatorCounts (the Dist seam) hosted ids are
+// round is slot % k. With ValidatorCounts hosted ids are
 // contiguous by node: [Σ counts[:node], Σ counts[:node+1]); otherwise uniform V→N: the validators v
 // with v % N == node.
 func (a *Assignment) finalityAttestationDuties(node, slot int) []AttestDuty {

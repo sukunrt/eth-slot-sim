@@ -210,7 +210,7 @@ type slotState struct {
 
 // RunnerConfig is the run-wide half of a runner's construction — identical for every node in a
 // run (the per-node half — num, node, proposer, basePeers — stays positional on NewRunner).
-// NewNodeFromSchedule fills it from schedule.Run; the zero value is a block-only runner.
+// NewNodeFromSchedule fills it from the config; the zero value is a block-only runner.
 type RunnerConfig struct {
 	Attest bool // emit attestations; a view set with Attest false ⇒ columns-only
 	Sync   bool // emit sync-committee messages + contributions (members only)

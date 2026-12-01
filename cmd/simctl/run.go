@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/ethp2p/slot-sim/config"
-	"github.com/ethp2p/slot-sim/plan"
+	"github.com/ethp2p/slot-sim/schedule"
 	"github.com/ethp2p/slot-sim/shadow"
 )
 
@@ -72,13 +72,14 @@ func createRunDir(outputDir string, c *config.Config, runName string) (string, e
 	return "", errors.New("could not create a unique run directory after 20 attempts")
 }
 
-// prepareRunDir writes everything but the binary and the Shadow output. The plan is drawn
-// first, so a bad config leaves no run dir.
+// prepareRunDir writes everything but the binary and the Shadow output: topology.json,
+// schedule.json, config.yaml (the config as given) and shadow.yaml. The run is drawn first,
+// so a bad config leaves no run dir.
 func prepareRunDir(c *config.Config, outputDir, runName string) (string, error) {
-	for _, note := range c.Notes() {
+	for _, note := range schedule.Notes(c) {
 		fmt.Println(note)
 	}
-	p, err := plan.Build(c)
+	a, topo, err := schedule.Generate(c)
 	if err != nil {
 		return "", err
 	}
@@ -86,14 +87,24 @@ func prepareRunDir(c *config.Config, outputDir, runName string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if err := p.Write(dir); err != nil {
+	if err := topo.Save(filepath.Join(dir, "topology.json")); err != nil {
 		return "", err
 	}
 	schedulePath, err := filepath.Abs(filepath.Join(dir, "schedule.json"))
 	if err != nil {
 		return "", err
 	}
-	err = shadow.Write(filepath.Join(dir, "shadow.yaml"), c, p.Topology, schedulePath,
+	if err := a.Save(schedulePath); err != nil {
+		return "", err
+	}
+	cfg, err := c.YAML()
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), cfg, 0o644); err != nil {
+		return "", err
+	}
+	err = shadow.Write(filepath.Join(dir, "shadow.yaml"), c, topo, schedulePath,
 		"./slot-sim-node")
 	return dir, err
 }

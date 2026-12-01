@@ -78,10 +78,11 @@ func TestGML(t *testing.T) {
 // The graph Shadow reads from shadow.yaml is the topology: each node's bandwidth, a 1 ms
 // self-loop per node, then each topology edge with its latency.
 func TestGMLRoundTrip(t *testing.T) {
-	topo := topology.Random(topology.Params{
-		NumNodes: 30, Degree: 6, Seed: 3, SuperNodeFraction: 0.3, LatencyMultiple: 1,
-		Bandwidth: topology.DefaultBandwidth,
-	})
+	bw := topology.Bandwidth{HomeUp: 25, HomeDown: 50, SuperUp: 1024, SuperDown: 1024}
+	topo := topology.Draw(topology.Params{
+		NumNodes: 30, Degree: 6, Seed: 3, Supers: topology.SupernodeIDs(30, 0.3, 3),
+		LatencyMultiple: 1, Bandwidth: bw,
+	}, topology.Groups{})
 	c := toyConfig()
 	c.Topology.NumNodes = len(topo.Nodes)
 	path := filepath.Join(t.TempDir(), "shadow.yaml")

@@ -1,86 +1,229 @@
 package schedule
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
-	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
 	"slices"
 	"sort"
+
+	"github.com/ethp2p/slot-sim/config"
+	"github.com/ethp2p/slot-sim/rng"
+	"github.com/ethp2p/slot-sim/topology"
 )
 
-// DrawParams are the draw knobs. V, C and s_c are independent (only C·s_c ≤ V). A phase is
-// off at its zero: NumColumns, SyncSubnets, PTCSize, Decoupled.
-type DrawParams struct {
-	N                 int
-	V                 int
-	C                 int // committees per slot (= active attestation subnets)
-	Sc                int // attesters per committee per slot
-	SubnetCount       int
-	SubnetsPerNode    int // subnets a node subscribes (capped at the count; finality subnets too)
-	SubscribeFloor    int // min subscribers per active (or finality) subnet
-	TargetAggregators int // per committee
-	Seed              int64
-	NumSlots          int
+// FinalityGroupDegree is the same-subnet neighbour floor for finality-subnet members: the
+// attestation flood needs every member able to form a full D=8 mesh, which the connectivity tree
+// alone (leaves at degree 1) cannot give. Mirrored by netsim's finalityGroupDegree.
+const FinalityGroupDegree = 12
 
-	// Data columns. Every ordinary node holds CustodyFloor seeded-random columns;
-	// F = round(FullCustodyFraction·|supers|) supernodes hold all of them (the relay backbone;
-	// none without supernodes).
-	NumColumns          int
-	CustodyFloor        int
-	FullCustodyFraction float64
-	ColumnBackboneFloor int // min F, so every column subnet has a backbone core
-	PerSubnetFloor      int // thin-column top-up (0 = off; the backbone covers every column)
-
-	// Sync committee: SyncSize member nodes, member j on subnet j % SyncSubnets;
-	// SyncTargetAggregators per subnet per slot.
-	SyncSize              int
-	SyncSubnets           int
-	SyncTargetAggregators int
-
-	// Decoupled consensus (replaces committees; needs data columns). AcVoteSize validators
-	// vote on the availability chain each slot; finality subnets partition the VALIDATOR set;
-	// FinalityAttestationAggregators validators per finality committee, drawn from the whole set.
-	// Round s % k's validators attest in AC slot s, aggregators drawn every slot.
-	Decoupled                      bool
-	AcVoteSize                     int
-	AcSlotsPerFinalitySlot         int
-	FsSubnets                      int
-	FinalityAttestationAggregators int
-
-	PTCSize int // Payload Timeliness Committee per slot (0 ⇒ off)
-
-	// Each (subnet, round) cell is dealt into this many publish buckets (stagger) or
-	// committees (FC committees, when > 1). They exclude each other.
-	FCAttestationStaggerBuckets  int
-	FCCommitteesPerSubnetPerSlot int
-	// PQ: this many nodes per round merge its aggregates (0 ⇒ none): slot n's committees, or
-	// round n's FC committees under decoupled.
-	ProofAggregators int
-
-	// Validator→node distribution. "uniform": v on node v % N. "tiered": regular nodes draw
-	// count i+1 with RegularWeights[i], supernodes a log-normal truncated to
-	// [SuperMin, SuperMax] with mean SuperMean. "explicit": ExplicitCounts. Under
-	// tiered/explicit V = Σ counts (the V knob is ignored) and ids are contiguous by node.
-	Dist           string
-	RegularWeights []float64
-	SuperMin       int
-	SuperMax       int
-	SuperMean      float64
-	DistSeed       int64
-	ExplicitCounts []int
+// Generate validates c, draws the schedule and the topology, and returns the complete
+// schedule.json value (Run = *c, Peers = the topology's peer lists) plus the topology. The
+// topology gets the draw's supernode set and node groups, so the bandwidths, the proposers and
+// the peer graph agree. Every draw stream is an rng.New(seed, stream...) with a fixed key, so
+// one config gives one run.
+func Generate(c *config.Config) (*Assignment, *topology.Topology, error) {
+	if err := Validate(c); err != nil {
+		return nil, nil, err
+	}
+	supers := supernodes(c)
+	a, err := newDraw(c, supers).assignment()
+	if err != nil {
+		return nil, nil, err
+	}
+	t := &c.Topology
+	var countries []string
+	if t.Placement != nil {
+		countries = make([]string, len(t.Placement))
+		for i, p := range t.Placement {
+			countries[i] = p.Country
+		}
+	}
+	publishers := make([]int, len(a.Slots))
+	for i, sp := range a.Slots {
+		publishers[i] = sp.Proposer
+	}
+	topo := topology.Draw(topology.Params{
+		NumNodes:        t.NumNodes,
+		Degree:          t.Degree,
+		Seed:            t.Seed,
+		Supers:          supers,
+		Countries:       countries,
+		MinLatencyMs:    t.MinLatencyMs,
+		LatencyMultiple: t.LatencyMultiple,
+		Bandwidth: topology.Bandwidth{HomeUp: t.HomeUploadMbps, HomeDown: t.HomeDownloadMbps,
+			SuperUp: t.SuperUploadMbps, SuperDown: t.SuperDownloadMbps},
+	}, topology.Groups{
+		Connected:   slices.Concat(a.SubnetSubscribers, a.ColumnSubscribers, a.SyncSubscribers),
+		Publishers:  publishers,
+		PublishInto: a.ColumnSubscribers,
+		Dense:       a.FinalitySubscribers,
+		DenseDegree: FinalityGroupDegree,
+	})
+	a.Run = *c
+	a.Peers = topo.PeerLists()
+	return a, topo, nil
 }
 
-// NewRand is the generator for one draw stream, keyed by integers only: ChaCha8 seeded with
-// the SHA-256 of the key, so every (seed, stream...) key gets its own stream.
-func NewRand(seed int64, stream ...int) *rand.Rand {
-	key := binary.LittleEndian.AppendUint64(nil, uint64(seed))
-	for _, s := range stream {
-		key = binary.LittleEndian.AppendUint64(key, uint64(s))
+func supernodes(c *config.Config) []int {
+	t := &c.Topology
+	if t.Placement == nil {
+		return topology.SupernodeIDs(t.NumNodes, t.SuperNodeFraction, t.Seed)
 	}
-	return rand.New(rand.NewChaCha8(sha256.Sum256(key)))
+	var out []int
+	for i, p := range t.Placement {
+		if p.Supernode {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+func fullCustody(c *config.Config, supers int) int {
+	return int(math.RoundToEven(c.DataColumns.FullCustodyFraction * float64(supers)))
+}
+
+// draw is the state one Generate derives from the config; every other knob is read from the
+// config where the draw uses it.
+type draw struct {
+	c      *config.Config
+	n      int
+	v      int   // Σ counts under a tiered or explicit distribution
+	supers []int // sorted
+	counts []int // validators per node; nil when uniform
+	nodeOf func(val int) int
+	// Per committee and per sync subnet; 0 without an aggregate deadline.
+	aggregators     int
+	syncAggregators int
+	// Per (subnet, round) cell: the stagger's publish buckets, or X under FC committees.
+	buckets          int
+	ptcSize          int
+	proofAggregators int
+}
+
+func newDraw(c *config.Config, supers []int) *draw {
+	d := &draw{c: c, n: c.Topology.NumNodes, v: c.Attestation.Validators, supers: supers}
+	d.nodeOf = func(val int) int { return val % d.n }
+	if !uniform(c) {
+		d.counts = d.validatorCounts()
+		bounds := make([]int, len(d.counts))
+		d.v = 0
+		for i, n := range d.counts {
+			d.v += n
+			bounds[i] = d.v
+		}
+		d.nodeOf = func(val int) int {
+			return sort.Search(len(bounds), func(i int) bool { return bounds[i] > val })
+		}
+	}
+	if c.Attestation.AggregateDueMs > 0 {
+		d.aggregators = c.Attestation.TargetAggregators
+		if c.Sync.Enabled {
+			d.syncAggregators = c.Sync.TargetAggregators
+		}
+	}
+	d.buckets = fcAttestationStaggerBuckets(c)
+	if dc := &c.DecoupledConsensus; dc.Enabled && dc.FCCommitteesPerSubnetPerSlot > 1 {
+		d.buckets = dc.FCCommitteesPerSubnetPerSlot
+	}
+	if c.EPBS.Enabled {
+		d.ptcSize = c.EPBS.PTCSize
+	}
+	if c.PQ.Enabled && c.PQ.MergeMode == config.PQMergeProofAggregators {
+		d.proofAggregators = c.PQ.ProofAggregators
+	}
+	return d
+}
+
+// assignment draws the schedule. Block proposers rotate over the sorted supernodes (all nodes
+// when there are none), or over the full-custody set when columns are on: a proposer
+// originates every column, so it must hold them all. Columns without supernodes have no
+// full-custody backbone: every node custodies custody_floor columns, and a proposer publishes
+// the others by fanout.
+func (d *draw) assignment() (*Assignment, error) {
+	c, at, dc := d.c, &d.c.Attestation, &d.c.DecoupledConsensus
+	if !dc.Enabled && at.Committees*at.CommitteeSize > d.v {
+		return nil, fmt.Errorf("C*s_c (%d) > V (%d): too many committee positions",
+			at.Committees*at.CommitteeSize, d.v)
+	}
+	if dc.Enabled && dc.AcVoteSize > d.v {
+		return nil, fmt.Errorf("ac_vote_size (%d) > V (%d)", dc.AcVoteSize, d.v)
+	}
+	a := &Assignment{SubnetSubscribers: [][]int{}, ValidatorCounts: d.counts}
+	if !dc.Enabled {
+		a.SubnetSubscribers = d.subscribers(at.Committees, 1)
+	}
+
+	proposers := d.supers
+	if len(proposers) == 0 {
+		proposers = make([]int, d.n)
+		for i := range proposers {
+			proposers[i] = i
+		}
+	}
+	if cols := &c.DataColumns; cols.Enabled && cols.NumColumns > 0 {
+		if len(d.supers) > 0 {
+			a.FullCustody = sampleFrom(rng.New(c.Seed, 4), d.supers, fullCustody(c, len(d.supers)))
+			slices.Sort(a.FullCustody)
+			proposers = a.FullCustody
+		}
+		a.NumColumns = cols.NumColumns
+		a.ColumnSubscribers = d.columnSubscribers(a.FullCustody)
+	}
+
+	if s := &c.Sync; s.Enabled && s.Subnets > 0 {
+		members := sample(rng.New(c.Seed, 6), d.n, s.Size)
+		a.SyncSubscribers = make([][]int, s.Subnets)
+		for j, node := range members {
+			a.SyncSubscribers[j%s.Subnets] = append(a.SyncSubscribers[j%s.Subnets], node)
+		}
+		for _, subs := range a.SyncSubscribers {
+			slices.Sort(subs)
+		}
+	}
+
+	if dc.Enabled {
+		a.FinalitySubscribers = d.subscribers(dc.FsSubnets, 9)
+		r := rng.New(c.Seed, 12)
+		a.FinalitySubnetOf = make([]int, d.v)
+		a.ValidatorsPerSubnet = make([]int, dc.FsSubnets)
+		for v := range a.FinalitySubnetOf {
+			a.FinalitySubnetOf[v] = r.IntN(dc.FsSubnets)
+			a.ValidatorsPerSubnet[a.FinalitySubnetOf[v]]++
+		}
+		k := dc.AcSlotsPerFinalitySlot
+		r = rng.New(c.Seed, 13)
+		a.FinalityRoundOf = make([]int, d.v)
+		a.ValidatorsPerRoundSubnet = make([][]int, k)
+		for i := range a.ValidatorsPerRoundSubnet {
+			a.ValidatorsPerRoundSubnet[i] = make([]int, dc.FsSubnets)
+		}
+		for v := range a.FinalityRoundOf {
+			a.FinalityRoundOf[v] = r.IntN(k)
+			a.ValidatorsPerRoundSubnet[a.FinalityRoundOf[v]][a.FinalitySubnetOf[v]]++
+		}
+	}
+
+	a.Params = Params{
+		N: d.n, V: d.v, C: at.Committees, Sc: at.CommitteeSize, SubnetCount: at.SubnetCount,
+		SubnetsPerNode: at.SubnetsPerNode, SubscribeFloor: at.SubscribeFloor,
+		TargetAggregators: d.aggregators, Seed: uint64(c.Seed), NumSlots: c.NumSlots,
+		ProofAggregators: d.proofAggregators, PTCSize: d.ptcSize,
+	}
+	if dc.Enabled {
+		a.Params.AcVoteSize = dc.AcVoteSize
+		a.Params.AcSlotsPerFinalitySlot = dc.AcSlotsPerFinalitySlot
+		a.Params.FsSubnets = dc.FsSubnets
+		a.Params.FinalityAttestationAggregators = dc.FinalityAttestationAggregators
+		if dc.FCCommitteesPerSubnetPerSlot > 1 {
+			a.Params.FCCommitteesPerSubnetPerSlot = dc.FCCommitteesPerSubnetPerSlot
+		}
+	}
+	a.Slots = make([]SlotPlan, c.NumSlots)
+	for s := range a.Slots {
+		a.Slots[s] = d.slotPlan(a, s, proposers[s%len(proposers)])
+	}
+	return a, nil
 }
 
 func sample(r *rand.Rand, n, k int) []int {
@@ -130,193 +273,20 @@ func choice(r *rand.Rand, weights []float64) int {
 	return len(weights) - 1
 }
 
-// Generate draws the plan. Block proposers rotate over the sorted supernodes (all nodes when
-// there are none), or over the full-custody set when columns are on: a proposer originates
-// every column, so it must hold them all. Columns without supernodes have no full-custody
-// backbone: every node custodies CustodyFloor columns, and a proposer publishes the others by
-// fanout.
-func Generate(p DrawParams, supers []int) (*Assignment, error) {
-	supers = slices.Sorted(slices.Values(supers))
-	var counts []int
-	if p.Dist != "uniform" && p.Dist != "" {
-		var err error
-		if counts, err = validatorCounts(p, supers); err != nil {
-			return nil, err
-		}
-		p.V = 0
-		for _, c := range counts {
-			p.V += c
-		}
-	}
-	nodeOf := func(val int) int { return val % p.N }
-	if counts != nil {
-		bounds := make([]int, len(counts))
-		total := 0
-		for i, c := range counts {
-			total += c
-			bounds[i] = total
-		}
-		nodeOf = func(val int) int {
-			return sort.Search(len(bounds), func(i int) bool { return bounds[i] > val })
-		}
-	}
-	if !p.Decoupled {
-		if p.C*p.Sc > p.V {
-			return nil, fmt.Errorf("C*s_c (%d) > V (%d): too many committee positions", p.C*p.Sc, p.V)
-		}
-		if p.C > p.SubnetCount {
-			return nil, fmt.Errorf("C (%d) > subnet_count (%d): no committee→subnet map", p.C, p.SubnetCount)
-		}
-	}
-	a := &Assignment{SubnetSubscribers: [][]int{}, ValidatorCounts: counts}
-	if !p.Decoupled {
-		a.SubnetSubscribers = drawSubscribers(p, p.C, 1)
-	}
-
-	proposers := supers
-	if len(proposers) == 0 {
-		proposers = make([]int, p.N)
-		for i := range proposers {
-			proposers[i] = i
-		}
-	}
-	if p.NumColumns > 0 && len(supers) > 0 {
-		f := int(math.RoundToEven(p.FullCustodyFraction * float64(len(supers))))
-		if f < p.ColumnBackboneFloor {
-			return nil, fmt.Errorf("full-custody F=%d < column_backbone_floor (%d): "+
-				"raise full_custody_fraction or super_node_fraction", f, p.ColumnBackboneFloor)
-		}
-		a.FullCustody = sampleFrom(NewRand(p.Seed, 4), supers, f)
-		slices.Sort(a.FullCustody)
-		proposers = a.FullCustody
-	}
-	if p.NumColumns > 0 {
-		a.NumColumns = p.NumColumns
-		a.ColumnSubscribers = columnSubscribers(p, a.FullCustody)
-	}
-
-	if p.SyncSubnets > 0 {
-		if p.SyncSize > p.N {
-			return nil, fmt.Errorf("sync_size (%d) > N (%d)", p.SyncSize, p.N)
-		}
-		if p.SyncSubnets > p.SyncSize {
-			return nil, fmt.Errorf("sync_subnets (%d) > sync_size (%d)", p.SyncSubnets, p.SyncSize)
-		}
-		members := sample(NewRand(p.Seed, 6), p.N, p.SyncSize)
-		a.SyncSubscribers = make([][]int, p.SyncSubnets)
-		for j, node := range members {
-			a.SyncSubscribers[j%p.SyncSubnets] = append(a.SyncSubscribers[j%p.SyncSubnets], node)
-		}
-		for _, s := range a.SyncSubscribers {
-			slices.Sort(s)
-		}
-	}
-
-	if p.FCAttestationStaggerBuckets > 0 && !p.Decoupled {
-		return nil, errors.New("fc_attestation_stagger_buckets requires decoupled")
-	}
-	if p.FCCommitteesPerSubnetPerSlot < 1 {
-		return nil, errors.New("fc_committees_per_subnet_per_slot must be >= 1")
-	}
-	if p.FCCommitteesPerSubnetPerSlot > 1 {
-		if !p.Decoupled {
-			return nil, errors.New("fc_committees_per_subnet_per_slot > 1 requires decoupled")
-		}
-		if p.FCAttestationStaggerBuckets > 0 {
-			return nil, errors.New("fc_committees_per_subnet_per_slot > 1 excludes the stagger")
-		}
-	}
-	if p.ProofAggregators > 0 && !p.Decoupled && p.C == 0 {
-		return nil, errors.New("proof_aggregators requires committees or decoupled")
-	}
-	if p.ProofAggregators > p.N {
-		return nil, fmt.Errorf("proof_aggregators (%d) > N (%d)", p.ProofAggregators, p.N)
-	}
-	if p.Decoupled {
-		if p.NumColumns <= 0 {
-			return nil, errors.New("decoupled consensus needs data columns (num_columns > 0) — " +
-				"they gate the AC vote")
-		}
-		if p.AcVoteSize > p.V {
-			return nil, fmt.Errorf("ac_vote_size (%d) > V (%d)", p.AcVoteSize, p.V)
-		}
-		if p.FsSubnets > p.N {
-			return nil, fmt.Errorf("fs_subnets (%d) > N (%d)", p.FsSubnets, p.N)
-		}
-		a.FinalitySubscribers = drawSubscribers(p, p.FsSubnets, 9)
-		r := NewRand(p.Seed, 12)
-		a.FinalitySubnetOf = make([]int, p.V)
-		a.ValidatorsPerSubnet = make([]int, p.FsSubnets)
-		for v := range a.FinalitySubnetOf {
-			a.FinalitySubnetOf[v] = r.IntN(p.FsSubnets)
-			a.ValidatorsPerSubnet[a.FinalitySubnetOf[v]]++
-		}
-		k := p.AcSlotsPerFinalitySlot
-		if k < 1 {
-			return nil, errors.New("decoupled needs ac_slots_per_finality_slot >= 1")
-		}
-		r = NewRand(p.Seed, 13)
-		a.FinalityRoundOf = make([]int, p.V)
-		a.ValidatorsPerRoundSubnet = make([][]int, k)
-		for i := range a.ValidatorsPerRoundSubnet {
-			a.ValidatorsPerRoundSubnet[i] = make([]int, p.FsSubnets)
-		}
-		for v := range a.FinalityRoundOf {
-			a.FinalityRoundOf[v] = r.IntN(k)
-			a.ValidatorsPerRoundSubnet[a.FinalityRoundOf[v]][a.FinalitySubnetOf[v]]++
-		}
-	}
-
-	a.Params = Params{
-		N: p.N, V: p.V, C: p.C, Sc: p.Sc, SubnetCount: p.SubnetCount,
-		SubnetsPerNode: p.SubnetsPerNode, SubscribeFloor: p.SubscribeFloor,
-		TargetAggregators: p.TargetAggregators, Seed: uint64(p.Seed), NumSlots: p.NumSlots,
-		PTCSize: p.PTCSize,
-	}
-	if p.Decoupled {
-		a.Params.AcVoteSize = p.AcVoteSize
-		a.Params.AcSlotsPerFinalitySlot = p.AcSlotsPerFinalitySlot
-		a.Params.FsSubnets = p.FsSubnets
-		a.Params.FinalityAttestationAggregators = p.FinalityAttestationAggregators
-		if p.FCCommitteesPerSubnetPerSlot > 1 {
-			a.Params.FCCommitteesPerSubnetPerSlot = p.FCCommitteesPerSubnetPerSlot
-		}
-	}
-	a.Params.ProofAggregators = p.ProofAggregators
-	a.Slots = make([]SlotPlan, p.NumSlots)
-	for s := range a.Slots {
-		a.Slots[s] = slotPlan(p, a, s, proposers[s%len(proposers)], nodeOf)
-	}
-	return a, nil
-}
-
 // superSigma is the supernode tier's log-normal shape; μ is solved for the mean.
 const superSigma = 1.0
 
-func validatorCounts(p DrawParams, supers []int) ([]int, error) {
-	switch p.Dist {
-	case "explicit":
-		if len(p.ExplicitCounts) != p.N {
-			return nil, errors.New("explicit dist needs explicit_counts of length N")
-		}
-		return slices.Clone(p.ExplicitCounts), nil
-	case "tiered":
-	default:
-		return nil, fmt.Errorf("unknown dist %q", p.Dist)
+func (d *draw) validatorCounts() []int {
+	vd := &d.c.ValidatorDistribution
+	if vd.Type == "explicit" {
+		return slices.Clone(vd.Counts)
 	}
-	if len(supers) == 0 {
-		return nil, errors.New("tiered dist needs supernodes (super_node_fraction > 0)")
-	}
-	lo, hi := float64(p.SuperMin), float64(p.SuperMax)
-	if !(lo <= p.SuperMean && p.SuperMean <= hi) {
-		return nil, fmt.Errorf("super_mean (%v) must lie in [super_min, super_max] [%d, %d]",
-			p.SuperMean, p.SuperMin, p.SuperMax)
-	}
-	r := NewRand(p.DistSeed, 11)
-	mu := lognormMu(lo, hi, p.SuperMean, superSigma)
-	counts := make([]int, p.N)
+	lo, hi := float64(vd.Super.Min), float64(vd.Super.Max)
+	r := rng.New(vd.Seed, 11)
+	mu := lognormMu(lo, hi, vd.Super.Mean, superSigma)
+	counts := make([]int, d.n)
 	for node := range counts {
-		if slices.Contains(supers, node) {
+		if slices.Contains(d.supers, node) {
 			for {
 				x := math.Exp(mu + superSigma*r.NormFloat64())
 				if lo <= x && x <= hi {
@@ -325,10 +295,10 @@ func validatorCounts(p DrawParams, supers []int) ([]int, error) {
 				}
 			}
 		} else {
-			counts[node] = choice(r, p.RegularWeights) + 1
+			counts[node] = choice(r, vd.Regular.Weights) + 1
 		}
 	}
-	return counts, nil
+	return counts
 }
 
 // lognormMu is the μ for which log-normal(μ, σ) truncated to [lo, hi] has the given mean.
@@ -358,47 +328,49 @@ func lognormMu(lo, hi, mean, sigma float64) float64 {
 	return (loMu + hiMu) / 2
 }
 
-// drawSubscribers is a stable subscribe set over count subnets: every node subscribes
-// min(SubnetsPerNode, count) random subnets, then each subnet below the floor is topped up,
-// so it has ≥ min(SubscribeFloor, N) subscribers (its mesh core).
-func drawSubscribers(p DrawParams, count, stream int) [][]int {
-	r := NewRand(p.Seed, stream)
+// subscribers is a stable subscribe set over count subnets: every node subscribes
+// min(subnets_per_node, count) random subnets, then each subnet below the floor is topped up,
+// so it has ≥ min(subscribe_floor, N) subscribers (its mesh core).
+func (d *draw) subscribers(count, stream int) [][]int {
+	at := &d.c.Attestation
+	r := rng.New(d.c.Seed, stream)
 	subs := make([]map[int]bool, count)
 	for i := range subs {
 		subs[i] = map[int]bool{}
 	}
-	spn := min(p.SubnetsPerNode, count)
-	for node := range p.N {
+	spn := min(at.SubnetsPerNode, count)
+	for node := range d.n {
 		for _, s := range sample(r, count, spn) {
 			subs[s][node] = true
 		}
 	}
-	topUp(r, subs, min(p.SubscribeFloor, p.N), p.N)
+	topUp(r, subs, min(at.SubscribeFloor, d.n), d.n)
 	return sortedSets(subs)
 }
 
 // columnSubscribers: column i's custodians are the full-custody backbone plus the ordinary
 // nodes that drew i.
-func columnSubscribers(p DrawParams, fullCustody []int) [][]int {
-	r := NewRand(p.Seed, 5)
-	cols := make([]map[int]bool, p.NumColumns)
+func (d *draw) columnSubscribers(fullCustody []int) [][]int {
+	dc := &d.c.DataColumns
+	r := rng.New(d.c.Seed, 5)
+	cols := make([]map[int]bool, dc.NumColumns)
 	for i := range cols {
 		cols[i] = map[int]bool{}
 		for _, node := range fullCustody {
 			cols[i][node] = true
 		}
 	}
-	custody := min(p.CustodyFloor, p.NumColumns)
-	for node := range p.N {
+	custody := min(dc.CustodyFloor, dc.NumColumns)
+	for node := range d.n {
 		if slices.Contains(fullCustody, node) {
 			continue
 		}
-		for _, c := range sample(r, p.NumColumns, custody) {
-			cols[c][node] = true
+		for _, col := range sample(r, dc.NumColumns, custody) {
+			cols[col][node] = true
 		}
 	}
-	if floor := min(p.PerSubnetFloor, p.N); floor > 0 {
-		topUp(r, cols, floor, p.N)
+	if floor := min(dc.PerSubnetFloor, d.n); floor > 0 {
+		topUp(r, cols, floor, d.n)
 	}
 	return sortedSets(cols)
 }
@@ -433,7 +405,8 @@ func sortedSets(sets []map[int]bool) [][]int {
 	return out
 }
 
-func slotPlan(p DrawParams, a *Assignment, slot, proposer int, nodeOf func(int) int) SlotPlan {
+func (d *draw) slotPlan(a *Assignment, slot, proposer int) SlotPlan {
+	c, at, dc := d.c, &d.c.Attestation, &d.c.DecoupledConsensus
 	sp := SlotPlan{
 		Slot: slot, Proposer: proposer,
 		Committees: [][]AttesterRef{}, SubnetOf: []int{}, Aggregators: [][]int{},
@@ -441,60 +414,60 @@ func slotPlan(p DrawParams, a *Assignment, slot, proposer int, nodeOf func(int) 
 	refs := func(vals []int, subnet func(pos int) int) []AttesterRef {
 		out := make([]AttesterRef, len(vals))
 		for pos, v := range vals {
-			out[pos] = AttesterRef{Node: nodeOf(v), Val: v, Subnet: subnet(pos), Position: pos}
+			out[pos] = AttesterRef{Node: d.nodeOf(v), Val: v, Subnet: subnet(pos), Position: pos}
 		}
 		return out
 	}
 	global := func(int) int { return 0 }
-	if !p.Decoupled {
-		vals := sample(NewRand(p.Seed, 2, slot), p.V, p.C*p.Sc)
-		aggRng := NewRand(p.Seed, 3, slot)
-		for ci := range p.C {
-			seats := refs(vals[ci*p.Sc:(ci+1)*p.Sc], func(int) int { return ci })
+	if !dc.Enabled {
+		sc := at.CommitteeSize
+		vals := sample(rng.New(c.Seed, 2, slot), d.v, at.Committees*sc)
+		aggRng := rng.New(c.Seed, 3, slot)
+		for ci := range at.Committees {
+			seats := refs(vals[ci*sc:(ci+1)*sc], func(int) int { return ci })
 			sp.Committees = append(sp.Committees, seats)
 			sp.SubnetOf = append(sp.SubnetOf, ci)
 			subs := a.SubnetSubscribers[ci]
-			aggs := sampleFrom(aggRng, subs, min(p.TargetAggregators, len(subs)))
+			aggs := []int{}
+			if at.Enabled {
+				aggs = sampleFrom(aggRng, subs, min(d.aggregators, len(subs)))
+			}
 			slices.Sort(aggs)
 			sp.Aggregators = append(sp.Aggregators, aggs)
 		}
 	}
-	if a.SyncSubscribers != nil && p.SyncTargetAggregators > 0 {
-		r := NewRand(p.Seed, 7, slot)
+	if a.SyncSubscribers != nil && d.syncAggregators > 0 {
+		r := rng.New(c.Seed, 7, slot)
 		sp.SyncAggregators = make([][]int, len(a.SyncSubscribers))
 		for i, subs := range a.SyncSubscribers {
-			sp.SyncAggregators[i] = sampleFrom(r, subs, min(p.SyncTargetAggregators, len(subs)))
+			sp.SyncAggregators[i] = sampleFrom(r, subs, min(d.syncAggregators, len(subs)))
 			slices.Sort(sp.SyncAggregators[i])
 		}
 	}
-	if p.Decoupled {
-		sp.ACVoters = refs(sample(NewRand(p.Seed, 8, slot), p.V, p.AcVoteSize), global)
-		aggRng := NewRand(p.Seed, 10, slot)
-		committees := p.FCCommitteesPerSubnetPerSlot * p.FsSubnets
+	if dc.Enabled {
+		sp.ACVoters = refs(sample(rng.New(c.Seed, 8, slot), d.v, dc.AcVoteSize), global)
+		aggRng := rng.New(c.Seed, 10, slot)
+		committees := dc.FCCommitteesPerSubnetPerSlot * dc.FsSubnets
 		sp.FinalityAggregators = make([][]AttesterRef, committees)
-		for c := range committees {
-			vals := sample(aggRng, p.V, min(p.FinalityAttestationAggregators, p.V))
-			sp.FinalityAggregators[c] = refs(vals, func(int) int { return c % p.FsSubnets })
+		for com := range committees {
+			vals := sample(aggRng, d.v, min(dc.FinalityAttestationAggregators, d.v))
+			sp.FinalityAggregators[com] = refs(vals, func(int) int { return com % dc.FsSubnets })
 		}
 	}
-	buckets := p.FCAttestationStaggerBuckets
-	if p.FCCommitteesPerSubnetPerSlot > 1 {
-		buckets = p.FCCommitteesPerSubnetPerSlot
-	}
-	if buckets > 0 && a.ValidatorsPerRoundSubnet != nil {
-		cells := a.ValidatorsPerRoundSubnet[slot%p.AcSlotsPerFinalitySlot]
+	if d.buckets > 0 && a.ValidatorsPerRoundSubnet != nil {
+		cells := a.ValidatorsPerRoundSubnet[slot%dc.AcSlotsPerFinalitySlot]
 		sp.FinalityAttestationBuckets = make([][]int, len(cells))
 		for subnet, size := range cells {
-			r := NewRand(p.Seed, 15, slot, subnet)
-			sp.FinalityAttestationBuckets[subnet] = dealBuckets(r, size, buckets)
+			r := rng.New(c.Seed, 15, slot, subnet)
+			sp.FinalityAttestationBuckets[subnet] = dealBuckets(r, size, d.buckets)
 		}
 	}
-	if p.ProofAggregators > 0 {
-		sp.ProofAggregators = sample(NewRand(p.Seed, 16, slot), p.N, p.ProofAggregators)
+	if d.proofAggregators > 0 {
+		sp.ProofAggregators = sample(rng.New(c.Seed, 16, slot), d.n, d.proofAggregators)
 		slices.Sort(sp.ProofAggregators)
 	}
-	if p.PTCSize > 0 {
-		sp.PTCVoters = refs(sample(NewRand(p.Seed, 14, slot), p.V, min(p.PTCSize, p.V)), global)
+	if d.ptcSize > 0 {
+		sp.PTCVoters = refs(sample(rng.New(c.Seed, 14, slot), d.v, min(d.ptcSize, d.v)), global)
 	}
 	return sp
 }

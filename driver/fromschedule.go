@@ -6,7 +6,7 @@
 //
 // RunNode is the single node lifecycle both backends execute: the Shadow binary calls it
 // once per process, the in-process fleet once per goroutine, over the same schedule.json.
-// Everything it needs — the plan, the scenario knobs (Assignment.Run) and the peer graph
+// Everything it needs — the plan, the config (Assignment.Run) and the peer graph
 // (Assignment.Peers) — comes from that one file, so the two backends cannot drift.
 package driver
 
@@ -21,6 +21,7 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/host"
 
+	"github.com/ethp2p/slot-sim/config"
 	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/node"
 	"github.com/ethp2p/slot-sim/schedule"
@@ -134,15 +135,15 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		}
 		var mode MergeMode
 		switch q.MergeMode {
-		case "proof_aggregators":
+		case config.PQMergeProofAggregators:
 			mode = MergeProofAggregators
 			if a.Params.ProofAggregators > 0 && q.MergeFanIn < 1 {
 				return nil, nil, errors.New("the plan draws proof aggregators but merge_fan_in < 1")
 			}
-			if err := checkMergeBeforeBlock(run); err != nil {
+			if err := checkMergeBeforeBlock(&run); err != nil {
 				return nil, nil, err
 			}
-		case "proposer":
+		case config.PQMergeProposer:
 			mode = MergeProposer
 			if a.Params.ProofAggregators > 0 {
 				return nil, nil, errors.New("pq.merge_mode is proposer but the plan draws proof " +
@@ -152,8 +153,8 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 				return nil, nil, errors.New("pq.merge_mode is proposer but merge_fan_in < 1")
 			}
 		default:
-			return nil, nil, fmt.Errorf("pq.merge_mode %q, want proof_aggregators or proposer",
-				q.MergeMode)
+			return nil, nil, fmt.Errorf("pq.merge_mode %q, want %s or %s", q.MergeMode,
+				config.PQMergeProofAggregators, config.PQMergeProposer)
 		}
 		s := validator.PQSizes(q.SignatureSize, q.ProofSize)
 		sizes = &s
@@ -162,10 +163,10 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 			MergeDue: ms(q.MergeDueMs), InclusionDelay: q.InclusionDelaySlots}
 	}
 
-	att, cols := run.Attestation, run.DataColumns
+	att, cols, verify := run.Attestation, run.DataColumns, ms(run.VerifyDelayMs)
 	nd := &node.Node{
 		Num: nodeNum, Host: h, Network: network,
-		VerifyDelay:              func() time.Duration { return ms(run.VerifyDelayMs) },
+		VerifyDelay:              func() time.Duration { return verify },
 		AttestationVerifyDelay:   func() time.Duration { return ms(att.VerifyDelayMs) },
 		AttestationPerItem:       fms(att.PerItemMs),
 		AttestationBatchWindow:   ms(att.BatchWindowMs),
@@ -213,7 +214,7 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 // checkMergeBeforeBlock rejects a proof-aggregator merge that ends, at the latest (the MergeDue
 // merge of MergeFanIn inputs), at or after the block of slot n + inclusion_delay_slots: that
 // block could never include it.
-func checkMergeBeforeBlock(run schedule.Run) error {
+func checkMergeBeforeBlock(run *config.Config) error {
 	q := run.PQ
 	end := ms(q.MergeDueMs) + time.Duration(q.MergeFanIn)*fms(q.MergeMsPerProof)
 	block := time.Duration(q.InclusionDelaySlots)*seconds(run.SlotDurationSeconds) +
@@ -255,25 +256,27 @@ func RunNode(ctx context.Context, be Backend, tracer metrics.Tracer,
 	}
 	// The node keeps its own view, knobs and peers. The schedule of the other nodes is
 	// garbage from here: a Shadow process must not hold it for the whole run.
-	run, peers, numSlots := a.Run, a.PeersOf(nodeNum), a.Params.NumSlots
+	dial, join := seconds(a.Run.DialStaggerSeconds), seconds(a.Run.MeshJoinStaggerSeconds)
+	startup, drain := seconds(a.Run.StartupSeconds), seconds(a.Run.DrainSeconds)
+	peers, numSlots := a.PeersOf(nodeNum), a.Params.NumSlots
 	a = nil
 	if err := nd.Start(ctx); err != nil {
 		return fmt.Errorf("start node %d: %w", nodeNum, err)
 	}
 	// Stagger the dial and the join so a large fleet doesn't connect then GRAFT in
 	// lockstep; the startup window then lets every node settle and mesh before slot 0.
-	sleepUpTo(seconds(run.DialStaggerSeconds))
+	sleepUpTo(dial)
 	nd.ConnectToPeers(peers)
-	sleepUpTo(seconds(run.MeshJoinStaggerSeconds))
+	sleepUpTo(join)
 	if err := nd.JoinTopics(ctx); err != nil {
 		return fmt.Errorf("join topics on node %d: %w", nodeNum, err)
 	}
 	runner.Prepare() // subscribe this node's own subnets, before the settle
 
-	runStart := programStart.Add(seconds(run.StartupSeconds))
+	runStart := programStart.Add(startup)
 	time.Sleep(time.Until(runStart))
 	runner.Run(ctx, runStart, numSlots)
-	time.Sleep(seconds(run.DrainSeconds)) // capture the last block's dissemination tail
+	time.Sleep(drain) // capture the last block's dissemination tail
 	nd.Close()
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 	"weak"
 
+	"github.com/ethp2p/slot-sim/config"
 	"github.com/ethp2p/slot-sim/driver"
 	"github.com/ethp2p/slot-sim/metrics"
 	"github.com/ethp2p/slot-sim/netsim"
@@ -31,21 +32,21 @@ func buildNode0(t *testing.T, a *schedule.Assignment) (*node.Node, error) {
 }
 
 // staggerRun is a valid stagger section: 75% of 12s − 2s tail ⇒ buckets 0..6 at 1s steps.
-func staggerRun() schedule.DecoupledConsensusConfig {
-	return schedule.DecoupledConsensusConfig{Enabled: true, RoundAggregationFraction: 75,
+func staggerRun() config.DecoupledConsensus {
+	return config.DecoupledConsensus{Enabled: true, RoundAggregationFraction: 75,
 		FCAttestationStagger: true, FCAttestationStaggerTailMs: 2000,
 		FCAttestationStaggerStepMs: 1000}
 }
 
-func pqRun() schedule.PQConfig {
-	return schedule.PQConfig{Enabled: true, SignatureSize: 2404, ProofSize: 300_000,
-		MergeMode: "proof_aggregators", InclusionDelaySlots: 2, XMSSVerifyMs: 0.5,
+func pqRun() config.PQ {
+	return config.PQ{Enabled: true, SignatureSize: 2404, ProofSize: 300_000,
+		MergeMode: config.PQMergeProofAggregators, InclusionDelaySlots: 2, XMSSVerifyMs: 0.5,
 		AggregateVerifyMs: 6, MergedVerifyMs: 9}
 }
 
 // committeesPlan makes decoupledPlan an FC-committees plan: X = 2 over its one subnet.
 func committeesPlan(a *schedule.Assignment) {
-	a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
+	a.Run.DecoupledConsensus = config.DecoupledConsensus{Enabled: true,
 		RoundAggregationFraction: 75, FCCommitteesPerSubnetPerSlot: 2}
 	a.Params.FCCommitteesPerSubnetPerSlot = 2
 	a.Slots[0].FinalityAttestationBuckets = [][]int{{0, 1}}
@@ -78,7 +79,7 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 			a.Run.StartupSeconds = a.Run.MeshJoinStaggerSeconds
 		}},
 		{"decoupled without a plan", "no finality chain", func(a *schedule.Assignment) {
-			a.Run.DecoupledConsensus = schedule.DecoupledConsensusConfig{Enabled: true,
+			a.Run.DecoupledConsensus = config.DecoupledConsensus{Enabled: true,
 				FCAttestationOffsetMs: 100, RoundAggregationFraction: 50}
 			a.FinalitySubscribers, a.FinalitySubnetOf = nil, nil
 		}},
@@ -155,12 +156,12 @@ func TestNewNodeFromScheduleRejects(t *testing.T) {
 				a.Params.ProofAggregators = 1
 				a.Run.PQ = pqRun()
 				a.Run.PQ.MergeMode, a.Run.PQ.MergeFanIn, a.Run.PQ.InclusionDelaySlots =
-					"proposer", 16, 2
+					config.PQMergeProposer, 16, 2
 			}},
 		{"proposer merge without a delay", "inclusion_delay_slots", func(a *schedule.Assignment) {
 			committeesPlan(a)
 			a.Run.PQ = pqRun()
-			a.Run.PQ.MergeMode, a.Run.PQ.MergeFanIn = "proposer", 16
+			a.Run.PQ.MergeMode, a.Run.PQ.MergeFanIn = config.PQMergeProposer, 16
 			a.Run.PQ.InclusionDelaySlots = 0
 		}},
 		{"aggregator merge without a delay", "inclusion_delay_slots",

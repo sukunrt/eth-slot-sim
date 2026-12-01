@@ -1,4 +1,4 @@
-# Small local Shadow smoke run: 25 nodes, 5 slots (proposers node 0..4).
+# Small local Shadow smoke run: 25 nodes, 5 slots (proposers rotate over the supernodes).
 # Proves block dissemination — every non-proposer receives each block.
 topology:
   num_nodes: 25

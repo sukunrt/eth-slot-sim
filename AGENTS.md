@@ -23,20 +23,20 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   proto + `validator.Make*` + one registry entry (+ a Python analyzer). Verification is
   modeled as sleep: fixed per-hop (block), width-P semaphore (columns), batched
   single-server queues (floods).
-- `config/` — the run config: YAML decoded strictly (unknown keys fail), all defaults and
-  cross-checks in one file. `Resolved()` is schedule.json's `run` section.
-- `schedule/` — `schedule.json`: `generate.go` draws it (the topology seam: validators →
-  nodes → committees/subnets/custody/sync/finality membership, drawn once; every draw stream,
-  topology's too, is a ChaCha8 `NewRand(seed, stream...)`), the rest is the
-  nodes' reader and per-node accessors. The file also carries `run` (the resolved config;
-  `schedule.Run` mirrors the knobs the nodes read, with the same names — no per-field
-  defaults) and `peers` (each node's long-lived neighbours), so it is the ONLY input either
-  backend needs.
-- `topology/` — `topology.json`: countries (embedded `data/`), bandwidths, the peer graph
-  (`Random` for block-only, `Subnet` for scheduled runs, `Place` for a fixed placement),
-  latency with `latency_multiple` baked in.
-- `plan/` — config → draw + topology + peer graph; writes `schedule.json`, `topology.json`
-  and `config.yaml` into the run dir.
+- `rng/` — `rng.New(seed, stream...)`: the ChaCha8 generator of every seeded draw.
+- `config/` — the run config, and nothing else: structs, defaults, strict YAML decode
+  (unknown keys fail). Every block is a value; an absent block is its defaults with
+  `enabled: false`. No cross-checks, no draws, no imports from this repo.
+- `topology/` — `topology.json`: countries (embedded `data/`), bandwidths, latency with
+  `latency_multiple` baked in, and the peer graph. `Draw(Params, Groups)` takes plain node
+  groups (connected, publish-into, dense); it does not know the schedule. Imports `rng` only.
+- `schedule/` — the planner and `schedule.json`. `Validate(c)` holds every config
+  cross-check. `Generate(c)` draws the schedule (validators → nodes →
+  committees/subnets/custody/sync/finality membership, drawn once, always: there is no
+  block-only schedule) and the topology from the config, the draw reading the config
+  directly. The file carries `run` (the `config.Config` itself) and `peers` (each node's
+  long-lived neighbours), so it is the ONLY input either backend needs. The rest is the
+  nodes' reader and per-node accessors (`View`).
 - `shadow/` — `shadow.yaml` and its inline GML network, plus a GML parser (`ParseGML`,
   `ParseGMLGraph`): the round-trip test reads the graph in `shadow.yaml` back and checks it
   equals the topology.
@@ -45,9 +45,9 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   receive sides), in-memory `Recorder` for tests, `SlogTracer` for Shadow runs, CSV dump.
 - `driver/` — orchestration: slot clock, `NodeRunner` per node (block→vote coupling, DA
   gate, deadlines, finality timers). **`driver/fromschedule.go` is the one config seam**:
-  `NewNodeFromSchedule` turns `schedule.Run` into node + runner knobs (cross-checks are
-  errors there), and `RunNode` is the whole node lifecycle — build, dial, join, settle, run,
-  drain — which BOTH backends call, so they cannot drift.
+  `NewNodeFromSchedule` turns the schedule's `run` (a `config.Config`) into node + runner
+  knobs (cross-checks are errors there), and `RunNode` is the whole node lifecycle — build,
+  dial, join, settle, run, drain — which BOTH backends call, so they cannot drift.
 - `netsim/` — in-process fabric (latency-shaped in-memory links) implementing
   `driver.Backend`.
 - `cmd/slot-sim-node/` — the one-process-per-node binary for Shadow runs; two flags only
@@ -62,8 +62,8 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   `testing/synctest`.
 
 Configs live in `configs/*.yaml`. A knob has one name everywhere: snake_case in the config
-and JSON, CamelCase in Go. Adding a knob = `config` field + default + its `schedule.Run`
-mirror + its use in `fromschedule.go`.
+and JSON, CamelCase in Go. Adding a knob = `config` field + default + its use (`schedule` for a
+draw or a cross-check, `fromschedule.go` for the nodes).
 
 ## Python side (analysis only)
 
@@ -75,7 +75,7 @@ mirror + its use in `fromschedule.go`.
   DEFAULT: `check_arrivals.py <run>` converts the run's slog logs to parquet event tables
   on first use, then analyzes them in SQL (`--raw` re-parses the slog text instead).
   check_arrivals stays the stdlib-only REFERENCE implementation;
-  the two paths are pinned to identical reports by `tests/test_duck_report.py` — extend
+  the two paths are pinned to identical reports by `analysis/tests/test_duck_report.py` — extend
   both together.
 - `analysis/compare.py <run>` — `simctl compare`'s Shadow-vs-simnet table and
   `compare.json`.
@@ -86,7 +86,7 @@ mirror + its use in `fromschedule.go`.
   home + median supernode by default), stacked by topic and by kind. Reads
   `parquet/bandwidth.parquet`, which `to_parquet.py` writes only when the run set
   `gossipsub_bandwidth_log`.
-- `tests/` — pytest suite for the Python side.
+- `analysis/tests/` — pytest suite for the Python side.
 
 ## Two backends, one plan
 
@@ -117,7 +117,7 @@ go generate ./pb     # after editing .proto files
 - jj (Jujutsu) for VCS; atomic commits, linear history.
 - 100-char lines; `go vet` + modernize clean (generated `pb/*.pb.go` exempt).
 - Comment style is deliberately dense: invariants and "why", at the declaration site.
-- Feature phases are opt-in and layered: block-only → +columns → +attestations/aggregates →
+- Feature phases are opt-in and layered: blocks alone → +columns → +attestations/aggregates →
   +sync → decoupled (which replaces attestation emit). Mutual exclusion is enforced in
   `driver.NewNodeFromSchedule`, once, for both backends. ePBS is a send-path mode, not a
   phase: ON by default, it splits the block into consensus block + execution payload

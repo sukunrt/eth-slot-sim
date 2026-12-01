@@ -2,8 +2,11 @@ package schedule
 
 import (
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/ethp2p/slot-sim/config"
 )
 
 // The contract test: a schedule.json that the planner produced unmarshals into the Go
@@ -713,38 +716,49 @@ func TestDecoupledMembership(t *testing.T) {
 	}
 }
 
-// The run-section contract: a schedule.json the planner produced unmarshals into Run with
-// every field carrying its non-default value. A renamed or dropped key leaves a field zero and
-// fails here. plan.TestRunFixtureIsCurrent asserts the fixture is current.
+// The run-section contract: the run section of a generated schedule.json unmarshals into
+// config.Config with every field as the fixture YAML sets it (or its default). A renamed or
+// dropped key leaves a field zero and fails here. TestRunFixtureIsCurrent asserts the fixture
+// is current.
 func TestLoadRunFixtureContract(t *testing.T) {
 	a, err := Load(filepath.Join("testdata", "run_schedule.json"))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	want := Run{
-		SlotDurationSeconds: 10, BlockSize: 65536, VerifyDelayMs: 12, OffsetMs: 100, JitterMs: 1500,
-		StartupSeconds: 45, DialStaggerSeconds: 2, MeshJoinStaggerSeconds: 20, DrainSeconds: 25,
-		RPCLogNode: -1, GossipsubBandwidthLog: true,
-		Gossipsub: GossipsubConfig{D: 7, DLow: 5, DHigh: 11},
-		Attestation: AttestationConfig{
-			Enabled: false, AttestationDueMs: 3500, AggregateDueMs: 7500, PrepMs: 25,
+	want := config.Config{
+		NumSlots: 4, SlotDurationSeconds: 10, BlockSize: 65536, VerifyDelayMs: 12,
+		OffsetMs: 100, JitterMs: 1500, StartupSeconds: 45, DialStaggerSeconds: 2,
+		MeshJoinStaggerSeconds: 20, DrainSeconds: 25, StopTimeMinutes: 5, LogLevel: "info",
+		Seed: 5, RPCLogNode: -1, GossipsubBandwidthLog: true,
+		Topology: config.Topology{NumNodes: 12, Degree: 5, Seed: 3, SuperNodeFraction: 0.5,
+			LatencyMultiple: 2, MinLatencyMs: 1, HomeUploadMbps: 25, HomeDownloadMbps: 50,
+			SuperUploadMbps: 1024, SuperDownloadMbps: 1024},
+		Gossipsub: config.Gossipsub{D: 7, DLow: 5, DHigh: 11},
+		Attestation: config.Attestation{
+			Enabled: false, Validators: 24, Committees: 1, CommitteeSize: 2, SubnetCount: 64,
+			SubnetsPerNode: 2, SubscribeFloor: 2, AttestationDueMs: 3500, PrepMs: 25,
 			VerifyDelayMs: 11, PerItemMs: 0.02, BatchWindowMs: 9, BatchMaxItems: 250,
+			TargetAggregators: 16, AggregateDueMs: 7500,
 		},
-		DataColumns: DataColumnsConfig{Blobs: 7, VerifyServiceMs: 5,
+		DataColumns: config.DataColumns{Enabled: true, NumColumns: 4, Blobs: 7, CustodyFloor: 2,
+			FullCustodyFraction: 0.5, ColumnBackboneFloor: 3, VerifyServiceMs: 5,
 			VerifyParallelismSuper: 12, VerifyParallelismRegular: 3},
-		Sync: SyncConfig{Enabled: true},
-		DecoupledConsensus: DecoupledConsensusConfig{Enabled: true, FCAttestationOffsetMs: 1500,
-			RoundAggregationFraction: 70,
-			FCAttestationStagger:     true, FCAttestationStaggerTailMs: 1500,
+		// pq zeroes the unset sync aggregation.
+		Sync: config.Sync{Enabled: true, Size: 6, Subnets: 2},
+		DecoupledConsensus: config.DecoupledConsensus{Enabled: true, AcVoteSize: 6,
+			AcSlotsPerFinalitySlot: 2, FsSubnets: 3, FinalityAttestationAggregators: 2,
+			FCAttestationOffsetMs: 1500, RoundAggregationFraction: 70,
+			FCAttestationStagger: true, FCAttestationStaggerTailMs: 1500,
 			FCAttestationStaggerStepMs: 500, FCCommitteesPerSubnetPerSlot: 1},
-		EPBS: EPBSConfig{Enabled: true, ConsensusBlockSize: 3072, PayloadOffsetMs: 400,
-			PayloadJitterMs: 600, PTCDueMs: 8500},
-		PQ: PQConfig{Enabled: true, SignatureSize: 2000, ProofSize: 250000,
-			MergeMode: "proof_aggregators", InclusionDelaySlots: 2, MergeFanIn: 8,
-			MergeDueMs: 9500, ProveMsPerSignature: 0.7, MergeMsPerProof: 80, XMSSVerifyMs: 0.02,
-			AggregateVerifyMs: 5, MergedVerifyMs: 8},
+		EPBS: config.EPBS{Enabled: true, ConsensusBlockSize: 3072, PayloadOffsetMs: 400,
+			PayloadJitterMs: 600, PTCSize: 5, PTCDueMs: 8500},
+		PQ: config.PQ{Enabled: true, SignatureSize: 2000, ProofSize: 250000,
+			MergeMode: config.PQMergeProofAggregators, ProofAggregators: 3,
+			InclusionDelaySlots: 2, MergeFanIn: 8, MergeDueMs: 9500, ProveMsPerSignature: 0.7,
+			MergeMsPerProof: 80, XMSSVerifyMs: 0.02, AggregateVerifyMs: 5, MergedVerifyMs: 8},
+		ValidatorDistribution: config.DefaultValidatorDistribution(),
 	}
-	if a.Run != want {
+	if !reflect.DeepEqual(a.Run, want) {
 		t.Fatalf("run = %+v, want %+v", a.Run, want)
 	}
 

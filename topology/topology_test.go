@@ -7,26 +7,44 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ethp2p/slot-sim/schedule"
+	"github.com/ethp2p/slot-sim/rng"
 )
 
-// drawParams has the Python planner's Params(n, v, c, sc) defaults: DrawParams has none.
-func drawParams(n, v, c, sc int) schedule.DrawParams {
-	return schedule.DrawParams{
-		N: n, V: v, C: c, Sc: sc,
-		SubnetCount: 64, SubnetsPerNode: 2, SubscribeFloor: 10, TargetAggregators: 16,
-		Seed: 1, NumSlots: 1,
-		CustodyFloor: 8, FullCustodyFraction: 0.5, ColumnBackboneFloor: 3,
-		SyncTargetAggregators: 16, FCCommitteesPerSubnetPerSlot: 1,
-		Dist: "uniform", RegularWeights: []float64{0.65, 0.25, 0.10},
-		SuperMin: 1, SuperMax: 1000, SuperMean: 200, DistSeed: 7,
-	}
+const (
+	testN = 30
+	testK = 12
+)
+
+var testBandwidth = Bandwidth{HomeUp: 25, HomeDown: 50, SuperUp: 1024, SuperDown: 1024}
+
+func params(n, k int, seed int64) Params {
+	return Params{NumNodes: n, Degree: k, Seed: seed, LatencyMultiple: 1, Bandwidth: testBandwidth}
 }
 
-// params mirrors the Python generators' keyword defaults (latency_multiple=1.0).
-func params(n, k int, seed int64) Params {
-	return Params{NumNodes: n, Degree: k, Seed: seed, LatencyMultiple: 1,
-		Bandwidth: DefaultBandwidth}
+func randomGroups(stream, count, size int) [][]int {
+	r := rng.New(1, stream)
+	out := make([][]int, count)
+	for i := range out {
+		out[i] = r.Perm(testN)[:size]
+		slices.Sort(out[i])
+	}
+	return out
+}
+
+func columnGroups() Groups {
+	cols := randomGroups(2, 16, 2)
+	pubs := rng.New(1, 3).Perm(testN)[:8]
+	return Groups{Connected: cols, Publishers: append(pubs, pubs[0]),
+		PublishInto: append(cols, nil)}
+}
+
+func denseGroups() Groups {
+	return Groups{Dense: append(randomGroups(4, 3, 8), randomGroups(5, 1, 20)...),
+		DenseDegree: 12}
+}
+
+func draw(g Groups) *Topology {
+	return Draw(params(testN, testK, 42), g)
 }
 
 func adjacency(topo *Topology) map[int]map[int]bool {
@@ -100,14 +118,6 @@ func checkNodesAndEdges(t *testing.T, topo *Topology, n int) {
 	}
 }
 
-func TestRandomConnectedWithLatencies(t *testing.T) {
-	topo := Random(params(20, 6, 42))
-	checkNodesAndEdges(t, topo, 20)
-	if !connected(adjacency(topo), nodeRange(20)) {
-		t.Fatal("graph not connected")
-	}
-}
-
 func TestSupernodeIDsMatchBandwidth(t *testing.T) {
 	a := SupernodeIDs(20, 0.5, 7)
 	if !slices.Equal(a, SupernodeIDs(20, 0.5, 7)) {
@@ -120,10 +130,10 @@ func TestSupernodeIDsMatchBandwidth(t *testing.T) {
 		t.Fatalf("supernodes %v, want a proper subset of 0..19", a)
 	}
 	p := params(20, 4, 7)
-	p.SuperNodeFraction = 0.5
+	p.Supers = a
 	var bw []int
-	for _, n := range Random(p).Nodes {
-		if n.Supernode && n.UploadMbps == DefaultBandwidth.SuperUp {
+	for _, n := range Draw(p, Groups{}).Nodes {
+		if n.Supernode && n.UploadMbps == testBandwidth.SuperUp {
 			bw = append(bw, n.Num)
 		}
 	}
@@ -132,30 +142,45 @@ func TestSupernodeIDsMatchBandwidth(t *testing.T) {
 	}
 }
 
-func TestPlaceSetsCountryBandwidthAndLatency(t *testing.T) {
-	p := params(4, 3, 7)
-	p.SuperNodeFraction = 0.5
-	topo := Random(p)
-	placement := []Placement{{"ireland", true}, {"japan", false}, {"ireland", false},
-		{"japan", true}}
-	bw := Bandwidth{HomeUp: 50, HomeDown: 50, SuperUp: 500, SuperDown: 500}
-	got := topo.Place(Params{LatencyMultiple: 2, Bandwidth: bw}, placement)
-	for i, n := range got.Nodes {
-		up, down := bw.of(placement[i].Supernode)
-		if n.Country != placement[i].Country || n.UploadMbps != up || n.DownloadMbps != down ||
-			n.Supernode != placement[i].Supernode {
-			t.Fatalf("node %d = %+v, want %s %d/%d", i, n, placement[i].Country, up, down)
+func TestSupernodeIDsEmptyWhenFractionOff(t *testing.T) {
+	if s := SupernodeIDs(20, 0, 7); len(s) != 0 {
+		t.Fatalf("supernodes %v at fraction 0", s)
+	}
+	for _, n := range Draw(params(20, 4, 7), Groups{}).Nodes {
+		if n.Supernode || n.UploadMbps >= 1024 {
+			t.Fatalf("node %d has supernode bandwidth without Supers", n.Num)
 		}
 	}
-	if len(got.Edges) != len(topo.Edges) {
-		t.Fatalf("%d edges, want %d", len(got.Edges), len(topo.Edges))
+}
+
+// Countries and Supers set the country, bandwidth and latencies only: the edge set is the one
+// drawn without them.
+func TestDrawCountriesAndSupers(t *testing.T) {
+	g := Groups{Connected: [][]int{{0, 2, 4}, {1, 3, 5}}}
+	base := Draw(Params{NumNodes: 6, Degree: 3, Seed: 7, LatencyMultiple: 2,
+		Supers: SupernodeIDs(6, 0.5, 7), Bandwidth: testBandwidth}, g)
+	bw := Bandwidth{HomeUp: 50, HomeDown: 50, SuperUp: 500, SuperDown: 500}
+	countries := []string{"ireland", "japan", "ireland", "japan", "germany", "nowhere"}
+	supers := []int{0, 3}
+	got := Draw(Params{NumNodes: 6, Degree: 3, Seed: 7, LatencyMultiple: 2, Supers: supers,
+		Countries: countries, Bandwidth: bw}, g)
+	for i, n := range got.Nodes {
+		super := slices.Contains(supers, i)
+		up, down := bw.of(super)
+		if n.Country != countries[i] || n.UploadMbps != up || n.DownloadMbps != down ||
+			n.Supernode != super {
+			t.Fatalf("node %d = %+v, want %s %d/%d", i, n, countries[i], up, down)
+		}
+	}
+	if len(got.Edges) != len(base.Edges) {
+		t.Fatalf("%d edges, want %d", len(got.Edges), len(base.Edges))
 	}
 	for i, e := range got.Edges {
-		if e.Source != topo.Edges[i].Source || e.Target != topo.Edges[i].Target {
+		if e.Source != base.Edges[i].Source || e.Target != base.Edges[i].Target {
 			t.Fatalf("edge %d = %d→%d, want %d→%d",
-				i, e.Source, e.Target, topo.Edges[i].Source, topo.Edges[i].Target)
+				i, e.Source, e.Target, base.Edges[i].Source, base.Edges[i].Target)
 		}
-		lat, ok := latencies()[placement[e.Source].Country][placement[e.Target].Country]
+		lat, ok := latencies()[countries[e.Source]][countries[e.Target]]
 		if !ok {
 			lat = 100
 		}
@@ -165,105 +190,46 @@ func TestPlaceSetsCountryBandwidthAndLatency(t *testing.T) {
 	}
 }
 
-func TestSupernodeIDsEmptyWhenFractionOff(t *testing.T) {
-	if s := SupernodeIDs(20, 0, 7); len(s) != 0 {
-		t.Fatalf("supernodes %v at fraction 0", s)
-	}
-	for _, n := range Random(params(20, 4, 7)).Nodes {
-		if n.UploadMbps >= 1024 {
-			t.Fatalf("node %d has supernode bandwidth at fraction 0", n.Num)
-		}
-	}
-}
-
-const testK = 12
-
-func finalityDrawParams() schedule.DrawParams {
-	p := drawParams(30, 60, 2, 4)
-	p.NumColumns, p.CustodyFloor, p.Decoupled, p.NumSlots = 8, 4, true, 2
-	p.AcVoteSize, p.AcSlotsPerFinalitySlot = 8, 2
-	p.FsSubnets, p.FinalityAttestationAggregators = 4, 2
-	return p
-}
-
-func build(t *testing.T, p schedule.DrawParams, supers []int) (*schedule.Assignment, *Topology) {
-	t.Helper()
-	a, err := schedule.Generate(p, supers)
-	if err != nil {
-		t.Fatalf("Generate: %v", err)
-	}
-	return a, Subnet(params(30, testK, 42), a)
-}
-
-// Each phase's groups form one connected piece each, over in-group edges only, so each
+// Every Connected and Dense group forms one connected piece over in-group edges only, so each
 // group's messages flood.
-func TestSubnetConnectsEveryGroup(t *testing.T) {
-	columns := drawParams(30, 60, 2, 4)
-	columns.NumColumns, columns.CustodyFloor = 16, 4
-	sync := drawParams(30, 60, 2, 4)
-	sync.SyncSize, sync.SyncSubnets = 20, 4
+func TestDrawConnectsEveryGroup(t *testing.T) {
 	cases := []struct {
-		name   string
-		p      schedule.DrawParams
-		supers []int
-		groups func(*schedule.Assignment) map[string][][]int
+		name string
+		g    Groups
 	}{
-		{"subnet", drawParams(30, 60, 4, 4), nil,
-			func(a *schedule.Assignment) map[string][][]int {
-				return map[string][][]int{"subnet": a.SubnetSubscribers}
-			}},
-		{"column", columns, nodeRange(6),
-			func(a *schedule.Assignment) map[string][][]int {
-				return map[string][][]int{
-					"subnet": a.SubnetSubscribers, "column": a.ColumnSubscribers,
-				}
-			}},
-		{"sync", sync, nil,
-			func(a *schedule.Assignment) map[string][][]int {
-				return map[string][][]int{
-					"subnet": a.SubnetSubscribers, "sync subnet": a.SyncSubscribers,
-				}
-			}},
-		{"finality", finalityDrawParams(), nodeRange(6),
-			func(a *schedule.Assignment) map[string][][]int {
-				return map[string][][]int{"finality subnet": a.FinalitySubscribers}
-			}},
+		{"none", Groups{}},
+		{"connected", Groups{Connected: append(randomGroups(1, 4, 10), randomGroups(6, 4, 5)...)}},
+		{"publish", columnGroups()},
+		{"dense", denseGroups()},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			a, topo := build(t, tc.p, tc.supers)
-			checkNodesAndEdges(t, topo, 30)
+			topo := draw(tc.g)
+			checkNodesAndEdges(t, topo, testN)
 			adj := adjacency(topo)
-			if !connected(adj, nodeRange(30)) {
+			if !connected(adj, nodeRange(testN)) {
 				t.Fatal("block topic would partition")
 			}
-			for kind, lists := range tc.groups(a) {
-				if len(lists) == 0 {
-					t.Fatalf("schedule carries no %s membership", kind)
-				}
-				for i, subs := range lists {
-					if !connected(adj, subs) {
-						t.Fatalf("%s %d members not connected: %v", kind, i, subs)
-					}
+			for i, ids := range append(slices.Clone(tc.g.Connected), tc.g.Dense...) {
+				if !connected(adj, ids) {
+					t.Fatalf("group %d members not connected: %v", i, ids)
 				}
 			}
 		})
 	}
 }
 
-// Without a backbone a proposer publishes the columns it does not custody by fanout, so it
-// needs a neighbour in every column group.
-func TestSubnetLinksProposersToColumnGroups(t *testing.T) {
-	p := drawParams(30, 60, 2, 4)
-	p.NumColumns, p.CustodyFloor, p.NumSlots = 16, 1, 8
-	a, topo := build(t, p, nil)
-	adj := adjacency(topo)
-	for _, s := range a.Slots {
-		for col, subs := range a.ColumnSubscribers {
-			if len(subs) > 0 && !slices.ContainsFunc(subs, func(m int) bool {
-				return m == s.Proposer || adj[s.Proposer][m]
+// A publisher sends into the groups it is not in by fanout, so it needs a neighbour in every
+// one.
+func TestDrawLinksPublishers(t *testing.T) {
+	g := columnGroups()
+	adj := adjacency(draw(g))
+	for _, pub := range g.Publishers {
+		for i, ids := range g.PublishInto {
+			if len(ids) > 0 && !slices.ContainsFunc(ids, func(m int) bool {
+				return m == pub || adj[pub][m]
 			}) {
-				t.Fatalf("proposer %d has no neighbour in column %d: %v", s.Proposer, col, subs)
+				t.Fatalf("publisher %d has no neighbour in group %d: %v", pub, i, ids)
 			}
 		}
 	}
@@ -271,45 +237,45 @@ func TestSubnetLinksProposersToColumnGroups(t *testing.T) {
 
 // K is a soft target: the fill ran (mean near K, well above the tree-only ~2) and no node
 // exceeds N-1.
-func TestSubnetFillReachesSoftTargetK(t *testing.T) {
-	_, topo := build(t, drawParams(30, 60, 4, 4), nil)
-	adj := adjacency(topo)
+func TestDrawFillReachesSoftTargetK(t *testing.T) {
+	adj := adjacency(draw(Groups{Connected: randomGroups(1, 4, 10)}))
 	sum := 0
-	for i := range 30 {
-		if len(adj[i]) > 29 {
+	for i := range testN {
+		if len(adj[i]) > testN-1 {
 			t.Fatalf("node %d degree %d > N-1", i, len(adj[i]))
 		}
 		sum += len(adj[i])
 	}
-	if mean := float64(sum) / 30; mean < testK-1 {
+	if mean := float64(sum) / testN; mean < testK-1 {
 		t.Fatalf("mean degree %v, want ≥ %d", mean, testK-1)
 	}
 }
 
-func TestSubnetFinalityCoMemberDegree(t *testing.T) {
-	a, topo := build(t, finalityDrawParams(), nodeRange(6))
-	adj := adjacency(topo)
-	for i, subs := range a.FinalitySubscribers {
-		target := min(FinalityGroupDegree, len(subs)-1)
-		for _, m := range subs {
+func TestDrawDenseCoMemberDegree(t *testing.T) {
+	g := denseGroups()
+	adj := adjacency(draw(g))
+	for i, ids := range g.Dense {
+		target := min(g.DenseDegree, len(ids)-1)
+		for _, m := range ids {
 			got := 0
-			for _, o := range subs {
+			for _, o := range ids {
 				if adj[m][o] {
 					got++
 				}
 			}
 			if got < target {
-				t.Fatalf("finality subnet %d member %d: %d co-links < %d", i, m, got, target)
+				t.Fatalf("dense group %d member %d: %d co-links < %d", i, m, got, target)
 			}
 		}
 	}
 }
 
-// K far above N-1, plus a singleton and an empty subnet: no spin, degree capped at N-1,
-// still connected.
-func TestSubnetSmallN(t *testing.T) {
-	a := &schedule.Assignment{SubnetSubscribers: [][]int{{0, 1, 2}, {0}, {}}}
-	adj := adjacency(Subnet(params(3, 10, 1), a))
+// K far above N-1, plus singleton and empty groups: no spin, degree capped at N-1, still
+// connected.
+func TestDrawSmallN(t *testing.T) {
+	g := Groups{Connected: [][]int{{0, 1, 2}, {0}, {}}, Publishers: []int{1},
+		PublishInto: [][]int{{}, {2}}, Dense: [][]int{{0, 1}, {2}, {}}, DenseDegree: 12}
+	adj := adjacency(Draw(params(3, 10, 1), g))
 	for i := range 3 {
 		if len(adj[i]) > 2 {
 			t.Fatalf("node %d degree %d > N-1", i, len(adj[i]))
@@ -343,10 +309,12 @@ func TestLoadIgnoresUnknownKeys(t *testing.T) {
 	if len(topo.Nodes) != 2 || len(topo.Edges) != 2 {
 		t.Fatalf("got %d nodes / %d edges, want 2 / 2", len(topo.Nodes), len(topo.Edges))
 	}
-	if n := topo.Nodes[0]; n.Country != "germany" || n.UploadMbps != 1024 || n.DownloadMbps != 1024 {
+	if n := topo.Nodes[0]; n.Country != "germany" || n.UploadMbps != 1024 ||
+		n.DownloadMbps != 1024 {
 		t.Fatalf("node0 = %+v", n)
 	}
 	if topo.Edges[0].LatencyMs != 14 || topo.Edges[1].LatencyMs != 13 {
-		t.Fatalf("edge latencies = %d/%d, want 14/13", topo.Edges[0].LatencyMs, topo.Edges[1].LatencyMs)
+		t.Fatalf("edge latencies = %d/%d, want 14/13",
+			topo.Edges[0].LatencyMs, topo.Edges[1].LatencyMs)
 	}
 }

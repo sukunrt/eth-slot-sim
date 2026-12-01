@@ -30,7 +30,7 @@ import (
 )
 
 // Bandwidth classes in Mbps. Supernodes get ~1 Gbps; regular nodes are
-// asymmetric home-staker links. These mirror the topology package's classes so the
+// asymmetric home-staker links. These mirror the config's default classes so the
 // random and topology paths place the same classes.
 const (
 	regularUpMbps   = 25

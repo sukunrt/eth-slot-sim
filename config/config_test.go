@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/ethp2p/slot-sim/topology"
 )
 
 func load(t *testing.T, body string) (*Config, error) {
@@ -36,9 +34,8 @@ func columnsYAML(n, v int, superFrac float64) string {
 }
 
 const (
-	syncBody  = "  size: 8\n  subnets: 2\n"
-	attestOn  = "  enabled: true\n"
-	attestOff = "  enabled: false\n"
+	syncBody = "  size: 8\n  subnets: 2\n"
+	attestOn = "  enabled: true\n"
 )
 
 func syncYAML(body, attest string) string {
@@ -53,13 +50,10 @@ const (
 	placement = "  placement:\n  - {country: ireland, supernode: true}\n"
 )
 
-func decoupledYAML(attest, columns, dc string) string {
+func decoupled(dc string) string {
 	return "topology:\n  num_nodes: 16\n  super_node_fraction: 0.5\n" +
-		"attestation:\n  enabled: " + attest + "\n  validators: 32\n" + columns +
-		"decoupled_consensus:\n" + dc
+		"attestation:\n  enabled: false\n  validators: 32\n" + cols8 + "decoupled_consensus:\n" + dc
 }
-
-func decoupled(dc string) string { return decoupledYAML("false", cols8, dc) }
 
 func segregated(extra string) string { return decoupled(dcBody + extra) }
 
@@ -102,12 +96,6 @@ func TestLoads(t *testing.T) {
 		want any
 	}{
 		{
-			"data_columns_without_supernodes",
-			columnsYAML(20, 40, 0),
-			func(c *Config) any { return [2]any{c.DataColumnsOn(), len(c.Topology.Supers())} },
-			[2]any{true, 0},
-		},
-		{
 			"attestation_aggregate_overrides",
 			"attestation:\n  target_aggregators: 4\n  aggregate_due_ms: 9000\n",
 			func(c *Config) any {
@@ -122,14 +110,11 @@ func TestLoads(t *testing.T) {
 		},
 		{
 			"sync", syncYAML(syncBody, attestOn),
-			func(c *Config) any { return [3]any{c.Sync.Size, c.Sync.Subnets, c.Sync.Enabled} },
-			[3]any{8, 2, true},
-		},
-		{
-			// Sync disseminates and is measured without attestations.
-			"sync_allows_attestation_disabled", syncYAML(syncBody, attestOff),
-			func(c *Config) any { return [2]bool{c.Sync.Enabled, c.Attestation.Enabled} },
-			[2]bool{true, false},
+			func(c *Config) any {
+				s := c.Sync
+				return [4]any{s.Size, s.Subnets, s.Enabled, s.TargetAggregators}
+			},
+			[4]any{8, 2, true, 16},
 		},
 		{
 			"decoupled", decoupled(dcBody),
@@ -140,55 +125,69 @@ func TestLoads(t *testing.T) {
 			[3]any{true, 8, 2},
 		},
 		{
-			"decoupled_sync", decoupled(dcBody) + "sync:\n" + syncBody,
-			func(c *Config) any { return [2]bool{c.DecoupledOn(), c.SyncOn()} },
-			[2]bool{true, true},
-		},
-		{
 			"segregated", segregated(""),
-			func(c *Config) any {
-				dc := c.DecoupledConsensus
-				return dc.RoundAggregationFraction
-			},
+			func(c *Config) any { return c.DecoupledConsensus.RoundAggregationFraction },
 			67,
 		},
 		{
-			// The offset is ignored under FC committees, so it may exceed the deadline.
 			"fc_committees",
 			segregated("  fc_committees_per_subnet_per_slot: 4\n" +
 				"  fc_attestation_offset_ms: 9000\n"),
 			func(c *Config) any {
-				return [2]int{c.DecoupledConsensus.FCCommitteesPerSubnetPerSlot,
-					c.FCAttestationStaggerBuckets()}
+				dc := c.DecoupledConsensus
+				return [2]int{dc.FCCommitteesPerSubnetPerSlot, dc.FCAttestationOffsetMs}
 			},
-			[2]int{4, 0},
+			[2]int{4, 9000},
 		},
 		{
 			"validator_distribution_tiered_defaults", tiered,
 			func(c *Config) any {
 				vd := c.ValidatorDistribution
-				return [2]any{vd.Regular.Weights, vd.Super}
+				return [3]any{vd.Type, vd.Regular.Weights, vd.Super}
 			},
-			[2]any{[]float64{0.65, 0.25, 0.10}, SuperTier{Min: 1, Max: 1000, Mean: 200}},
+			[3]any{"tiered", []float64{0.65, 0.25, 0.10}, SuperTier{Min: 1, Max: 1000, Mean: 200}},
 		},
 		{
 			"pq", pq("  merge_fan_in: 8\n"),
-			func(c *Config) any { return [3]any{c.PQOn(), c.PQ.MergeFanIn, c.PQ.SignatureSize} },
+			func(c *Config) any { return [3]any{c.PQ.Enabled, c.PQ.MergeFanIn, c.PQ.SignatureSize} },
 			[3]any{true, 8, 2404},
 		},
 		{
-			// Sync aggregation is off under pq unless set.
-			"pq_legacy", pqLegacy("proof_aggregators", ""),
+			"pq_legacy_zeroes_sync_aggregation", pqLegacy(PQMergeProofAggregators, ""),
 			func(c *Config) any {
-				return [4]any{c.PQOn(), c.AttestationOn(), c.Sync.TargetAggregators,
-					c.AggregationDueMs()}
+				return [3]any{c.PQ.Enabled, c.Attestation.Enabled, c.Sync.TargetAggregators}
 			},
-			[4]any{true, true, 0, 8000},
+			[3]any{true, true, 0},
+		},
+		{
+			"pq_keeps_set_sync_aggregation",
+			syncYAML(syncBody+"  target_aggregators: 2\n", attestOn) +
+				"pq:\n  merge_mode: proposer\n" + withDelay(""),
+			func(c *Config) any { return c.Sync.TargetAggregators },
+			2,
+		},
+		{
+			"pq_zeroes_disabled_sync_block",
+			syncYAML("  enabled: false\n", attestOn) + "pq:\n  merge_mode: proposer\n" +
+				withDelay(""),
+			func(c *Config) any { return [2]any{c.Sync.Enabled, c.Sync.TargetAggregators} },
+			[2]any{false, 0},
+		},
+		{
+			"pq_keeps_absent_sync", pq(""),
+			func(c *Config) any { return [2]any{c.Sync.Enabled, c.Sync.TargetAggregators} },
+			[2]any{false, 16},
 		},
 		{
 			"pq_proposer", pqProposer("  inclusion_delay_slots: 3\n"),
 			func(c *Config) any { return [2]any{c.PQ.MergeMode, c.PQ.InclusionDelaySlots} },
 			[2]any{PQMergeProposer, 3},
+		},
+		{
+			"no_validation",
+			"topology:\n  num_nodes: 16\nsync:\n  size: 99\nlog_level: bogus\n",
+			func(c *Config) any { return [3]any{c.Sync.Enabled, c.Sync.Size, c.LogLevel} },
+			[3]any{true, 99, "bogus"},
 		},
 	}
 	for _, tt := range tests {
@@ -200,27 +199,68 @@ func TestLoads(t *testing.T) {
 	}
 }
 
-func TestFCAttestationStaggerBuckets(t *testing.T) {
-	const on = "  fc_attestation_stagger: true\n"
-	tests := []struct {
-		name string
-		yaml string
-		want int
+func TestPresenceEnables(t *testing.T) {
+	phases := []struct {
+		key, knob string
+		on        func(*Config) bool
 	}{
-		{"9s_due_2s_tail", segregated(on + "  round_aggregation_fraction: 75\n"), 7},
-		{"8040ms_due_rounds_up", segregated(on), 7},
-		{"half_second_step", segregated(on + "  fc_attestation_stagger_step_ms: 500\n"), 13},
-		// The offset is ignored under the stagger, so it may exceed the deadline.
-		{"offset_ignored", segregated(on + "  fc_attestation_offset_ms: 9000\n"), 7},
-		{"off", segregated(""), 0},
+		{"attestation", "validators: 8", func(c *Config) bool { return c.Attestation.Enabled }},
+		{"data_columns", "blobs: 2", func(c *Config) bool { return c.DataColumns.Enabled }},
+		{"sync", "size: 6", func(c *Config) bool { return c.Sync.Enabled }},
+		{"decoupled_consensus", "fs_subnets: 2",
+			func(c *Config) bool { return c.DecoupledConsensus.Enabled }},
+		{"pq", "merge_fan_in: 8", func(c *Config) bool { return c.PQ.Enabled }},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := mustLoad(t, tt.yaml).FCAttestationStaggerBuckets(); got != tt.want {
-				t.Fatalf("got %d, want %d", got, tt.want)
+	forms := []struct {
+		name, yaml string
+		want       bool
+	}{
+		{"absent", "num_slots: 3\n", false},
+		{"null", "KEY:\n", false},
+		{"empty", "KEY: {}\n", true},
+		{"knob", "KEY:\n  KNOB\n", true},
+		{"enabled_false", "KEY:\n  enabled: false\n  KNOB\n", false},
+		{"enabled_true", "KEY:\n  enabled: true\n", true},
+	}
+	for _, p := range phases {
+		for _, f := range forms {
+			t.Run(p.key+"/"+f.name, func(t *testing.T) {
+				body := strings.NewReplacer("KEY", p.key, "KNOB", p.knob).Replace(f.yaml)
+				if got := p.on(mustLoad(t, body)); got != f.want {
+					t.Fatalf("enabled = %v, want %v", got, f.want)
+				}
+			})
+		}
+	}
+}
+
+func TestAbsentBlockIsDefaultsDisabled(t *testing.T) {
+	a, d, s, dc, q := DefaultAttestation(), DefaultDataColumns(), DefaultSync(),
+		DefaultDecoupledConsensus(), DefaultPQ()
+	a.Enabled, d.Enabled, s.Enabled, dc.Enabled, q.Enabled = false, false, false, false, false
+	want := []any{a, d, s, dc, q, DefaultEPBS(), DefaultValidatorDistribution()}
+	blocks := func(c *Config) []any {
+		return []any{c.Attestation, c.DataColumns, c.Sync, c.DecoupledConsensus, c.PQ, c.EPBS,
+			c.ValidatorDistribution}
+	}
+	for name, body := range map[string]string{
+		"empty":  "",
+		"absent": "num_slots: 3\n",
+		"null": "attestation:\ndata_columns: null\nsync: ~\ndecoupled_consensus:\npq:\n" +
+			"epbs:\nvalidator_distribution:\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := blocks(mustLoad(t, body)); !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %+v, want %+v", got, want)
 			}
 		})
 	}
+	t.Run("default", func(t *testing.T) {
+		c := Default()
+		if got := blocks(&c); !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+	})
 }
 
 func TestDefaults(t *testing.T) {
@@ -228,6 +268,12 @@ func TestDefaults(t *testing.T) {
 		name      string
 		got, want any
 	}{
+		{
+			"topology", Default().Topology,
+			Topology{NumNodes: 25, Degree: 8, Seed: 42, LatencyMultiple: 1.0,
+				HomeUploadMbps: 25, HomeDownloadMbps: 50, SuperUploadMbps: 1024,
+				SuperDownloadMbps: 1024},
+		},
 		{
 			// TARGET_AGGREGATORS_PER_COMMITTEE; AGGREGATE_DUE is 6667 bp of a 12 s slot.
 			"attestation", DefaultAttestation(),
@@ -273,160 +319,69 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
-func TestDisabledSkipsValidation(t *testing.T) {
-	tests := []struct {
-		name    string
-		yaml    string
-		enabled func(*Config) bool
-	}{
-		{
-			"data_columns", "topology:\n  num_nodes: 20\ndata_columns:\n  enabled: false\n",
-			func(c *Config) bool { return c.DataColumns.Enabled },
-		},
-		{
-			"sync",
-			"topology:\n  num_nodes: 16\nsync:\n  enabled: false\n  size: 99\n  subnets: 2\n",
-			func(c *Config) bool { return c.Sync.Enabled },
-		},
-		{
-			"decoupled",
-			"topology:\n  num_nodes: 16\n" +
-				"decoupled_consensus:\n  enabled: false\n  fs_subnets: 99\n",
-			func(c *Config) bool { return c.DecoupledConsensus.Enabled },
-		},
-		{
-			"pq", "topology:\n  num_nodes: 16\npq:\n  enabled: false\n  merge_fan_in: 0\n",
-			func(c *Config) bool { return c.PQOn() },
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if tt.enabled(mustLoad(t, tt.yaml)) {
-				t.Fatal("enabled, want disabled")
-			}
-		})
-	}
-}
-
-func TestInvalidConfig(t *testing.T) {
-	// An empty match accepts any error.
-	tests := []struct {
-		name, yaml, match string
-	}{
-		{"placement_length_must_match", "topology:\n  num_nodes: 2\n" + placement,
-			"placement has 1 nodes"},
-		{"placement_excludes_super_node_fraction",
-			"topology:\n  num_nodes: 1\n  super_node_fraction: 0.5\n" + placement, "not both"},
-		{"placement_country_must_be_known",
-			"topology:\n  num_nodes: 1\n  placement:\n  - {country: atlantis}\n",
-			"unknown countries"},
-		{"unknown_key_is_rejected", "num_attestors: 8\n", ""},
-		{"data_columns_require_v_at_least_n", columnsYAML(50, 40, 0.25), ""},
-		{"data_columns_require_attestation",
-			"topology:\n  num_nodes: 20\n  super_node_fraction: 0.25\n" +
-				"data_columns:\n  num_columns: 32\n", ""},
-		// Sync reuses the attestation deadlines.
-		{"sync_requires_attestation", "topology:\n  num_nodes: 16\nsync:\n" + syncBody, ""},
-		{"sync_size_exceeds_n", syncYAML("  size: 20\n  subnets: 2\n", attestOn), ""},
-		{"sync_subnets_exceed_size", syncYAML("  size: 4\n  subnets: 8\n", attestOn), ""},
-		{"decoupled_requires_columns_enabled", decoupledYAML("false", "", dcBody), ""},
-		// No data_columns either, so decoupled's own check fires.
-		{"decoupled_requires_attestation_block",
-			"topology:\n  num_nodes: 8\n  super_node_fraction: 0.25\n" +
-				"decoupled_consensus:\n  ac_vote_size: 8\n  fs_subnets: 2\n", "attestation block"},
-		{"decoupled_ac_vote_size_exceeds_v", decoupled("  ac_vote_size: 99\n  fs_subnets: 2\n"),
-			""},
-		{"decoupled_fs_subnets_exceeds_n", decoupled("  ac_vote_size: 8\n  fs_subnets: 99\n"),
-			""},
-		{"decoupled_rejects_attestation_emit", decoupledYAML("true", cols8, dcBody), ""},
-		{"validator_segregation_is_gone", segregated("  validator_segregation: true\n"),
-			"unknown field"},
+func TestUnknownKeyIsRejected(t *testing.T) {
+	tests := []struct{ name, yaml string }{
+		{"top_level", "num_attestors: 8\n"},
+		{"validator_segregation_is_gone", segregated("  validator_segregation: true\n")},
 		{"finality_slot_aggregation_fraction_is_gone",
-			segregated("  finality_slot_aggregation_fraction: 50\n"), "unknown field"},
-		{"round_fraction_bounds_0", segregated("  round_aggregation_fraction: 0\n"), ""},
-		{"round_fraction_bounds_100", segregated("  round_aggregation_fraction: 100\n"), ""},
-		// Per AC slot: 67%·12 s = 8040 ms.
-		{"attestation_offset_must_precede_round_deadline",
-			segregated("  fc_attestation_offset_ms: 9000\n"), ""},
-		{"stagger_step_must_be_positive",
-			segregated("  fc_attestation_stagger: true\n  fc_attestation_stagger_step_ms: 0\n"),
-			"step_ms"},
-		// The tail must leave room for bucket 0 before 8040 ms.
-		{"stagger_tail_must_precede_round_deadline",
-			segregated("  fc_attestation_stagger: true\n  fc_attestation_stagger_tail_ms: 8040\n"),
-			"tail_ms"},
-		{"fc_committees_at_least_one", segregated("  fc_committees_per_subnet_per_slot: 0\n"),
-			">= 1"},
-		{"fc_committees_exclude_stagger",
-			segregated("  fc_committees_per_subnet_per_slot: 2\n  fc_attestation_stagger: true\n"),
-			"excludes fc_attestation_stagger"},
-		// B[1] = floor(8040/X) must be > 0.
-		{"fc_committees_fit_the_deadline",
-			segregated("  fc_committees_per_subnet_per_slot: 8041\n"), "aggregation deadline"},
-		{"validator_distribution_tiered_needs_supers",
-			"topology:\n  num_nodes: 12\nattestation:\n  enabled: false\n" +
-				"validator_distribution:\n  type: tiered\n", "super_node_fraction"},
-		{"validator_distribution_explicit_checks_length",
-			"topology:\n  num_nodes: 12\nattestation:\n  enabled: false\n" +
-				"validator_distribution:\n  type: explicit\n  counts: [1, 2, 3]\n",
-			"length num_nodes"},
+			segregated("  finality_slot_aggregation_fraction: 50\n")},
 		// The partial transport is gone: its knobs are unknown keys.
-		{"transport_is_gone", "attestation:\n  validators: 16\n  transport: classic\n",
-			"unknown field"},
-		{"pq_requires_votes", "topology:\n  num_nodes: 16\npq:\n  enabled: true\n",
-			"needs attestations or decoupled_consensus"},
-		{"pq_requires_attestation_enabled",
-			syncYAML(syncBody, attestOff) + "pq:\n  merge_mode: proposer\n" + withDelay(""),
-			"needs attestations or decoupled_consensus"},
-		{"pq_rejects_sync_aggregation",
-			syncYAML(syncBody+"  target_aggregators: 2\n", attestOn) +
-				"pq:\n  merge_mode: proposer\n" + withDelay(""),
-			"sync.target_aggregators must be 0"},
-		// aggregate_due_ms defaults to 8000.
-		{"pq_legacy_merge_due_after_deadline", pqLegacy("proof_aggregators",
-			"  merge_due_ms: 8000\n"), "aggregation deadline (8000 ms)"},
-		{"pq_merge_mode_required", segregated("") + "pq:\n  enabled: true\n", "merge_mode"},
-		{"pq_merge_mode_known", segregated("") + "pq:\n  merge_mode: builder\n", "merge_mode"},
-		{"pq_proposer_rejects_proof_aggregators", pqProposer("  proof_aggregators: 2\n"),
-			"proof_aggregators is for"},
-		{"pq_proposer_rejects_merge_due", pqProposer("  merge_due_ms: 11000\n"),
-			"merge_due_ms is for"},
-		{"pq_proposer_inclusion_delay_positive", pqProposer("  inclusion_delay_slots: 0\n"),
-			">= 1"},
-		{"pq_proof_aggregators_inclusion_delay_positive", pq("  inclusion_delay_slots: 0\n"),
-			"inclusion_delay_slots must be >= 1"},
-		// The latest merge ends at 12000 + 16·83.125 ms, after the block of slot n + 1.
-		{"pq_merge_must_precede_block", pq("  inclusion_delay_slots: 1\n"),
-			"not before the block"},
-		{"pq_sizes_positive", pq("  proof_size: 0\n"), "> 0"},
-		{"pq_proof_aggregators_at_most_n", pq("  proof_aggregators: 17\n"), "N (16)"},
-		{"pq_merge_fan_in_at_least_one", pq("  merge_fan_in: 0\n"), ">= 1"},
-		// Per AC slot: 67%·12 s = 8040 ms.
-		{"pq_merge_due_after_deadline", pq("  merge_due_ms: 8040\n"), "aggregation deadline"},
-		{"pq_compute_non_negative", pq("  merge_ms_per_proof: -1\n"), ">= 0"},
+		{"transport_is_gone", "attestation:\n  validators: 16\n  transport: classic\n"},
+		{"in_default_block", "epbs:\n  ptc: 4\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := load(t, tt.yaml)
-			if err == nil {
-				t.Fatal("loaded, want an error")
-			}
-			if !strings.Contains(err.Error(), tt.match) {
-				t.Fatalf("error %q does not contain %q", err, tt.match)
+			if err == nil || !strings.Contains(err.Error(), "unknown field") {
+				t.Fatalf("error %v, want an unknown field", err)
 			}
 		})
 	}
 }
 
-func TestPlacementSupers(t *testing.T) {
-	tc := Topology{NumNodes: 3, Placement: []NodePlacement{
-		{Country: "ireland", Supernode: true}, {Country: "japan"},
-		{Country: "ireland", Supernode: true}}}
-	if got := tc.Supers(); !slices.Equal(got, []int{0, 2}) {
-		t.Fatalf("placement supers = %v, want [0 2]", got)
+func TestIsSet(t *testing.T) {
+	c := mustLoad(t, "pq:\n  merge_due_ms: 9000\nsync:\n  size: 4\n")
+	for key, want := range map[string]bool{
+		"pq": true, "pq.merge_due_ms": true, "pq.merge_fan_in": false, "sync.size": true,
+		"sync.target_aggregators": false, "attestation": false,
+	} {
+		if got := c.IsSet(key); got != want {
+			t.Errorf("IsSet(%q) = %v, want %v", key, got, want)
+		}
 	}
-	tc = Topology{NumNodes: 20, SuperNodeFraction: 0.5, Seed: 7}
-	if got, want := tc.Supers(), topology.SupernodeIDs(20, 0.5, 7); !slices.Equal(got, want) {
-		t.Fatalf("drawn supers = %v, want %v", got, want)
+	if d := Default(); d.IsSet("pq") {
+		t.Error("Default().IsSet(\"pq\") = true, want false")
+	}
+}
+
+func TestYAMLRoundTrip(t *testing.T) {
+	inGo := Default()
+	inGo.Sync = DefaultSync()
+	inGo.Topology.Placement = []NodePlacement{{Country: "ireland", Supernode: true}}
+	configs := map[string]*Config{
+		"default": func() *Config { c := Default(); return &c }(),
+		"in_go":   &inGo,
+		"columns": mustLoad(t, columnsYAML(20, 40, 0.25)),
+		"pq":      mustLoad(t, pq("  merge_fan_in: 8\n")),
+		"pq_sync": mustLoad(t, pqLegacy(PQMergeProofAggregators, "")),
+		"explicit": mustLoad(t, "topology:\n  num_nodes: 1\n"+placement+
+			"validator_distribution:\n  type: explicit\n  counts: [3]\n"),
+	}
+	for name, c := range configs {
+		t.Run(name, func(t *testing.T) {
+			out, err := c.YAML()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := Parse(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := *c
+			got.set, want.set = nil, nil
+			if !reflect.DeepEqual(*got, want) {
+				t.Fatalf("round trip:\n got %+v\nwant %+v\nyaml:\n%s", *got, want, out)
+			}
+		})
 	}
 }

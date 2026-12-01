@@ -1,6 +1,7 @@
 // Package topology draws the long-lived network: each node's country and bandwidth, and the
 // peer graph with per-direction country-pair latencies. topology.json is its file; Shadow's GML
-// and the simnet fabric are both built from it, so both backends see one graph.
+// and the simnet fabric are both built from it, so both backends see one graph. It knows no
+// schedule or config: the caller gives the node groups and the supernode set as plain ids.
 package topology
 
 import (
@@ -15,7 +16,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/ethp2p/slot-sim/schedule"
+	"github.com/ethp2p/slot-sim/rng"
 )
 
 // Topology is topology.json. Edges carry both directions of every link (country latencies
@@ -151,11 +152,6 @@ func (s *countrySelector) next() string {
 // draw.
 const superStream = 7
 
-// FinalityGroupDegree is the same-subnet neighbour floor for finality-subnet members: the
-// attestation flood needs every member able to form a full D=8 mesh, which the connectivity tree
-// alone (leaves at degree 1) cannot give. Mirrored by netsim's finalityGroupDegree.
-const FinalityGroupDegree = 12
-
 // SupernodeIDs is the sorted set of nodes with supernode bandwidth: node 0, plus an
 // independent draw per other node. Empty when the fraction is ~0. The proposer schedule and
 // the bandwidths both read it, so they agree.
@@ -163,10 +159,10 @@ func SupernodeIDs(numNodes int, fraction float64, seed int64) []int {
 	if fraction <= 0.0001 {
 		return nil
 	}
-	rng := schedule.NewRand(seed, superStream)
+	r := rng.New(seed, superStream)
 	supers := []int{0}
 	for i := 1; i < numNodes; i++ {
-		if rng.Float64() < fraction {
+		if r.Float64() < fraction {
 			supers = append(supers, i)
 		}
 	}
@@ -178,8 +174,6 @@ type Bandwidth struct {
 	HomeUp, HomeDown, SuperUp, SuperDown int
 }
 
-var DefaultBandwidth = Bandwidth{HomeUp: 25, HomeDown: 50, SuperUp: 1024, SuperDown: 1024}
-
 func (b Bandwidth) of(supernode bool) (up, down int) {
 	if supernode {
 		return b.SuperUp, b.SuperDown
@@ -189,14 +183,29 @@ func (b Bandwidth) of(supernode bool) (up, down int) {
 
 // Params are the draw knobs. LatencyMultiple scales every country-pair latency before the
 // MinLatencyMs floor; the result is written to topology.json, so both backends read it.
+// Countries does not change the graph: the weighted country draw runs for every node anyway.
 type Params struct {
-	NumNodes          int
-	Degree            int // K: target peers per node
-	Seed              int64
-	SuperNodeFraction float64
-	MinLatencyMs      int
-	LatencyMultiple   float64
-	Bandwidth         Bandwidth
+	NumNodes        int
+	Degree          int // K: target peers per node
+	Seed            int64
+	Supers          []int    // sorted ids of the nodes with supernode bandwidth
+	Countries       []string // optional, one per node: its country, in place of the weighted draw
+	MinLatencyMs    int
+	LatencyMultiple float64
+	Bandwidth       Bandwidth
+}
+
+// Groups are the node sets the peer graph must serve, besides the global tree and degree K. A
+// group floods within itself, so it needs a connected piece over in-group edges. A publisher
+// sends into a PublishInto group it is not in by fanout, so it needs a neighbour there. A Dense
+// member needs DenseDegree co-member links: a flood mesh of D peers needs more than the tree
+// gives (its leaves have degree 1).
+type Groups struct {
+	Connected   [][]int // each gets one random spanning tree
+	Publishers  []int   // each gets a link into every PublishInto group it is not in or next to
+	PublishInto [][]int
+	Dense       [][]int // each gets a spanning tree, then a co-member fill to DenseDegree
+	DenseDegree int
 }
 
 func (p Params) latency(src, dst string) int {
@@ -208,12 +217,15 @@ func (p Params) latency(src, dst string) int {
 }
 
 func (p Params) nodes(sel *countrySelector) []Node {
-	supers := SupernodeIDs(p.NumNodes, p.SuperNodeFraction, p.Seed)
 	nodes := make([]Node, p.NumNodes)
 	for i := range nodes {
-		super := slices.Contains(supers, i)
+		country := sel.next()
+		if p.Countries != nil {
+			country = p.Countries[i]
+		}
+		super := slices.Contains(p.Supers, i)
 		up, down := p.Bandwidth.of(super)
-		nodes[i] = Node{Num: i, UploadMbps: up, DownloadMbps: down, Country: sel.next(),
+		nodes[i] = Node{Num: i, UploadMbps: up, DownloadMbps: down, Country: country,
 			Supernode: super}
 	}
 	return nodes
@@ -229,77 +241,30 @@ func (p Params) edges(nodes []Node, adj []map[int]bool) []Edge {
 	return edges
 }
 
-// Random is the block-only graph: a random spanning tree, then random fill toward degree K
-// where both ends are below K.
-func Random(p Params) *Topology {
-	rng := schedule.NewRand(p.Seed)
-	nodes := p.nodes(newCountrySelector(rng))
-	g := newGraph(p.NumNodes)
-	for i := 1; i < p.NumNodes; i++ {
-		g.add(i, rng.IntN(i))
-	}
-	maxAttempts := p.NumNodes * 10
-	for u := range p.NumNodes {
-		for attempts := 0; len(g.adj[u]) < p.Degree && attempts < maxAttempts; attempts++ {
-			v := rng.IntN(p.NumNodes)
-			if v != u && !g.adj[u][v] && len(g.adj[v]) < p.Degree {
-				g.add(u, v)
-			}
-		}
-	}
-	return &Topology{Nodes: nodes, Edges: p.edges(nodes, g.adj)}
-}
-
-// Subnet is the discv5-biased graph for every scheduled run: a global random spanning tree
-// (the block topic), one random spanning tree per membership group the plan carries
-// (attestation subnets, column custodians, sync subnets, finality subnets — each floods
-// within its group), a link from each proposer into each column group it does not custody
-// (its fanout publish; only without a full-custody backbone), a co-member fill for finality
-// subnets, then random fill toward K. Group edges count toward K, so the real degree can
-// exceed it. Mirrors netsim's discv5Graph.
-func Subnet(p Params, a *schedule.Assignment) *Topology {
-	rng := schedule.NewRand(p.Seed)
-	nodes := p.nodes(newCountrySelector(rng))
-	g := newGraph(p.NumNodes)
+// Draw is the discv5-biased peer graph: a global random spanning tree (the block topic), one
+// random spanning tree per Connected group, a link from each publisher into each PublishInto
+// group it does not reach, a spanning tree and a co-member fill per Dense group, then random
+// fill toward K. Group edges count toward K, so the real degree can exceed it. The draw order
+// is fixed, so one input gives one topology.json. Mirrors netsim's discv5Graph.
+func Draw(p Params, g Groups) *Topology {
+	r := rng.New(p.Seed)
+	nodes := p.nodes(newCountrySelector(r))
+	gr := newGraph(p.NumNodes)
 	all := make([]int, p.NumNodes)
 	for i := range all {
 		all[i] = i
 	}
-	g.randomTree(all, rng)
-	for _, groups := range [][][]int{a.SubnetSubscribers, a.ColumnSubscribers, a.SyncSubscribers} {
-		for _, ids := range groups {
-			g.randomTree(ids, rng)
-		}
+	gr.randomTree(all, r)
+	for _, ids := range g.Connected {
+		gr.randomTree(ids, r)
 	}
-	g.linkProposers(a, rng)
-	for _, ids := range a.FinalitySubscribers {
-		g.randomTree(ids, rng)
-		g.groupFill(ids, FinalityGroupDegree, rng)
+	gr.linkPublishers(g.Publishers, g.PublishInto, r)
+	for _, ids := range g.Dense {
+		gr.randomTree(ids, r)
+		gr.groupFill(ids, g.DenseDegree, r)
 	}
-	g.fill(min(p.Degree, p.NumNodes-1), rng)
-	return &Topology{Nodes: nodes, Edges: p.edges(nodes, g.adj)}
-}
-
-type Placement struct {
-	Country   string
-	Supernode bool
-}
-
-// Place gives node i the country and bandwidth of placement[i] and recomputes every edge
-// latency. The graph does not change.
-func (t *Topology) Place(p Params, placement []Placement) *Topology {
-	out := &Topology{Nodes: make([]Node, len(t.Nodes)), Edges: make([]Edge, len(t.Edges))}
-	for i, n := range t.Nodes {
-		pl := placement[n.Num]
-		up, down := p.Bandwidth.of(pl.Supernode)
-		out.Nodes[i] = Node{Num: n.Num, UploadMbps: up, DownloadMbps: down, Country: pl.Country,
-			Supernode: pl.Supernode}
-	}
-	for i, e := range t.Edges {
-		lat := p.latency(placement[e.Source].Country, placement[e.Target].Country)
-		out.Edges[i] = Edge{e.Source, e.Target, lat}
-	}
-	return out
+	gr.fill(min(p.Degree, p.NumNodes-1), r)
+	return &Topology{Nodes: nodes, Edges: p.edges(nodes, gr.adj)}
 }
 
 type graph struct {
@@ -353,15 +318,15 @@ func (g *graph) groupFill(ids []int, k int, rng *rand.Rand) {
 	}
 }
 
-func (g *graph) linkProposers(a *schedule.Assignment, rng *rand.Rand) {
-	for _, s := range a.Slots {
-		for _, ids := range a.ColumnSubscribers {
+func (g *graph) linkPublishers(publishers []int, groups [][]int, rng *rand.Rand) {
+	for _, pub := range publishers {
+		for _, ids := range groups {
 			if len(ids) == 0 || slices.ContainsFunc(ids, func(m int) bool {
-				return m == s.Proposer || g.adj[s.Proposer][m]
+				return m == pub || g.adj[pub][m]
 			}) {
 				continue
 			}
-			g.add(s.Proposer, ids[rng.IntN(len(ids))])
+			g.add(pub, ids[rng.IntN(len(ids))])
 		}
 	}
 }

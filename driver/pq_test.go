@@ -17,7 +17,6 @@ import (
 	"github.com/ethp2p/slot-sim/netsim"
 	"github.com/ethp2p/slot-sim/node"
 	"github.com/ethp2p/slot-sim/pb"
-	"github.com/ethp2p/slot-sim/plan"
 	"github.com/ethp2p/slot-sim/schedule"
 	"github.com/ethp2p/slot-sim/validator"
 	"google.golang.org/protobuf/proto"
@@ -372,12 +371,12 @@ func runConfig(t *testing.T, yaml string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := plan.Build(c)
+	planned, _, err := schedule.Generate(c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if err := p.Write(dir); err != nil {
+	if err := planned.Save(filepath.Join(dir, "schedule.json")); err != nil {
 		t.Fatal(err)
 	}
 	synctest.Test(t, func(t *testing.T) {
@@ -393,9 +392,9 @@ func runConfig(t *testing.T, yaml string,
 	})
 }
 
-// PQ end to end over simnet: a config goes through the plan into schedule.json, and RunNode (the
-// path both backends take) runs it. Every round's FC attestations reach their subnet, and each
-// proof aggregator publishes one merged aggregate that reaches every other node.
+// PQ end to end over simnet: a config goes through schedule.Generate into schedule.json, and
+// RunNode (the path both backends take) runs it. Every round's FC attestations reach their
+// subnet, and each proof aggregator publishes one merged aggregate that reaches every other node.
 func TestPQFromConfig(t *testing.T) {
 	if raceEnabled {
 		t.Skip("race detector overflows TSan's epoch on this sized synctest run")
