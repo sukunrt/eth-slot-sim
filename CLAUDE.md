@@ -41,7 +41,7 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   `ParseGMLGraph`): the round-trip test reads the graph in `shadow.yaml` back and checks it
   equals the topology.
 - `metrics/` — `Tracer` (publish/receive/merge/include events), `MsgID` = Kind + `node.Identity`
-  (identity policy lives on the registry entries; `roundtrip_test.go` pins publish vs
+  (identity policy lives on the registry entries; `tracer_test.go` pins publish vs
   receive sides), in-memory `Recorder` for tests, `SlogTracer` for Shadow runs, CSV dump.
 - `driver/` — orchestration: slot clock, `NodeRunner` per node (block→vote coupling, DA
   gate, deadlines, finality timers). **`driver/fromschedule.go` is the one config seam**:
@@ -69,7 +69,7 @@ mirror + its use in `fromschedule.go`.
 
 - `analysis/check_arrivals.py` — parses Shadow slog output / simnet CSV into coverage +
   delay CDFs per message kind. **Contract with Go**: kind ints 1..13 and the MsgID field
-  encoding (pinned by `node/registry_test.go` + `metrics/roundtrip_test.go`); don't
+  encoding (pinned by `node/registry_test.go` + `metrics/tracer_test.go`); don't
   renumber kinds or reshape the CSV/slog fields without updating this file.
 - `analysis/to_parquet.py` + `analysis/duck_report.py` — the DuckDB fast path and the
   DEFAULT: `check_arrivals.py <run>` converts the run's slog logs to parquet event tables
@@ -91,7 +91,8 @@ mirror + its use in `fromschedule.go`.
 ## Two backends, one plan
 
 1. **Simnet (in-process)**: `driver` + `netsim`, used by the Go tests (incl. e2e full-run
-   tests in `driver/*_fullrun_test.go`) and by `simnetrun` for sized comparisons.
+   tests in `driver/runner_test.go` and `driver/pq_test.go`) and by `simnetrun` for sized
+   comparisons.
 2. **Shadow**: `go run ./cmd/simctl run --config configs/<x>.yaml [--remote sukun@ethp2p]`
    builds `cmd/slot-sim-node`, writes `schedule.json` + `topology.json` + `shadow.yaml`, runs
    one process per node under Shadow's virtual clock, then converts the logs to parquet. A

@@ -25,7 +25,7 @@ from analysis import check_arrivals as ca
 
 # The uniform event identity: publish and arrival log the same fields, so joining on all
 # five is equivalent to each analyzer's per-kind reduced key (unused fields are -1 on both
-# sides; metrics/roundtrip_test.go pins this).
+# sides; metrics/tracer_test.go pins this).
 _IDENT = "kind, slot, subnet, attester, origin"
 _JOIN = (
     "p.kind = a.kind AND p.slot = a.slot AND p.subnet = a.subnet "

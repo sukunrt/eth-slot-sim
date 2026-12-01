@@ -200,8 +200,8 @@ func TestRunSectionPhasesOffByDefault(t *testing.T) {
 	})
 }
 
-// schedule/run_test.go parses schedule/testdata/run_schedule.json; regenerate it if the merge
-// changes.
+// schedule/schedule_test.go parses schedule/testdata/run_schedule.json; regenerate it if the
+// merge changes.
 func TestRunFixtureIsCurrent(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "schedule", "testdata", "run_schedule.json"))
 	if err != nil {

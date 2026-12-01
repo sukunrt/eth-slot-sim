@@ -4,9 +4,8 @@ import (
 	"bytes"
 	"testing"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/ethp2p/slot-sim/pb"
+	"google.golang.org/protobuf/proto"
 )
 
 // Every flood message lands near its real-world wire size (only a realistic per-message

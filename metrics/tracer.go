@@ -23,7 +23,7 @@ import (
 // message so arrival delay is recv - publish. The per-kind encoding policy (what rides
 // Subnet/Attester/Origin, and why -1 where it does) lives on the registry entries in
 // node/registry.go; the constructors below are their publish-side twins, and
-// roundtrip_test.go pins the two against each other.
+// tracer_test.go pins the two against each other.
 type MsgID struct {
 	Kind node.Kind
 	node.Identity

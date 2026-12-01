@@ -72,7 +72,7 @@ func decodeAs[T any, PT interface {
 // scan (see descriptorFor), so an exact topic sharing a stem with a prefix family — the
 // sync contribution topic literally starts with the sync message prefix — resolves by rule,
 // not by entry order. Identity policies mirror the metrics.*ID constructors (the publish
-// side); metrics/roundtrip_test.go pins the two against each other.
+// side); metrics/tracer_test.go pins the two against each other.
 var registry = []descriptor{
 	{kind: KindBlock, topic: validator.BlockTopic, class: vcFixed,
 		decode: decodeAs(func(b *pb.Block) Identity {
