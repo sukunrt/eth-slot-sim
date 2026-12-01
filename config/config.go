@@ -194,6 +194,8 @@ type EPBS struct {
 // deadline, a merge takes MergeMsPerProof per input, and each hop verifies XMSSVerifyMs per
 // signature, AggregateVerifyMs per aggregate and MergedVerifyMs per merged proof. Defaults:
 // XMSS_SIGNATURE_SIZE of the consensus-specs pq branch, leanVM aggregation benchmarks.
+// SupersetAggregates (default on) is the aggregate gossip rule of consensus-specs pq: a node
+// ignores an aggregate whose bits an aggregate it has seen for the same committee contains.
 type PQ struct {
 	Enabled             bool    `json:"enabled"`
 	SignatureSize       int     `json:"signature_size"`
@@ -208,6 +210,7 @@ type PQ struct {
 	XMSSVerifyMs        float64 `json:"xmss_verify_ms"`
 	AggregateVerifyMs   float64 `json:"aggregate_verify_ms"`
 	MergedVerifyMs      float64 `json:"merged_verify_ms"`
+	SupersetAggregates  bool    `json:"superset_aggregates"`
 	// The aggregate, finality aggregate and merged aggregate topics: TransportGossipsub (also "")
 	// or TransportWoof.
 	AggregateTransport string `json:"aggregate_transport"`
@@ -373,7 +376,7 @@ func DefaultPQ() PQ {
 		Enabled: true, SignatureSize: 2404, ProofSize: 300_000, ProofAggregators: 4,
 		MergeFanIn: 16, MergeDueMs: 12000, ProveMsPerSignature: 0.8,
 		MergeMsPerProof: 83.125, XMSSVerifyMs: 0.01, AggregateVerifyMs: 6, MergedVerifyMs: 9,
-		AggregateTransport: TransportGossipsub,
+		SupersetAggregates: true, AggregateTransport: TransportGossipsub,
 	}
 }
 

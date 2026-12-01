@@ -771,7 +771,7 @@ func TestLoadRunFixtureContract(t *testing.T) {
 			MergeMode: config.PQMergeProofAggregators, ProofAggregators: 3,
 			InclusionDelaySlots: 2, MergeFanIn: 8, MergeDueMs: 9500, ProveMsPerSignature: 0.7,
 			MergeMsPerProof: 80, XMSSVerifyMs: 0.02, AggregateVerifyMs: 5, MergedVerifyMs: 8,
-			AggregateTransport: config.TransportWoof},
+			SupersetAggregates: true, AggregateTransport: config.TransportWoof},
 		ValidatorDistribution: config.DefaultValidatorDistribution(),
 	}
 	if !reflect.DeepEqual(a.Run, want) {

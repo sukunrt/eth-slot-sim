@@ -530,6 +530,7 @@ func TestPQProposerFromConfig(t *testing.T) {
 				t.Errorf("inclusion %+v not a merged input", in)
 			}
 		}
+		assertBestAggregatesHeld(t, a, clock)
 		for slot := range a.Params.NumSlots {
 			assertRoundAttestationCoverage(t, a, clock.Recorder, slot)
 			if got := len(blockReceivers[slot]); got != a.Params.N-1 {
@@ -732,4 +733,62 @@ func TestLegacyColumnsPQFromConfig(t *testing.T) {
 			t.Fatalf("%d inclusions, want %d", got, a.Params.NumSlots-2)
 		}
 	})
+}
+
+// assertBestAggregatesHeld checks the pq aggregate rule end to end: a node drops an FC aggregate
+// whose bits a seen one contains, so some never reach every node, yet every node holds, by arrival
+// or its own publish, an aggregate with the most bits of every (round, committee).
+func assertBestAggregatesHeld(t *testing.T, a *schedule.Assignment, clock *pubClock) {
+	t.Helper()
+	type key struct{ round, committee int }
+	most := map[key]int{}
+	for id := range clock.at {
+		if id.Kind == node.KindFinalityAggregate {
+			k := key{id.Slot, id.Subnet}
+			most[k] = max(most[k], ones(clock.Bits(id)))
+		}
+	}
+	held := map[key]map[int]bool{}
+	hold := func(id metrics.MsgID, nd int) {
+		k := key{id.Slot, id.Subnet}
+		if ones(clock.Bits(id)) == most[k] {
+			if held[k] == nil {
+				held[k] = map[int]bool{}
+			}
+			held[k][nd] = true
+		}
+	}
+	for id := range clock.at {
+		if id.Kind == node.KindFinalityAggregate {
+			hold(id, id.Attester)
+		}
+	}
+	for _, ar := range clock.Arrivals() {
+		if ar.ID.Kind == node.KindFinalityAggregate {
+			hold(ar.ID, ar.Node)
+		}
+	}
+	if len(most) == 0 {
+		t.Fatal("no FC aggregates published")
+	}
+	published, arrived := 0, 0
+	for id := range clock.at {
+		if id.Kind == node.KindFinalityAggregate {
+			published++
+		}
+	}
+	for _, ar := range clock.Arrivals() {
+		if ar.ID.Kind == node.KindFinalityAggregate {
+			arrived++
+		}
+	}
+	if arrived >= published*(a.Params.N-1) {
+		t.Errorf("%d FC aggregate arrivals of %d aggregates: none dropped", arrived, published)
+	}
+	for k := range most {
+		if got := len(held[k]); got != a.Params.N {
+			t.Errorf("round %d committee %d: %d nodes hold a best aggregate, want %d", k.round,
+				k.committee, got, a.Params.N)
+		}
+	}
 }

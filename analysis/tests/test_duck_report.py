@@ -501,6 +501,48 @@ EPOCH_MS = ca.SHADOW_EPOCH_NS // MS
 ONLY_FORMS = [["attestations"], ["aggregations"], ["attestations", "aggregations"]]
 
 
+def test_equivalence_pq_best_aggregates(tmp_path, capsys):
+    """pq: nodes drop an aggregate whose bits a seen one contains, so committee 0's 1-bit
+    aggregate (host 3) reaches only node 0, and that is no loss: every node holds host 1's 2-bit
+    one. Committee 1's only aggregate (host 2) never reaches node 3: the one real loss."""
+    lines = [
+        *[_fc_vote(0, v, -1, 1000) for v in range(4)],
+        _fc_agg(0, 0, 1, "Aw==", 9000),
+        _fc_agg(0, 0, 3, "AQ==", 9010),
+        _fc_agg(0, 1, 2, "AQ==", 9000),
+        _arr(0, 9, 0, 0, 1, -1, 9100),
+        _arr(2, 9, 0, 0, 1, -1, 9200),
+        _arr(3, 9, 0, 0, 1, -1, 9300),
+        _arr(0, 9, 0, 0, 3, -1, 9050),
+        _arr(0, 9, 0, 1, 2, -1, 9050),
+        _arr(1, 9, 0, 1, 2, -1, 9150),
+    ]
+    pq = {"enabled": True, "merge_mode": "proposer", "inclusion_delay_slots": 1}
+    run = _write_run(tmp_path, 4, lines, schedule=_inclusion_schedule(pq), supernodes={0})
+    raw = _assert_equivalent(run, capsys)
+    best = raw["kinds"]["finality_aggregates"]["best"]
+    assert (best["expected"], best["held"], best["missing"]) == (8, 7, 1)
+    assert best["missing_examples"] == [[3, 0, 1]]
+    assert best["cdf_ms"]["p100"] == 300.0
+    assert not raw["kinds"]["finality_aggregates"]["ok"] and raw["result"] == "FAIL"
+
+
+def test_equivalence_pq_without_superset(tmp_path, capsys):
+    """pq.superset_aggregates off: every aggregate must reach every node, so the per-aggregate
+    check decides, and there is no best section."""
+    lines = [
+        *[_fc_vote(0, v, -1, 1000) for v in range(4)],
+        _fc_agg(0, 0, 1, "Aw==", 9000),
+        _arr(0, 9, 0, 0, 1, -1, 9100),
+    ]
+    pq = {"enabled": True, "merge_mode": "proposer", "inclusion_delay_slots": 1,
+          "superset_aggregates": False}
+    run = _write_run(tmp_path, 4, lines, schedule=_inclusion_schedule(pq), supernodes={0})
+    raw = _assert_equivalent(run, capsys)
+    assert "best" not in raw["kinds"]["finality_aggregates"]
+    assert not raw["kinds"]["finality_aggregates"]["ok"]
+
+
 def _at(slot, ms):
     """ms into a slot on the Shadow clock: startup 1 s, 12 s slots (_only_run)."""
     return EPOCH_MS + 1000 + slot * 12_000 + ms

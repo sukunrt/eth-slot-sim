@@ -341,6 +341,29 @@ def _global_kind(
     return rep, ok
 
 
+def _best_kind(con, label: str, kind: int, rep: dict, n: int) -> bool:
+    """check_arrivals._best_kind on the event tables: held = the first arrival of a best
+    aggregate at each node, or its aggregator's own publish."""
+    rows = con.execute(
+        f"SELECT slot, subnet, attester, t_ns, bits FROM publishes "
+        f"WHERE kind = {kind} AND bits IS NOT NULL"
+    ).fetchall()
+    best = ca.best_aggregates((s, sub, a, t, base64.b64decode(b)) for s, sub, a, t, b in rows)
+    _insert(con, f"best_k{kind}", "slot BIGINT, subnet BIGINT, agg BIGINT, t_ns BIGINT",
+            [(s, sub, a, t) for (s, sub), (times, _) in best.items() for a, t in times.items()])
+    held = con.execute(
+        f"""SELECT node, slot, subnet, min(t_ns) FROM (
+            SELECT agg AS node, slot, subnet, t_ns FROM best_k{kind}
+            UNION ALL
+            SELECT a.node, a.slot, a.subnet, a.t_ns FROM arrivals a JOIN best_k{kind} b
+            ON a.kind = {kind} AND a.slot = b.slot AND a.subnet = b.subnet
+            AND a.attester = b.agg WHERE a.node != b.agg)
+        GROUP BY node, slot, subnet"""
+    ).fetchall()
+    held_map = {(nd, s, sub): t for nd, s, sub, t in held}
+    return ca.apply_best(rep, ca.best_report(label, best, held_map, n))
+
+
 def _ac_votes(
     con,
     schedule_data: dict,
@@ -615,6 +638,7 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
 
     if schedule_data is not None:
         n = schedule_data["params"]["n"]
+        pq = ca.superset_on(schedule_data)
         _insert(con, "nodes_n", "node BIGINT", [(i,) for i in range(n)])
 
         # PTC votes (ePBS family; same relative position as the reference).
@@ -634,6 +658,8 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
             rep, k_ok = _global_kind(
                 con, "aggregate", "aggregates (distinct)", ca.AGGREGATE_KIND, published, n
             )
+            if pq:
+                k_ok = _best_kind(con, "aggregate", ca.AGGREGATE_KIND, rep, n)
             ok = ok and k_ok
             kinds["aggregates"] = rep
 
@@ -698,6 +724,9 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
                     con, "finality aggregate", "finality aggregates (distinct)",
                     ca.FINALITY_AGGREGATE_KIND, published, n,
                 )
+                if pq:
+                    k_ok = _best_kind(con, "finality aggregate", ca.FINALITY_AGGREGATE_KIND,
+                                      rep, n)
                 ok = ok and k_ok
                 kinds["finality_aggregates"] = rep
             if wire.attestations and fc_aggregators:

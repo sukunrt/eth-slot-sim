@@ -350,6 +350,99 @@ def merge_mode(schedule_data: dict) -> str | None:
     return pq.get("merge_mode") if pq.get("enabled") else None
 
 
+def superset_on(schedule_data: dict) -> bool:
+    """Whether the run drops aggregates by the superset rule: pq on and pq.superset_aggregates
+    (on by default; runs from before the knob had the rule whenever pq was on)."""
+    pq = schedule_data.get("run", {}).get("pq") or {}
+    return bool(pq.get("enabled")) and pq.get("superset_aggregates", True)
+
+
+BestAggregates = dict[tuple[int, int], tuple[dict[int, int], int]]
+
+
+def best_aggregates(published: Iterable[tuple[int, int, int, int, bytes]]) -> BestAggregates:
+    """Per (slot, committee) of the published (slot, committee, aggregator, t_ns, bits): the
+    aggregators whose aggregate has the most bits, with their publish instants, and the first of
+    those instants. Under pq a node drops an aggregate whose bits a seen one contains
+    (consensus-specs pq), so not every aggregate reaches every node, but every node should end up
+    holding one of these."""
+    by_key: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
+    for slot, subnet, agg, t, bits in published:
+        count = int.from_bytes(bits, "little").bit_count()
+        by_key.setdefault((slot, subnet), []).append((count, agg, t))
+    best: BestAggregates = {}
+    for key, aggs in by_key.items():
+        top = max(c for c, _, _ in aggs)
+        times = {agg: t for c, agg, t in aggs if c == top}
+        best[key] = (times, min(times.values()))
+    return best
+
+
+def best_report(label: str, best: BestAggregates, held: dict[tuple[int, int, int], int],
+                n: int) -> dict:
+    """Per node and (slot, committee): whether and when the node first held a best aggregate
+    (held: (node, slot, committee) → t_ns, by arrival or its own publish), from the first
+    publish of one."""
+    missing: list[tuple[int, int, int]] = []
+    delays_ms: list[float] = []
+    for (slot, subnet), (_times, first) in sorted(best.items()):
+        for node in range(n):
+            t = held.get((node, slot, subnet))
+            if t is None:
+                missing.append((node, slot, subnet))
+            else:
+                delays_ms.append((t - first) / 1e6)
+    rep = {
+        "expected": n * len(best),
+        "held": n * len(best) - len(missing),
+        "missing": len(missing),
+        "cdf_ms": cdf(delays_ms),
+        "missing_examples": [list(m) for m in missing[:20]],
+    }
+    c = rep["cdf_ms"]
+    print(f"  best {label} per committee (pq): held {rep['held']}/{rep['expected']}, "
+          f"missing {rep['missing']}")
+    if delays_ms:
+        print(f"  best {label} CDF (ms): p50={c['p50']:.1f} p90={c['p90']:.1f} "
+              f"p99={c['p99']:.1f} p100={c['p100']:.1f}")
+    return rep
+
+
+def apply_best(rep: dict, best: dict) -> bool:
+    """Under pq an aggregate that a node drops is no loss: the kind passes when nothing leaked
+    or arrived twice and every node holds a best aggregate of every committee."""
+    rep["best"] = best
+    rep["ok"] = not rep["leaked"] and not rep["duplicates"] and not best["missing"]
+    return rep["ok"]
+
+
+def _best_held(
+    best: BestAggregates, kind: int, arrs: list[Arrival]
+) -> dict[tuple[int, int, int], int]:
+    held: dict[tuple[int, int, int], int] = {}
+    for (slot, subnet), (times, _first) in best.items():
+        for agg, t in times.items():
+            held[(agg, slot, subnet)] = t
+    for node, k, slot, subnet, agg, _o, t in arrs:
+        if k != kind or node == agg or agg not in best.get((slot, subnet), ({}, 0))[0]:
+            continue
+        key = (node, slot, subnet)
+        if key not in held or t < held[key]:
+            held[key] = t
+    return held
+
+
+def _best_kind(label: str, kind: int, rep: dict, n: int, pubs: dict[PubKey, tuple[int, int]],
+               arrs: list[Arrival], bits: Bits) -> bool:
+    published = [
+        (slot, subnet, agg, pubs[(k, slot, subnet, agg, -1)][0], b)
+        for (k, slot, subnet, agg), b in bits.items()
+        if k == kind and (k, slot, subnet, agg, -1) in pubs
+    ]
+    best = best_aggregates(published)
+    return apply_best(rep, best_report(label, best, _best_held(best, kind, arrs), n))
+
+
 def merge_report(merges: list[Merge], mode: str | None) -> dict:
     """The pq merges: per round, who merged how many of its committees and when (ms into the
     round, on the prover: start after any earlier job). A proposer merge also has its due (the
@@ -1632,6 +1725,9 @@ def build_report(run_dir: Path) -> dict:
             )
 
     if schedule_data is not None:
+        pq = superset_on(schedule_data)
+        agg_bits: Bits = parse_inclusion_events(lines)[1] if pq else {}
+
         # PTC votes (ePBS family; present when the schedule draws ptc_voters): the AC-vote
         # coverage shape, headline = the payload-present fraction over the scheduled votes.
         if wire.blocks and schedule_data["slots"] and schedule_data["slots"][0].get("ptc_voters"):
@@ -1655,10 +1751,14 @@ def build_report(run_dir: Path) -> dict:
         if (wire.aggregates and schedule_data["slots"]
                 and schedule_data["slots"][0].get("aggregators")):
             gres = analyze_aggregates(pubs, arrs, schedule_data)
-            ok = ok and gres.ok
             kinds["aggregates"] = _kind_report(
                 "aggregate", "aggregates (distinct)", gres, pubs, arrs, AGGREGATE_KIND
             )
+            k_ok = gres.ok
+            if pq:
+                k_ok = _best_kind("aggregate", AGGREGATE_KIND, kinds["aggregates"],
+                                  schedule_data["params"]["n"], pubs, arrs, agg_bits)
+            ok = ok and k_ok
 
         if wire.blocks and schedule_data.get("column_subscribers"):
             custodiers = {col: set(m) for col, m in enumerate(schedule_data["column_subscribers"])}
@@ -1707,11 +1807,16 @@ def build_report(run_dir: Path) -> dict:
             fc_aggregators = any(sp.get("finality_aggregators") for sp in schedule_data["slots"])
             if wire.aggregates and fc_aggregators:
                 fares = analyze_finality_aggregates(pubs, arrs, schedule_data)
-                ok = ok and fares.ok
                 kinds["finality_aggregates"] = _kind_report(
                     "finality aggregate", "finality aggregates (distinct)",
                     fares, pubs, arrs, FINALITY_AGGREGATE_KIND,
                 )
+                k_ok = fares.ok
+                if pq:
+                    k_ok = _best_kind("finality aggregate", FINALITY_AGGREGATE_KIND,
+                                      kinds["finality_aggregates"], schedule_data["params"]["n"],
+                                      pubs, arrs, agg_bits)
+                ok = ok and k_ok
             # Coverage at the aggregation deadline: a headline metric (per AC slot — k points
             # per fslot), not a pass/fail invariant.
             if wire.attestations and fc_aggregators:

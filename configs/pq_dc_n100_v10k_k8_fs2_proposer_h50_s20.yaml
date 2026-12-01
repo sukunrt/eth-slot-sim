@@ -4,7 +4,7 @@
 # signatures for 0.5 s after the 9 s deadline. The proposer of slot n + 2 merges round n's 2
 # aggregates into its consensus block. FC attestations staggered per validator: 6 buckets
 # at 0-5 s (1/6 a second, + U(0, 200 ms)). ePBS: 3 blobs, 500 KB payload, PTC votes on payload
-# arrival. 8 slots.
+# arrival. 4 slots.
 topology:
   num_nodes: 100
   degree: 50
@@ -48,14 +48,14 @@ epbs:
   payload_jitter_ms: 0
   ptc_size: 512
   ptc_due_ms: 9000
-num_slots: 8
+num_slots: 4
 slot_duration_seconds: 12
 block_size: 500000
 jitter_ms: 0
 startup_seconds: 240
 mesh_join_stagger_seconds: 30
 drain_seconds: 30
-stop_time_minutes: 7
+stop_time_minutes: 6
 log_level: warning
 gossipsub_bandwidth_log: true
 seed: 1

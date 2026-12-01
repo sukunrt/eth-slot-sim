@@ -877,6 +877,7 @@
       "xmss_verify_ms": 0.02,
       "aggregate_verify_ms": 5,
       "merged_verify_ms": 8,
+      "superset_aggregates": true,
       "aggregate_transport": "woof"
     },
     "validator_distribution": {

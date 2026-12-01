@@ -1,0 +1,60 @@
+# PQ-DC, proposer merge: 100 nodes (~50% supernodes, home 25/50 Mbps), 16k validators,
+# 160 per node. Finality: 8 rounds per finality slot (2,000 FC attestations a slot), 1 finality
+# subnet, 64 aggregators. FC attestations staggered per validator: 7 buckets at 0-6 s (+ U(0,
+# 200 ms)). Aggregation deadline 8.04 s (67% of the slot); an aggregator proves its 2,000 XMSS
+# signatures for 1.6 s. No superset rule: every aggregate goes to every node. The proposer of
+# slot n + 2 merges round n's aggregate into its consensus block. ePBS: 3 blobs, 500 KB payload,
+# PTC votes on payload arrival. 6 slots.
+topology:
+  num_nodes: 100
+  degree: 50
+  seed: 12
+  super_node_fraction: 0.5
+  latency_multiple: 1.0
+gossipsub:
+  d: 8
+  d_low: 6
+  d_high: 12
+attestation:
+  enabled: false
+  validators: 16000
+  attestation_due_ms: 3000
+  aggregate_due_ms: 9000
+data_columns:
+  enabled: true
+  num_columns: 128
+  blobs: 3
+  full_custody_fraction: 1.0
+decoupled_consensus:
+  enabled: true
+  ac_vote_size: 1024
+  ac_slots_per_finality_slot: 8
+  fs_subnets: 1
+  finality_attestation_aggregators: 64
+  fc_attestation_stagger: true
+  fc_attestation_stagger_step_ms: 1000
+  fc_attestation_stagger_tail_ms: 1500
+  round_aggregation_fraction: 67
+pq:
+  enabled: true
+  merge_mode: proposer
+  inclusion_delay_slots: 2
+  superset_aggregates: false
+epbs:
+  enabled: true
+  consensus_block_size: 6500
+  payload_offset_ms: 0
+  payload_jitter_ms: 0
+  ptc_size: 512
+  ptc_due_ms: 9000
+num_slots: 6
+slot_duration_seconds: 12
+block_size: 500000
+jitter_ms: 0
+startup_seconds: 240
+mesh_join_stagger_seconds: 30
+drain_seconds: 30
+stop_time_minutes: 6
+log_level: warning
+gossipsub_bandwidth_log: true
+seed: 1
