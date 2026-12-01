@@ -14,7 +14,6 @@ import (
 	"github.com/ethp2p/slot-sim/config"
 	"github.com/ethp2p/slot-sim/driver"
 	"github.com/ethp2p/slot-sim/metrics"
-	"github.com/ethp2p/slot-sim/netsim"
 	"github.com/ethp2p/slot-sim/node"
 	"github.com/ethp2p/slot-sim/pb"
 	"github.com/ethp2p/slot-sim/schedule"
@@ -384,8 +383,7 @@ func runConfig(t *testing.T, yaml string,
 		if err != nil {
 			t.Fatal(err)
 		}
-		nw := fleetNetsim(t, a, netsim.Config{N: a.Params.N, P: 4, Seed: 1,
-			MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
+		nw := fleetNetsim(t, a, 4)
 		clock := &pubClock{Recorder: metrics.NewRecorder(), at: map[metrics.MsgID]time.Time{}}
 		runStart := runFleet(t, nw, a, clock)
 		check(t, a, clock, runStart)

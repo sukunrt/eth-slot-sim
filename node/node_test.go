@@ -13,8 +13,24 @@ import (
 
 	"github.com/ethp2p/slot-sim/netsim"
 	"github.com/ethp2p/slot-sim/node"
+	"github.com/ethp2p/slot-sim/topology"
 	"github.com/ethp2p/slot-sim/validator"
 )
+
+// newNetsim is a count-node network at peer degree k, with 5 ms on every link and home
+// bandwidth on every node.
+func newNetsim(t *testing.T, count, k int) *netsim.Netsim {
+	t.Helper()
+	nw, err := netsim.New(topology.Draw(topology.Params{
+		NumNodes: count, Degree: k, Seed: 1, MinLatencyMs: 5,
+		Bandwidth: topology.Bandwidth{HomeUp: 25, HomeDown: 50, SuperUp: 1024, SuperDown: 1024},
+	}, topology.Groups{}))
+	if err != nil {
+		t.Fatalf("netsim: %v", err)
+	}
+	t.Cleanup(nw.Close)
+	return nw
+}
 
 // buildNodes wires count passive Node objects to a netsim. No validator, tracer,
 // or slot clock — those belong to a Driver; these tests drive the node directly.
@@ -56,11 +72,7 @@ func bringUp(t *testing.T, ctx context.Context, nodes []*node.Node, nw *netsim.N
 // aggregator's post-publish drop). Idempotent; a never-subscribed topic is a no-op.
 func TestNodeUnsubscribe(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		nw, err := netsim.New(netsim.Config{N: 3, P: 2, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
-		if err != nil {
-			t.Fatalf("netsim: %v", err)
-		}
-		t.Cleanup(nw.Close)
+		nw := newNetsim(t, 3, 2)
 
 		nodes := buildNodes(nw, 3)
 		got := make(chan node.Received, 8)
@@ -138,11 +150,7 @@ func TestNodeUnsubscribe(t *testing.T) {
 // still pays its batched cost.
 func TestPublishBurstNotSelfVerified(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		nw, err := netsim.New(netsim.Config{N: 2, P: 1, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
-		if err != nil {
-			t.Fatalf("netsim: %v", err)
-		}
-		t.Cleanup(nw.Close)
+		nw := newNetsim(t, 2, 1)
 
 		nodes := buildNodes(nw, 2)
 		const window = 500 * time.Millisecond
@@ -201,11 +209,7 @@ func TestPublishBurstNotSelfVerified(t *testing.T) {
 // registration must lift the cap: 1500 in-flight on one topic, none dropped.
 func TestFloodBeyondTopicValidatorConcurrency(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		nw, err := netsim.New(netsim.Config{N: 2, P: 1, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
-		if err != nil {
-			t.Fatalf("netsim: %v", err)
-		}
-		t.Cleanup(nw.Close)
+		nw := newNetsim(t, 2, 1)
 
 		nodes := buildNodes(nw, 2)
 		for _, nd := range nodes {
@@ -251,12 +255,7 @@ func TestFloodBeyondTopicValidatorConcurrency(t *testing.T) {
 // 100 ms window, by kind and by topic, and Close logs the last window.
 func TestBandwidthLogger(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		nw, err := netsim.New(netsim.Config{N: 2, P: 1, Seed: 1,
-			MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
-		if err != nil {
-			t.Fatalf("netsim: %v", err)
-		}
-		t.Cleanup(nw.Close)
+		nw := newNetsim(t, 2, 1)
 
 		nodes := buildNodes(nw, 2)
 		var buf bytes.Buffer
@@ -312,11 +311,7 @@ func TestBandwidthLogger(t *testing.T) {
 // one only the union of the seen ones covers.
 func TestSupersetAggregatesIgnoresCoveredBits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		nw, err := netsim.New(netsim.Config{N: 2, P: 1, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
-		if err != nil {
-			t.Fatalf("netsim: %v", err)
-		}
-		t.Cleanup(nw.Close)
+		nw := newNetsim(t, 2, 1)
 		nodes := buildNodes(nw, 2)
 		nodes[1].SupersetAggregates = true
 		got := make(chan node.Received, 8)

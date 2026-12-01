@@ -245,7 +245,7 @@ func (p Params) edges(nodes []Node, adj []map[int]bool) []Edge {
 // random spanning tree per Connected group, a link from each publisher into each PublishInto
 // group it does not reach, a spanning tree and a co-member fill per Dense group, then random
 // fill toward K. Group edges count toward K, so the real degree can exceed it. The draw order
-// is fixed, so one input gives one topology.json. Mirrors netsim's discv5Graph.
+// is fixed, so one input gives one topology.json.
 func Draw(p Params, g Groups) *Topology {
 	r := rng.New(p.Seed)
 	nodes := p.nodes(newCountrySelector(r))

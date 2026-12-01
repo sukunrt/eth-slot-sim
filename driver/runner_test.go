@@ -21,6 +21,7 @@ import (
 	"github.com/ethp2p/slot-sim/node"
 	"github.com/ethp2p/slot-sim/pb"
 	"github.com/ethp2p/slot-sim/schedule"
+	"github.com/ethp2p/slot-sim/topology"
 	"github.com/ethp2p/slot-sim/validator"
 	ma "github.com/multiformats/go-multiaddr"
 	"google.golang.org/protobuf/proto"
@@ -42,15 +43,31 @@ func testRun() config.Config {
 	}
 }
 
-// fleetNetsim builds the in-process network for an assignment and copies its graph into
-// a.Peers — the peers section simctl writes for a real run, which is what RunNode dials.
-func fleetNetsim(t *testing.T, a *schedule.Assignment, cfg netsim.Config) *netsim.Netsim {
+var testBandwidth = topology.Bandwidth{HomeUp: 25, HomeDown: 50, SuperUp: 1024, SuperDown: 1024}
+
+// fixedParams is n nodes at peer degree k, with 5 ms on every link and home bandwidth.
+func fixedParams(n, k int) topology.Params {
+	return topology.Params{NumNodes: n, Degree: k, Seed: 1, MinLatencyMs: 5,
+		Bandwidth: testBandwidth}
+}
+
+// newNetsim is the in-process network of the topology drawn from p and g.
+func newNetsim(t *testing.T, p topology.Params, g topology.Groups) *netsim.Netsim {
 	t.Helper()
-	nw, err := netsim.NewWithSchedule(a, cfg)
+	nw, err := netsim.New(topology.Draw(p, g))
 	if err != nil {
 		t.Fatalf("netsim: %v", err)
 	}
 	t.Cleanup(nw.Close)
+	return nw
+}
+
+// fleetNetsim builds the network for an assignment, at peer degree k over the assignment's
+// groups, and copies its graph into a.Peers — the peers section simctl writes for a real run,
+// which is what RunNode dials.
+func fleetNetsim(t *testing.T, a *schedule.Assignment, k int) *netsim.Netsim {
+	t.Helper()
+	nw := newNetsim(t, fixedParams(a.Params.N, k), a.Groups())
 	attachPeers(a, nw)
 	return nw
 }
@@ -132,13 +149,7 @@ func buildScenarioCfg(t *testing.T, a *schedule.Assignment, due time.Duration,
 	t.Helper()
 	n := a.Params.N
 	const slotDur = 12 * time.Second
-	nw, err := netsim.NewWithSchedule(a, netsim.Config{
-		N: n, P: peersP, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,
-	})
-	if err != nil {
-		t.Fatalf("netsim: %v", err)
-	}
-	t.Cleanup(nw.Close)
+	nw := newNetsim(t, fixedParams(n, peersP), a.Groups())
 
 	s := &scenario{a: a, nw: nw, slotDur: slotDur}
 	for i := range n {
@@ -414,14 +425,8 @@ func TestLargeBlockDisseminates(t *testing.T) {
 		}
 		a.Run.BlockSize, a.Run.SlotDurationSeconds, a.Run.JitterMs =
 			blockSize, int(slotDur/time.Second), 1000
-		nw, err := netsim.New(netsim.Config{
-			N: n, P: 4, SuperFrac: 0.0, Seed: 1,
-			MinLatency: 10 * time.Millisecond, MaxLatency: 50 * time.Millisecond,
-		})
-		if err != nil {
-			t.Fatalf("netsim: %v", err)
-		}
-		t.Cleanup(nw.Close)
+		nw := newNetsim(t, topology.Params{NumNodes: n, Degree: 4, Seed: 1, MinLatencyMs: 10,
+			LatencyMultiple: 1, Bandwidth: testBandwidth}, topology.Groups{})
 		attachPeers(a, nw)
 
 		rec := metrics.NewRecorder()
@@ -453,14 +458,9 @@ func TestNNodesCyclicDissemination(t *testing.T) {
 		}
 		a.Run.BlockSize, a.Run.SlotDurationSeconds = 16*1024, int(slotDur/time.Second)
 		a.Run.JitterMs, a.Run.VerifyDelayMs = 1000, 10
-		nw, err := netsim.New(netsim.Config{
-			N: n, P: 20, SuperFrac: 0.20, Seed: 1,
-			MinLatency: 10 * time.Millisecond, MaxLatency: 150 * time.Millisecond,
-		})
-		if err != nil {
-			t.Fatalf("netsim: %v", err)
-		}
-		t.Cleanup(nw.Close)
+		nw := newNetsim(t, topology.Params{NumNodes: n, Degree: 20, Seed: 1,
+			Supers: topology.SupernodeIDs(n, 0.20, 1), MinLatencyMs: 10, LatencyMultiple: 1,
+			Bandwidth: testBandwidth}, topology.Groups{})
 		attachPeers(a, nw)
 
 		rec := metrics.NewRecorder()
@@ -549,9 +549,7 @@ func aggFleet(t *testing.T, a *schedule.Assignment, aggDueMs int) *netsim.Netsim
 	a.Run.Attestation.Enabled, a.Run.OffsetMs, a.Run.Attestation.BatchWindowMs = true, 200, 10
 	a.Run.Attestation.AttestationDueMs, a.Run.Attestation.AggregateDueMs = 4000, aggDueMs
 	n := a.Params.N
-	return fleetNetsim(t, a, netsim.Config{
-		N: n, P: n - 1, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,
-	})
+	return fleetNetsim(t, a, n-1)
 }
 
 type aggKey struct{ subnet, aggregator int }
@@ -754,9 +752,7 @@ func TestBlockOnlyKeepsScheduleDropsAttestations(t *testing.T) {
 
 		a.Run = testRun()
 		a.Run.Attestation.Enabled, a.Run.Attestation.AttestationDueMs = false, 4000
-		nw := fleetNetsim(t, a, netsim.Config{
-			N: 4, P: 3, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,
-		})
+		nw := fleetNetsim(t, a, 3)
 
 		tr := &timeTracer{}
 		runFleet(t, nw, a, tr)
@@ -1664,8 +1660,7 @@ func TestFCCommitteesFromSchedule(t *testing.T) {
 		a.Run.DecoupledConsensus = config.DecoupledConsensus{Enabled: true,
 			FCAttestationOffsetMs: 5000, RoundAggregationFraction: 75,
 			FCCommitteesPerSubnetPerSlot: 2}
-		nw := fleetNetsim(t, a, netsim.Config{N: a.Params.N, P: 6, Seed: 1,
-			MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
+		nw := fleetNetsim(t, a, 6)
 		clock := &pubClock{Recorder: metrics.NewRecorder(),
 			at: map[metrics.MsgID]time.Time{}}
 		runStart := runFleet(t, nw, a, clock)
@@ -1946,14 +1941,7 @@ func TestBlockPublishJitterWindow(t *testing.T) {
 				Run:    testRun(),
 			}
 			a.Run.OffsetMs, a.Run.JitterMs = int(offset/time.Millisecond), int(jitter/time.Millisecond)
-			nw, err := netsim.New(netsim.Config{
-				N: 2, P: 1, Seed: 1,
-				MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,
-			})
-			if err != nil {
-				t.Fatalf("netsim: %v", err)
-			}
-			t.Cleanup(nw.Close)
+			nw := newNetsim(t, fixedParams(2, 1), topology.Groups{})
 			attachPeers(a, nw)
 
 			tr := &timeTracer{}
@@ -2798,8 +2786,7 @@ func TestStaggeredFCAttestationsFromSchedule(t *testing.T) {
 			FCAttestationOffsetMs: 5000, RoundAggregationFraction: 75,
 			FCAttestationStagger: true, FCAttestationStaggerTailMs: 2000,
 			FCAttestationStaggerStepMs: 1000}
-		nw := fleetNetsim(t, a, netsim.Config{N: a.Params.N, P: 6, Seed: 1,
-			MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond})
+		nw := fleetNetsim(t, a, 6)
 		clock := &pubClock{Recorder: metrics.NewRecorder(),
 			at: map[metrics.MsgID]time.Time{}}
 		runStart := runFleet(t, nw, a, clock)
@@ -3096,9 +3083,7 @@ func syncContribFleet(t *testing.T, a *schedule.Assignment, aggDueMs int) *netsi
 	a.Run.Sync.Enabled, a.Run.OffsetMs, a.Run.Attestation.BatchWindowMs = true, 200, 10
 	a.Run.Attestation.AggregateDueMs = aggDueMs
 	n := a.Params.N
-	return fleetNetsim(t, a, netsim.Config{
-		N: n, P: n - 1, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,
-	})
+	return fleetNetsim(t, a, n-1)
 }
 
 type syncContribKey struct{ subnet, aggregator int }
@@ -3346,10 +3331,7 @@ func syncFullFleet(t *testing.T, a *schedule.Assignment, peersP int) *netsim.Net
 	a.Run = testRun()
 	a.Run.Sync.Enabled, a.Run.OffsetMs, a.Run.Attestation.BatchWindowMs = true, 200, 10
 	a.Run.Attestation.AttestationDueMs, a.Run.Attestation.AggregateDueMs = 4000, 8000
-	n := a.Params.N
-	return fleetNetsim(t, a, netsim.Config{
-		N: n, P: peersP, Seed: 1, MinLatency: 5 * time.Millisecond, MaxLatency: 5 * time.Millisecond,
-	})
+	return fleetNetsim(t, a, peersP)
 }
 
 // A sized sync run produces the headline outputs: the per-subnet message arrival CDF +

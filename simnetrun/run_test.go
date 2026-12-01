@@ -59,9 +59,9 @@ func TestRun(t *testing.T) {
 	// the CSV write stays outside synctest (no file I/O against the fake clock).
 	rec := metrics.NewRecorder()
 	synctest.Test(t, func(t *testing.T) {
-		nw, err := netsim.NewFromTopology(topo)
+		nw, err := netsim.New(topo)
 		if err != nil {
-			t.Fatalf("NewFromTopology: %v", err)
+			t.Fatalf("netsim: %v", err)
 		}
 		t.Cleanup(nw.Close)
 

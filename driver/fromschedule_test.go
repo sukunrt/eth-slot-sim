@@ -12,21 +12,15 @@ import (
 	"github.com/ethp2p/slot-sim/config"
 	"github.com/ethp2p/slot-sim/driver"
 	"github.com/ethp2p/slot-sim/metrics"
-	"github.com/ethp2p/slot-sim/netsim"
 	"github.com/ethp2p/slot-sim/node"
 	"github.com/ethp2p/slot-sim/schedule"
+	"github.com/ethp2p/slot-sim/topology"
 )
 
 // buildNode0 runs the config builder for node 0 over a throwaway 2-node netsim.
 func buildNode0(t *testing.T, a *schedule.Assignment) (*node.Node, error) {
 	t.Helper()
-	nw, err := netsim.New(netsim.Config{
-		N: 2, P: 1, Seed: 1, MinLatency: time.Millisecond, MaxLatency: time.Millisecond,
-	})
-	if err != nil {
-		t.Fatalf("netsim: %v", err)
-	}
-	t.Cleanup(nw.Close)
+	nw := newNetsim(t, fixedParams(2, 1), topology.Groups{})
 	nd, _, err := driver.NewNodeFromSchedule(a, 0, nw.Host(0), nw, metrics.NewRecorder())
 	return nd, err
 }

@@ -14,7 +14,7 @@ import (
 
 // FinalityGroupDegree is the same-subnet neighbour floor for finality-subnet members: the
 // attestation flood needs every member able to form a full D=8 mesh, which the connectivity tree
-// alone (leaves at degree 1) cannot give. Mirrored by netsim's finalityGroupDegree.
+// alone (leaves at degree 1) cannot give.
 const FinalityGroupDegree = 12
 
 // Generate validates c, draws the schedule and the topology, and returns the complete
@@ -39,10 +39,6 @@ func Generate(c *config.Config) (*Assignment, *topology.Topology, error) {
 			countries[i] = p.Country
 		}
 	}
-	publishers := make([]int, len(a.Slots))
-	for i, sp := range a.Slots {
-		publishers[i] = sp.Proposer
-	}
 	topo := topology.Draw(topology.Params{
 		NumNodes:        t.NumNodes,
 		Degree:          t.Degree,
@@ -53,16 +49,27 @@ func Generate(c *config.Config) (*Assignment, *topology.Topology, error) {
 		LatencyMultiple: t.LatencyMultiple,
 		Bandwidth: topology.Bandwidth{HomeUp: t.HomeUploadMbps, HomeDown: t.HomeDownloadMbps,
 			SuperUp: t.SuperUploadMbps, SuperDown: t.SuperDownloadMbps},
-	}, topology.Groups{
+	}, a.Groups())
+	a.Run = *c
+	a.Peers = topo.PeerLists()
+	return a, topo, nil
+}
+
+// Groups are the node sets the peer graph must serve: each subnet, column and sync group
+// floods within itself, each proposer publishes into the column groups, and the finality
+// subnets carry the attestation flood.
+func (a *Assignment) Groups() topology.Groups {
+	publishers := make([]int, len(a.Slots))
+	for i, sp := range a.Slots {
+		publishers[i] = sp.Proposer
+	}
+	return topology.Groups{
 		Connected:   slices.Concat(a.SubnetSubscribers, a.ColumnSubscribers, a.SyncSubscribers),
 		Publishers:  publishers,
 		PublishInto: a.ColumnSubscribers,
 		Dense:       a.FinalitySubscribers,
 		DenseDegree: FinalityGroupDegree,
-	})
-	a.Run = *c
-	a.Peers = topo.PeerLists()
-	return a, topo, nil
+	}
 }
 
 func supernodes(c *config.Config) []int {

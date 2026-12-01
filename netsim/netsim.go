@@ -1,18 +1,12 @@
-// Package netsim builds a simnet-backed network of libp2p hosts for the
-// simulator and is the in-process side of the Network seam (PeerAddr by node
-// number). It builds either from a country-aware topology.json shared with the
-// Shadow backend (NewFromTopology — same countries, per-edge latencies,
-// bandwidths, and peer set, so the two backends compare like for like) or from a
-// self-contained random graph with uniform latency for quick local runs (New).
-// The topology is pure network data: node and validator stay backend- and
-// topology-agnostic.
+// Package netsim builds a simnet-backed network of libp2p hosts and is the in-process side
+// of the Network seam (PeerAddr by node number). The network comes from a topology.Topology,
+// the same value Shadow's GML is built from: bandwidths, per-edge latencies and the peer
+// graph. So the two backends compare like for like, and netsim draws nothing itself.
 package netsim
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
-	"math/rand/v2"
 	"net"
 	"time"
 
@@ -29,35 +23,7 @@ import (
 	"github.com/ethp2p/slot-sim/topology"
 )
 
-// Bandwidth classes in Mbps. Supernodes get ~1 Gbps; regular nodes are
-// asymmetric home-staker links. These mirror the config's default classes so the
-// random and topology paths place the same classes.
-const (
-	regularUpMbps   = 25
-	regularDownMbps = 50
-	superMbps       = 1024
-)
-
 const listenPort = 8000
-
-// Distinct PCG stream IDs so latency, supernode, and peer-graph draws from the
-// same Config.Seed don't correlate. The values are arbitrary, only distinct.
-const (
-	latencyStream = 1
-	supersStream  = 2
-	peersStream   = 3
-)
-
-// Config parameterizes a network. Requires MaxLatency >= MinLatency;
-// MinLatency == MaxLatency yields a fixed (static) per-link latency.
-type Config struct {
-	N          int
-	P          int     // target peers per node
-	SuperFrac  float64 // fraction of nodes that are supernodes
-	Seed       uint64
-	MinLatency time.Duration
-	MaxLatency time.Duration
-}
 
 // Netsim is a built network: hosts on one shared simnet, plus the peer graph.
 type Netsim struct {
@@ -67,26 +33,10 @@ type Netsim struct {
 	supers map[int]bool
 }
 
-// New builds a self-contained random network: a bounded-degree peer graph,
-// uniform per-link latency, and a seeded supernode share. For quick local runs
-// and tests; NewFromTopology is the country-aware, Shadow-comparable path.
-func New(cfg Config) (*Netsim, error) {
-	supers := pickSupernodes(cfg.N, cfg.SuperFrac, cfg.Seed)
-	sim := &simnet.Simnet{LatencyFunc: latencyFunc(cfg.N, cfg.Seed, cfg.MinLatency, cfg.MaxLatency)}
-	hosts, err := buildHosts(sim, cfg.N, func(i int) simnet.NodeBiDiLinkSettings { return linkSettings(supers[i]) })
-	if err != nil {
-		return nil, err
-	}
-	sim.Start()
-	return &Netsim{sim: sim, hosts: hosts, peers: peerGraph(cfg.N, cfg.P, cfg.Seed), supers: supers}, nil
-}
-
-// NewFromTopology builds a network from a topology: per-node bandwidth,
-// directed per-edge country latency, and the topology's edges as the peer
-// graph. It consumes the same topology.json the Shadow backend does, so a
-// simnet run and a Shadow run of one topology are directly comparable. Node
-// numbers must form the contiguous range [0, len(Nodes)).
-func NewFromTopology(topo *topology.Topology) (*Netsim, error) {
+// New builds a network from a topology: per-node bandwidth, directed per-edge latency, and
+// the topology's edges as the peer graph. Node numbers must form the contiguous range
+// [0, len(Nodes)).
+func New(topo *topology.Topology) (*Netsim, error) {
 	n := len(topo.Nodes)
 	links := make([]simnet.NodeBiDiLinkSettings, n)
 	placed := make([]bool, n)
@@ -168,44 +118,12 @@ func (nw *Netsim) Close() {
 	nw.sim.Close()
 }
 
-func linkSettings(super bool) simnet.NodeBiDiLinkSettings {
-	if super {
-		return bwLinkSettings(superMbps, superMbps)
-	}
-	return bwLinkSettings(regularUpMbps, regularDownMbps)
-}
-
 // bwLinkSettings builds a bidirectional link from upload/download bandwidths in
 // Mbps (simnet wants bits/sec).
 func bwLinkSettings(upMbps, downMbps int) simnet.NodeBiDiLinkSettings {
 	return simnet.NodeBiDiLinkSettings{
 		Downlink: simnet.LinkSettings{BitsPerSecond: downMbps * 1_000_000},
 		Uplink:   simnet.LinkSettings{BitsPerSecond: upMbps * 1_000_000},
-	}
-}
-
-// latencyFunc precomputes a fixed latency for every node pair at startup (one
-// seeded draw each), then returns a lock-free per-packet lookup — no rand or
-// allocation on the routing hot path. Latency is symmetric (keyed by the
-// unordered address pair) and identical for every packet on a link. lo == hi
-// gives a fixed latency for all links.
-func latencyFunc(n int, seed uint64, lo, hi time.Duration) func(*simnet.Packet) time.Duration {
-	span := int64(hi - lo)
-	lat := make(map[uint64]time.Duration, n*(n-1)/2)
-	if span > 0 {
-		rng := rand.New(rand.NewPCG(seed, latencyStream))
-		for i := range n {
-			for j := i + 1; j < n; j++ {
-				lat[ipPairKey(simnet.IntToPublicIPv4(i), simnet.IntToPublicIPv4(j))] =
-					lo + time.Duration(rng.Int64N(span))
-			}
-		}
-	}
-	return func(p *simnet.Packet) time.Duration {
-		if d, ok := lat[ipPairKey(ipOf(p.From), ipOf(p.To))]; ok {
-			return d
-		}
-		return lo
 	}
 }
 
@@ -239,45 +157,10 @@ func ipOf(a net.Addr) net.IP {
 	return nil
 }
 
-// ipPairKey canonicalizes an unordered IPv4 pair into a stable map key.
-func ipPairKey(a, b net.IP) uint64 {
-	a4, b4 := a.To4(), b.To4()
-	if bytes.Compare(a4, b4) > 0 {
-		a4, b4 = b4, a4
-	}
-	return uint64(binary.BigEndian.Uint32(a4))<<32 | uint64(binary.BigEndian.Uint32(b4))
-}
-
 // ipDirKey packs an ordered (from, to) IPv4 pair into a directed map key, so a
 // link's two directions can hold different latencies.
 func ipDirKey(from, to net.IP) uint64 {
 	return uint64(binary.BigEndian.Uint32(from.To4()))<<32 | uint64(binary.BigEndian.Uint32(to.To4()))
-}
-
-// pickSupernodes returns exactly round(frac*n) supernode ids via a seeded
-// shuffle — a pure function of (n, frac, seed).
-func pickSupernodes(n int, frac float64, seed uint64) map[int]bool {
-	k := int(frac*float64(n) + 0.5)
-	r := rand.New(rand.NewPCG(seed, supersStream))
-	perm := r.Perm(n)
-	set := make(map[int]bool, k)
-	for _, id := range perm[:k] {
-		set[id] = true
-	}
-	return set
-}
-
-// peerGraph builds a connected, bounded-degree undirected graph: a random spanning tree
-// for connectivity, then random fill up to ~p peers. Returns symmetric adjacency.
-func peerGraph(n, p int, seed uint64) [][]int {
-	g := newGraph(n)
-	if n < 2 {
-		return g.adj
-	}
-	rng := rand.New(rand.NewPCG(seed, peersStream))
-	g.randomTree(seq(n), rng)
-	g.fill(p, rng)
-	return g.adj
 }
 
 // adjacencyFromEdges builds the undirected peer graph from topology edges: two

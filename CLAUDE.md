@@ -48,8 +48,8 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   `NewNodeFromSchedule` turns the schedule's `run` (a `config.Config`) into node + runner
   knobs (cross-checks are errors there), and `RunNode` is the whole node lifecycle — build,
   dial, join, settle, run, drain — which BOTH backends call, so they cannot drift.
-- `netsim/` — in-process fabric (latency-shaped in-memory links) implementing
-  `driver.Backend`.
+- `netsim/` — in-process fabric implementing `driver.Backend`: `New(topology)` builds the
+  hosts, links and peer graph from a `topology.Topology`. It draws nothing itself.
 - `cmd/slot-sim-node/` — the one-process-per-node binary for Shadow runs; two flags only
   (`-node-num`, `-schedule`) plus the QUIC/DNS Shadow backend, then one `RunNode` call.
 - `cmd/simctl/` — the run tool (`go run ./cmd/simctl run|compare --config X`): writes the
