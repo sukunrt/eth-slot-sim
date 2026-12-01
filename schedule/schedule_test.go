@@ -357,6 +357,19 @@ func TestLoadSegregatedFixtureContract(t *testing.T) {
 	}
 }
 
+// maxBucket is the highest FC-attestation bucket in the plan, -1 when it draws none.
+func maxBucket(a *Assignment) int {
+	m := -1
+	for _, sp := range a.Slots {
+		for _, cell := range sp.FinalityAttestationBuckets {
+			for _, b := range cell {
+				m = max(m, b)
+			}
+		}
+	}
+	return m
+}
+
 // TestLoadStaggeredFixtureContract guards the FC-attestation stagger draw: every slot carries
 // one bucket per (subnet, round) cell position, the deal is balanced per cell, and each
 // finality duty carries its cell position's bucket.
@@ -365,17 +378,16 @@ func TestLoadStaggeredFixtureContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if plain.HasFinalityAttestationBuckets() {
-		t.Fatal("HasFinalityAttestationBuckets() = true on a plan without the stagger draw")
+	if maxBucket(plain) != -1 {
+		t.Fatal("a plan without the stagger draw has buckets")
 	}
 	a, err := Load(filepath.Join("testdata", "staggered_schedule.json"))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	const buckets = 3
-	if !a.HasFinalityAttestationBuckets() || a.MaxFinalityAttestationBucket() != buckets-1 {
-		t.Fatalf("HasFinalityAttestationBuckets() = %v, max bucket = %d, want true, %d",
-			a.HasFinalityAttestationBuckets(), a.MaxFinalityAttestationBucket(), buckets-1)
+	if got := maxBucket(a); got != buckets-1 {
+		t.Fatalf("max bucket = %d, want %d", got, buckets-1)
 	}
 	for _, sp := range a.Slots {
 		if len(sp.FinalityAttestationBuckets) != a.Params.FsSubnets {
@@ -419,11 +431,9 @@ func TestLoadCommitteesFixtureContract(t *testing.T) {
 	}
 	const x = 2
 	s := a.Params.FsSubnets
-	if a.FinalityCommittees() != x || !a.HasFinalityAttestationBuckets() ||
-		a.MaxFinalityAttestationBucket() != x-1 {
-		t.Fatalf("FinalityCommittees() = %d, buckets %v, max %d, want %d, true, %d",
-			a.FinalityCommittees(), a.HasFinalityAttestationBuckets(),
-			a.MaxFinalityAttestationBucket(), x, x-1)
+	if a.FinalityCommittees() != x || maxBucket(a) != x-1 {
+		t.Fatalf("FinalityCommittees() = %d, max bucket %d, want %d, %d",
+			a.FinalityCommittees(), maxBucket(a), x, x-1)
 	}
 	for _, sp := range a.Slots {
 		if len(sp.FinalityAggregators) != x*s {

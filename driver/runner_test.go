@@ -2817,7 +2817,14 @@ func TestStaggeredFCAttestationsFromSchedule(t *testing.T) {
 		}
 
 		// due − last bucket is the smallest budget any attestation has before the deadline.
-		last := time.Duration(a.MaxFinalityAttestationBucket()) * step
+		var last time.Duration
+		for _, sp := range a.Slots {
+			for _, cell := range sp.FinalityAttestationBuckets {
+				for _, b := range cell {
+					last = max(last, time.Duration(b)*step)
+				}
+			}
+		}
 		budget := 75*slotDur/100 - last
 		for slot := range a.Params.NumSlots {
 			assertRoundAttestationCoverage(t, a, clock.Recorder, slot)

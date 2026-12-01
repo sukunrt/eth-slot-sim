@@ -47,8 +47,9 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
 - `driver/` — orchestration: slot clock, `NodeRunner` per node (block→vote coupling, DA
   gate, deadlines, finality timers). **`driver/fromschedule.go` is the one config seam**:
   `NewNodeFromSchedule` turns the schedule's `run` (a `config.Config`) into node + runner
-  knobs (cross-checks are errors there), and `RunNode` is the whole node lifecycle — build,
-  dial, join, settle, run, drain — which BOTH backends call, so they cannot drift.
+  knobs. It trusts the schedule: `schedule.Generate` is the one writer. `RunNode` is the
+  whole node lifecycle — build, dial, join, settle, run, drain — which BOTH backends call,
+  so they cannot drift.
 - `netsim/` — in-process fabric implementing `driver.Backend`: `New(topology)` builds the
   hosts, links and peer graph from a `topology.Topology`. It draws nothing itself.
 - `cmd/slot-sim-node/` — the one-process-per-node binary for Shadow runs; two flags only
@@ -120,7 +121,7 @@ go generate ./pb     # after editing .proto files
 - Comment style is deliberately dense: invariants and "why", at the declaration site.
 - Feature phases are opt-in and layered: blocks alone → +columns → +attestations/aggregates →
   +sync → decoupled (which replaces attestation emit). Mutual exclusion is enforced in
-  `driver.NewNodeFromSchedule`, once, for both backends. ePBS is a send-path mode, not a
+  `schedule.Validate`, once, for both backends. ePBS is a send-path mode, not a
   phase: ON by default, it splits the block into consensus block + execution payload
   (columns ride the payload; votes gate on the consensus block alone) and composes with
   every phase.

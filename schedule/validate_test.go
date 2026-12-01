@@ -142,6 +142,8 @@ func TestInvalidConfig(t *testing.T) {
 		{"placement_country_must_be_known",
 			"topology:\n  num_nodes: 1\n  placement:\n  - {country: atlantis}\n",
 			"unknown countries"},
+		{"epbs_needs_a_consensus_block_size", "epbs:\n  consensus_block_size: 0\n",
+			"consensus_block_size"},
 		{"data_columns_require_v_at_least_n", columnsYAML(50, 40, 0.25), ""},
 		// 5 of 20 supernodes: F = round(2.5) = 2.
 		{"full_custody_below_backbone_floor", columnsYAML(20, 40, 0.25), "column_backbone_floor"},

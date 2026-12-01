@@ -400,28 +400,6 @@ func (a *Assignment) FinalityCommittees() int {
 	return max(1, a.Params.FCCommitteesPerSubnetPerSlot)
 }
 
-// HasFinalityAttestationBuckets reports whether the plan carries an FC-attestation bucket draw (the
-// stagger or FC committees).
-func (a *Assignment) HasFinalityAttestationBuckets() bool {
-	return slices.ContainsFunc(a.Slots, func(sp SlotPlan) bool {
-		return len(sp.FinalityAttestationBuckets) > 0
-	})
-}
-
-// MaxFinalityAttestationBucket returns the highest FC-attestation bucket in the plan; 0 when the
-// plan has none.
-func (a *Assignment) MaxFinalityAttestationBucket() int {
-	m := 0
-	for _, sp := range a.Slots {
-		for _, cell := range sp.FinalityAttestationBuckets {
-			if len(cell) > 0 {
-				m = max(m, slices.Max(cell))
-			}
-		}
-	}
-	return m
-}
-
 // finalityAttestationDuties returns the finality attestations node owes in round `slot` — one (val,
 // subnet) pair per hosted validator, the subnet from FinalitySubnetOf (one node's keys can land on
 // many subnets; it fans out where it isn't a member): the hosted validators whose FinalityRoundOf

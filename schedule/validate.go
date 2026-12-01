@@ -42,6 +42,9 @@ func Validate(c *config.Config) error {
 		[]string{"uniform", "tiered", "explicit"}, typ) {
 		return fmt.Errorf("validator_distribution.type %q: want uniform|tiered|explicit", typ)
 	}
+	if c.EPBS.Enabled && c.EPBS.ConsensusBlockSize <= 0 {
+		return errors.New("epbs.consensus_block_size must be > 0")
+	}
 	// A worst-case-staggered node joins at MeshJoinStaggerSeconds and must still settle
 	// before slot 0, else it publishes into an unformed mesh.
 	if c.StartupSeconds <= c.MeshJoinStaggerSeconds {
