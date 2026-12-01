@@ -1072,3 +1072,39 @@ func TestGenerateProofAggregators(t *testing.T) {
 		t.Fatal("view without the draw has proof aggregators")
 	}
 }
+
+func firstDraws(seed int64, key ...int) []uint64 {
+	r := newRand(seed, key...)
+	out := make([]uint64, 8)
+	for i := range out {
+		out[i] = r.Uint64()
+	}
+	return out
+}
+
+func TestNewRandKeysDiffer(t *testing.T) {
+	if !slices.Equal(firstDraws(1, 4), firstDraws(1, 4)) {
+		t.Fatal("one key gave two generators")
+	}
+	keys := []struct {
+		seed int64
+		key  []int
+	}{{1, nil}, {2, nil}, {1, []int{0}}, {1, []int{4}}, {1, []int{4, 0}}, {1, []int{0, 4}}}
+	for i, a := range keys {
+		for _, b := range keys[i+1:] {
+			if slices.Equal(firstDraws(a.seed, a.key...), firstDraws(b.seed, b.key...)) {
+				t.Fatalf("keys %v and %v gave one generator", a, b)
+			}
+		}
+	}
+}
+
+// Every schedule.json and topology.json depends on these values: a change redraws every run.
+func TestNewRandPinned(t *testing.T) {
+	if got := newRand(1).Uint64(); got != 0x9647d53234b558ac {
+		t.Fatalf("newRand(1) first draw %#x", got)
+	}
+	if got := newRand(1, 7).Uint64(); got != 0x302fcf0ae22b3626 {
+		t.Fatalf("newRand(1, 7) first draw %#x", got)
+	}
+}

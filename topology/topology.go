@@ -15,8 +15,6 @@ import (
 	"os"
 	"slices"
 	"sync"
-
-	"github.com/ethp2p/slot-sim/rng"
 )
 
 // Topology is topology.json. Edges carry both directions of every link (country latencies
@@ -148,18 +146,13 @@ func (s *countrySelector) next() string {
 	return cs[len(cs)-1].name
 }
 
-// superStream gives the supernode draw its own generator, so it does not move the country
-// draw.
-const superStream = 7
-
 // SupernodeIDs is the sorted set of nodes with supernode bandwidth: node 0, plus an
-// independent draw per other node. Empty when the fraction is ~0. The proposer schedule and
-// the bandwidths both read it, so they agree.
-func SupernodeIDs(numNodes int, fraction float64, seed int64) []int {
+// independent draw from r per other node. Empty when the fraction is ~0. Give it its own
+// generator, not Draw's, so it does not move the country draw.
+func SupernodeIDs(numNodes int, fraction float64, r *rand.Rand) []int {
 	if fraction <= 0.0001 {
 		return nil
 	}
-	r := rng.New(seed, superStream)
 	supers := []int{0}
 	for i := 1; i < numNodes; i++ {
 		if r.Float64() < fraction {
@@ -186,8 +179,7 @@ func (b Bandwidth) of(supernode bool) (up, down int) {
 // Countries does not change the graph: the weighted country draw runs for every node anyway.
 type Params struct {
 	NumNodes        int
-	Degree          int // K: target peers per node
-	Seed            int64
+	Degree          int      // K: target peers per node
 	Supers          []int    // sorted ids of the nodes with supernode bandwidth
 	Countries       []string // optional, one per node: its country, in place of the weighted draw
 	MinLatencyMs    int
@@ -245,9 +237,8 @@ func (p Params) edges(nodes []Node, adj []map[int]bool) []Edge {
 // random spanning tree per Connected group, a link from each publisher into each PublishInto
 // group it does not reach, a spanning tree and a co-member fill per Dense group, then random
 // fill toward K. Group edges count toward K, so the real degree can exceed it. The draw order
-// is fixed, so one input gives one topology.json.
-func Draw(p Params, g Groups) *Topology {
-	r := rng.New(p.Seed)
+// is fixed, so one input and one generator state give one topology.json.
+func Draw(p Params, g Groups, r *rand.Rand) *Topology {
 	nodes := p.nodes(newCountrySelector(r))
 	gr := newGraph(p.NumNodes)
 	all := make([]int, p.NumNodes)

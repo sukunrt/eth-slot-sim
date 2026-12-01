@@ -18,7 +18,7 @@ compare their results directly.
 ## Structure of the repository
 
 - Go packages: `pb` (wire messages), `validator` (message builders), `node` (libp2p and
-  gossipsub), `config` (run configuration), `rng` (seeded draws), `topology` (network graph),
+  gossipsub), `config` (run configuration), `topology` (network graph),
   `schedule` (cross-checks, the schedule draw and its reader), `shadow` (Shadow config), `metrics`
   (event tracing), `driver` (slot clock and node runner), `netsim` (in-process network),
   `cmd/slot-sim-node` (Shadow binary), `cmd/simctl` (command-line tool).

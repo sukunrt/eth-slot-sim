@@ -2,6 +2,7 @@ package shadow
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -80,9 +81,9 @@ func TestGML(t *testing.T) {
 func TestGMLRoundTrip(t *testing.T) {
 	bw := topology.Bandwidth{HomeUp: 25, HomeDown: 50, SuperUp: 1024, SuperDown: 1024}
 	topo := topology.Draw(topology.Params{
-		NumNodes: 30, Degree: 6, Seed: 3, Supers: topology.SupernodeIDs(30, 0.3, 3),
+		NumNodes: 30, Degree: 6, Supers: topology.SupernodeIDs(30, 0.3, rand.New(rand.NewPCG(3, 1))),
 		LatencyMultiple: 1, Bandwidth: bw,
-	}, topology.Groups{})
+	}, topology.Groups{}, rand.New(rand.NewPCG(3, 0)))
 	c := toyConfig()
 	c.Topology.NumNodes = len(topo.Nodes)
 	path := filepath.Join(t.TempDir(), "shadow.yaml")

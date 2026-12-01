@@ -1,6 +1,8 @@
 package schedule
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -8,7 +10,6 @@ import (
 	"sort"
 
 	"github.com/ethp2p/slot-sim/config"
-	"github.com/ethp2p/slot-sim/rng"
 	"github.com/ethp2p/slot-sim/topology"
 )
 
@@ -17,10 +18,49 @@ import (
 // alone (leaves at degree 1) cannot give.
 const FinalityGroupDegree = 12
 
+// The draw keys. Each draw has its own generator, newRand(seed, key...), so a change to one
+// draw does not move the others: the generator is ChaCha8 seeded with the SHA-256 of the
+// key. A per-slot draw adds the slot to its key, so the draw of
+// slot n does not depend on num_slots. Every schedule.json depends on these numbers: a new
+// draw gets a new number, and no number changes. The keys of the three seeds are separate
+// sets.
+const (
+	// The schedule seed.
+	keySubnets             = 1
+	keyCommittees          = 2 // + slot
+	keyAggregators         = 3 // + slot
+	keyFullCustody         = 4
+	keyColumns             = 5
+	keySyncMembers         = 6
+	keySyncAggregators     = 7 // + slot
+	keyACVoters            = 8 // + slot
+	keyFinalitySubnets     = 9
+	keyFinalityAggregators = 10 // + slot
+	keyFinalitySubnetOf    = 12
+	keyFinalityRoundOf     = 13
+	keyPTCVoters           = 14 // + slot
+	keyFinalityBuckets     = 15 // + slot, subnet
+	keyProofAggregators    = 16 // + slot
+
+	// The validator-distribution seed.
+	keyValidatorCounts = 11
+
+	// The topology seed. The peer graph and the countries use the seed with no key.
+	keySupernodes = 7
+)
+
+func newRand(seed int64, key ...int) *rand.Rand {
+	b := binary.LittleEndian.AppendUint64(nil, uint64(seed))
+	for _, k := range key {
+		b = binary.LittleEndian.AppendUint64(b, uint64(k))
+	}
+	return rand.New(rand.NewChaCha8(sha256.Sum256(b)))
+}
+
 // Generate validates c, draws the schedule and the topology, and returns the complete
 // schedule.json value (Run = *c, Peers = the topology's peer lists) plus the topology. The
 // topology gets the draw's supernode set and node groups, so the bandwidths, the proposers and
-// the peer graph agree. Every draw stream is an rng.New(seed, stream...) with a fixed key, so
+// the peer graph agree. Every draw has its own generator, newRand(seed, key...), so
 // one config gives one run.
 func Generate(c *config.Config) (*Assignment, *topology.Topology, error) {
 	if err := Validate(c); err != nil {
@@ -42,14 +82,13 @@ func Generate(c *config.Config) (*Assignment, *topology.Topology, error) {
 	topo := topology.Draw(topology.Params{
 		NumNodes:        t.NumNodes,
 		Degree:          t.Degree,
-		Seed:            t.Seed,
 		Supers:          supers,
 		Countries:       countries,
 		MinLatencyMs:    t.MinLatencyMs,
 		LatencyMultiple: t.LatencyMultiple,
 		Bandwidth: topology.Bandwidth{HomeUp: t.HomeUploadMbps, HomeDown: t.HomeDownloadMbps,
 			SuperUp: t.SuperUploadMbps, SuperDown: t.SuperDownloadMbps},
-	}, a.Groups())
+	}, a.Groups(), newRand(t.Seed))
 	a.Run = *c
 	a.Peers = topo.PeerLists()
 	return a, topo, nil
@@ -75,7 +114,8 @@ func (a *Assignment) Groups() topology.Groups {
 func supernodes(c *config.Config) []int {
 	t := &c.Topology
 	if t.Placement == nil {
-		return topology.SupernodeIDs(t.NumNodes, t.SuperNodeFraction, t.Seed)
+		return topology.SupernodeIDs(t.NumNodes, t.SuperNodeFraction,
+			newRand(t.Seed, keySupernodes))
 	}
 	var out []int
 	for i, p := range t.Placement {
@@ -158,7 +198,7 @@ func (d *draw) assignment() (*Assignment, error) {
 	}
 	a := &Assignment{SubnetSubscribers: [][]int{}, ValidatorCounts: d.counts}
 	if !dc.Enabled {
-		a.SubnetSubscribers = d.subscribers(at.Committees, 1)
+		a.SubnetSubscribers = d.subscribers(at.Committees, keySubnets)
 	}
 
 	proposers := d.supers
@@ -170,7 +210,8 @@ func (d *draw) assignment() (*Assignment, error) {
 	}
 	if cols := &c.DataColumns; cols.Enabled && cols.NumColumns > 0 {
 		if len(d.supers) > 0 {
-			a.FullCustody = sampleFrom(rng.New(c.Seed, 4), d.supers, fullCustody(c, len(d.supers)))
+			a.FullCustody = sampleFrom(newRand(c.Seed, keyFullCustody), d.supers,
+				fullCustody(c, len(d.supers)))
 			slices.Sort(a.FullCustody)
 			proposers = a.FullCustody
 		}
@@ -179,7 +220,7 @@ func (d *draw) assignment() (*Assignment, error) {
 	}
 
 	if s := &c.Sync; s.Enabled && s.Subnets > 0 {
-		members := sample(rng.New(c.Seed, 6), d.n, s.Size)
+		members := sample(newRand(c.Seed, keySyncMembers), d.n, s.Size)
 		a.SyncSubscribers = make([][]int, s.Subnets)
 		for j, node := range members {
 			a.SyncSubscribers[j%s.Subnets] = append(a.SyncSubscribers[j%s.Subnets], node)
@@ -190,8 +231,8 @@ func (d *draw) assignment() (*Assignment, error) {
 	}
 
 	if dc.Enabled {
-		a.FinalitySubscribers = d.subscribers(dc.FsSubnets, 9)
-		r := rng.New(c.Seed, 12)
+		a.FinalitySubscribers = d.subscribers(dc.FsSubnets, keyFinalitySubnets)
+		r := newRand(c.Seed, keyFinalitySubnetOf)
 		a.FinalitySubnetOf = make([]int, d.v)
 		a.ValidatorsPerSubnet = make([]int, dc.FsSubnets)
 		for v := range a.FinalitySubnetOf {
@@ -199,7 +240,7 @@ func (d *draw) assignment() (*Assignment, error) {
 			a.ValidatorsPerSubnet[a.FinalitySubnetOf[v]]++
 		}
 		k := dc.AcSlotsPerFinalitySlot
-		r = rng.New(c.Seed, 13)
+		r = newRand(c.Seed, keyFinalityRoundOf)
 		a.FinalityRoundOf = make([]int, d.v)
 		a.ValidatorsPerRoundSubnet = make([][]int, k)
 		for i := range a.ValidatorsPerRoundSubnet {
@@ -289,7 +330,7 @@ func (d *draw) validatorCounts() []int {
 		return slices.Clone(vd.Counts)
 	}
 	lo, hi := float64(vd.Super.Min), float64(vd.Super.Max)
-	r := rng.New(vd.Seed, 11)
+	r := newRand(vd.Seed, keyValidatorCounts)
 	mu := lognormMu(lo, hi, vd.Super.Mean, superSigma)
 	counts := make([]int, d.n)
 	for node := range counts {
@@ -338,9 +379,9 @@ func lognormMu(lo, hi, mean, sigma float64) float64 {
 // subscribers is a stable subscribe set over count subnets: every node subscribes
 // min(subnets_per_node, count) random subnets, then each subnet below the floor is topped up,
 // so it has ≥ min(subscribe_floor, N) subscribers (its mesh core).
-func (d *draw) subscribers(count, stream int) [][]int {
+func (d *draw) subscribers(count, key int) [][]int {
 	at := &d.c.Attestation
-	r := rng.New(d.c.Seed, stream)
+	r := newRand(d.c.Seed, key)
 	subs := make([]map[int]bool, count)
 	for i := range subs {
 		subs[i] = map[int]bool{}
@@ -359,7 +400,7 @@ func (d *draw) subscribers(count, stream int) [][]int {
 // nodes that drew i.
 func (d *draw) columnSubscribers(fullCustody []int) [][]int {
 	dc := &d.c.DataColumns
-	r := rng.New(d.c.Seed, 5)
+	r := newRand(d.c.Seed, keyColumns)
 	cols := make([]map[int]bool, dc.NumColumns)
 	for i := range cols {
 		cols[i] = map[int]bool{}
@@ -428,8 +469,8 @@ func (d *draw) slotPlan(a *Assignment, slot, proposer int) SlotPlan {
 	global := func(int) int { return 0 }
 	if !dc.Enabled {
 		sc := at.CommitteeSize
-		vals := sample(rng.New(c.Seed, 2, slot), d.v, at.Committees*sc)
-		aggRng := rng.New(c.Seed, 3, slot)
+		vals := sample(newRand(c.Seed, keyCommittees, slot), d.v, at.Committees*sc)
+		aggRng := newRand(c.Seed, keyAggregators, slot)
 		for ci := range at.Committees {
 			seats := refs(vals[ci*sc:(ci+1)*sc], func(int) int { return ci })
 			sp.Committees = append(sp.Committees, seats)
@@ -444,7 +485,7 @@ func (d *draw) slotPlan(a *Assignment, slot, proposer int) SlotPlan {
 		}
 	}
 	if a.SyncSubscribers != nil && d.syncAggregators > 0 {
-		r := rng.New(c.Seed, 7, slot)
+		r := newRand(c.Seed, keySyncAggregators, slot)
 		sp.SyncAggregators = make([][]int, len(a.SyncSubscribers))
 		for i, subs := range a.SyncSubscribers {
 			sp.SyncAggregators[i] = sampleFrom(r, subs, min(d.syncAggregators, len(subs)))
@@ -452,8 +493,8 @@ func (d *draw) slotPlan(a *Assignment, slot, proposer int) SlotPlan {
 		}
 	}
 	if dc.Enabled {
-		sp.ACVoters = refs(sample(rng.New(c.Seed, 8, slot), d.v, dc.AcVoteSize), global)
-		aggRng := rng.New(c.Seed, 10, slot)
+		sp.ACVoters = refs(sample(newRand(c.Seed, keyACVoters, slot), d.v, dc.AcVoteSize), global)
+		aggRng := newRand(c.Seed, keyFinalityAggregators, slot)
 		committees := dc.FCCommitteesPerSubnetPerSlot * dc.FsSubnets
 		sp.FinalityAggregators = make([][]AttesterRef, committees)
 		for com := range committees {
@@ -465,16 +506,16 @@ func (d *draw) slotPlan(a *Assignment, slot, proposer int) SlotPlan {
 		cells := a.ValidatorsPerRoundSubnet[slot%dc.AcSlotsPerFinalitySlot]
 		sp.FinalityAttestationBuckets = make([][]int, len(cells))
 		for subnet, size := range cells {
-			r := rng.New(c.Seed, 15, slot, subnet)
+			r := newRand(c.Seed, keyFinalityBuckets, slot, subnet)
 			sp.FinalityAttestationBuckets[subnet] = dealBuckets(r, size, d.buckets)
 		}
 	}
 	if d.proofAggregators > 0 {
-		sp.ProofAggregators = sample(rng.New(c.Seed, 16, slot), d.n, d.proofAggregators)
+		sp.ProofAggregators = sample(newRand(c.Seed, keyProofAggregators, slot), d.n, d.proofAggregators)
 		slices.Sort(sp.ProofAggregators)
 	}
 	if d.ptcSize > 0 {
-		sp.PTCVoters = refs(sample(rng.New(c.Seed, 14, slot), d.v, min(d.ptcSize, d.v)), global)
+		sp.PTCVoters = refs(sample(newRand(c.Seed, keyPTCVoters, slot), d.v, min(d.ptcSize, d.v)), global)
 	}
 	return sp
 }

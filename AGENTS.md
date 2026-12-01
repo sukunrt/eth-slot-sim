@@ -23,20 +23,21 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   proto + `validator.Make*` + one registry entry (+ a Python analyzer). Verification is
   modeled as sleep: fixed per-hop (block), width-P semaphore (columns), batched
   single-server queues (floods).
-- `rng/` — `rng.New(seed, stream...)`: the ChaCha8 generator of every seeded draw.
 - `config/` — the run config, and nothing else: structs, defaults, strict YAML decode
   (unknown keys fail). Every block is a value; an absent block is its defaults with
   `enabled: false`. No cross-checks, no draws, no imports from this repo.
 - `topology/` — `topology.json`: countries (embedded `data/`), bandwidths, latency with
-  `latency_multiple` baked in, and the peer graph. `Draw(Params, Groups)` takes plain node
-  groups (connected, publish-into, dense); it does not know the schedule. Imports `rng` only.
+  `latency_multiple` baked in, and the peer graph. `Draw(Params, Groups, rand)` takes plain
+  node groups (connected, publish-into, dense) and the caller's generator; it does not know
+  the schedule. No imports from this repo.
 - `schedule/` — the planner and `schedule.json`. `Validate(c)` holds every config
   cross-check. `Generate(c)` draws the schedule (validators → nodes →
   committees/subnets/custody/sync/finality membership, drawn once, always: there is no
   block-only schedule) and the topology from the config, the draw reading the config
-  directly. The file carries `run` (the `config.Config` itself) and `peers` (each node's
-  long-lived neighbours), so it is the ONLY input either backend needs. The rest is the
-  nodes' reader and per-node accessors (`View`).
+  directly. Each draw has its own generator, `newRand(seed, key...)`, with the keys named
+  in `generate.go`. The file carries `run` (the `config.Config` itself) and `peers` (each
+  node's long-lived neighbours), so it is the ONLY input either backend needs. The rest is
+  the nodes' reader and per-node accessors (`View`).
 - `shadow/` — `shadow.yaml` and its inline GML network, plus a GML parser (`ParseGML`,
   `ParseGMLGraph`): the round-trip test reads the graph in `shadow.yaml` back and checks it
   equals the topology.

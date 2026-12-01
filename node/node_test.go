@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -22,9 +23,9 @@ import (
 func newNetsim(t *testing.T, count, k int) *netsim.Netsim {
 	t.Helper()
 	nw, err := netsim.New(topology.Draw(topology.Params{
-		NumNodes: count, Degree: k, Seed: 1, MinLatencyMs: 5,
+		NumNodes: count, Degree: k, MinLatencyMs: 5,
 		Bandwidth: topology.Bandwidth{HomeUp: 25, HomeDown: 50, SuperUp: 1024, SuperDown: 1024},
-	}, topology.Groups{}))
+	}, topology.Groups{}, rand.New(rand.NewPCG(1, 0))))
 	if err != nil {
 		t.Fatalf("netsim: %v", err)
 	}

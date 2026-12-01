@@ -282,7 +282,8 @@ func TestPlacementSupers(t *testing.T) {
 		t.Fatalf("placement supers = %v, want [0 2]", got)
 	}
 	c.Topology = config.Topology{NumNodes: 20, SuperNodeFraction: 0.5, Seed: 7}
-	if got, want := supernodes(&c), topology.SupernodeIDs(20, 0.5, 7); !slices.Equal(got, want) {
+	if got, want := supernodes(&c), topology.SupernodeIDs(20, 0.5,
+		newRand(7, keySupernodes)); !slices.Equal(got, want) {
 		t.Fatalf("drawn supers = %v, want %v", got, want)
 	}
 	if got := supernodes(parse(t, columnsYAML(20, 40, 0))); len(got) != 0 {

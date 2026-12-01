@@ -2,12 +2,11 @@ package topology
 
 import (
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"github.com/ethp2p/slot-sim/rng"
 )
 
 const (
@@ -17,12 +16,14 @@ const (
 
 var testBandwidth = Bandwidth{HomeUp: 25, HomeDown: 50, SuperUp: 1024, SuperDown: 1024}
 
-func params(n, k int, seed int64) Params {
-	return Params{NumNodes: n, Degree: k, Seed: seed, LatencyMultiple: 1, Bandwidth: testBandwidth}
+func params(n, k int) Params {
+	return Params{NumNodes: n, Degree: k, LatencyMultiple: 1, Bandwidth: testBandwidth}
 }
 
+func newRand(seed, key uint64) *rand.Rand { return rand.New(rand.NewPCG(seed, key)) }
+
 func randomGroups(stream, count, size int) [][]int {
-	r := rng.New(1, stream)
+	r := newRand(1, uint64(stream))
 	out := make([][]int, count)
 	for i := range out {
 		out[i] = r.Perm(testN)[:size]
@@ -33,7 +34,7 @@ func randomGroups(stream, count, size int) [][]int {
 
 func columnGroups() Groups {
 	cols := randomGroups(2, 16, 2)
-	pubs := rng.New(1, 3).Perm(testN)[:8]
+	pubs := newRand(1, 3).Perm(testN)[:8]
 	return Groups{Connected: cols, Publishers: append(pubs, pubs[0]),
 		PublishInto: append(cols, nil)}
 }
@@ -44,7 +45,7 @@ func denseGroups() Groups {
 }
 
 func draw(g Groups) *Topology {
-	return Draw(params(testN, testK, 42), g)
+	return Draw(params(testN, testK), g, newRand(42, 0))
 }
 
 func adjacency(topo *Topology) map[int]map[int]bool {
@@ -119,8 +120,8 @@ func checkNodesAndEdges(t *testing.T, topo *Topology, n int) {
 }
 
 func TestSupernodeIDsMatchBandwidth(t *testing.T) {
-	a := SupernodeIDs(20, 0.5, 7)
-	if !slices.Equal(a, SupernodeIDs(20, 0.5, 7)) {
+	a := SupernodeIDs(20, 0.5, newRand(7, 1))
+	if !slices.Equal(a, SupernodeIDs(20, 0.5, newRand(7, 1))) {
 		t.Fatal("SupernodeIDs not deterministic")
 	}
 	if !slices.Contains(a, 0) {
@@ -129,10 +130,10 @@ func TestSupernodeIDsMatchBandwidth(t *testing.T) {
 	if len(a) == 0 || len(a) >= 20 || a[0] < 0 || a[len(a)-1] >= 20 {
 		t.Fatalf("supernodes %v, want a proper subset of 0..19", a)
 	}
-	p := params(20, 4, 7)
+	p := params(20, 4)
 	p.Supers = a
 	var bw []int
-	for _, n := range Draw(p, Groups{}).Nodes {
+	for _, n := range Draw(p, Groups{}, newRand(7, 0)).Nodes {
 		if n.Supernode && n.UploadMbps == testBandwidth.SuperUp {
 			bw = append(bw, n.Num)
 		}
@@ -143,10 +144,10 @@ func TestSupernodeIDsMatchBandwidth(t *testing.T) {
 }
 
 func TestSupernodeIDsEmptyWhenFractionOff(t *testing.T) {
-	if s := SupernodeIDs(20, 0, 7); len(s) != 0 {
+	if s := SupernodeIDs(20, 0, newRand(7, 1)); len(s) != 0 {
 		t.Fatalf("supernodes %v at fraction 0", s)
 	}
-	for _, n := range Draw(params(20, 4, 7), Groups{}).Nodes {
+	for _, n := range Draw(params(20, 4), Groups{}, newRand(7, 0)).Nodes {
 		if n.Supernode || n.UploadMbps >= 1024 {
 			t.Fatalf("node %d has supernode bandwidth without Supers", n.Num)
 		}
@@ -157,13 +158,13 @@ func TestSupernodeIDsEmptyWhenFractionOff(t *testing.T) {
 // drawn without them.
 func TestDrawCountriesAndSupers(t *testing.T) {
 	g := Groups{Connected: [][]int{{0, 2, 4}, {1, 3, 5}}}
-	base := Draw(Params{NumNodes: 6, Degree: 3, Seed: 7, LatencyMultiple: 2,
-		Supers: SupernodeIDs(6, 0.5, 7), Bandwidth: testBandwidth}, g)
+	base := Draw(Params{NumNodes: 6, Degree: 3, LatencyMultiple: 2,
+		Supers: SupernodeIDs(6, 0.5, newRand(7, 1)), Bandwidth: testBandwidth}, g, newRand(7, 0))
 	bw := Bandwidth{HomeUp: 50, HomeDown: 50, SuperUp: 500, SuperDown: 500}
 	countries := []string{"ireland", "japan", "ireland", "japan", "germany", "nowhere"}
 	supers := []int{0, 3}
-	got := Draw(Params{NumNodes: 6, Degree: 3, Seed: 7, LatencyMultiple: 2, Supers: supers,
-		Countries: countries, Bandwidth: bw}, g)
+	got := Draw(Params{NumNodes: 6, Degree: 3, LatencyMultiple: 2, Supers: supers,
+		Countries: countries, Bandwidth: bw}, g, newRand(7, 0))
 	for i, n := range got.Nodes {
 		super := slices.Contains(supers, i)
 		up, down := bw.of(super)
@@ -275,7 +276,7 @@ func TestDrawDenseCoMemberDegree(t *testing.T) {
 func TestDrawSmallN(t *testing.T) {
 	g := Groups{Connected: [][]int{{0, 1, 2}, {0}, {}}, Publishers: []int{1},
 		PublishInto: [][]int{{}, {2}}, Dense: [][]int{{0, 1}, {2}, {}}, DenseDegree: 12}
-	adj := adjacency(Draw(params(3, 10, 1), g))
+	adj := adjacency(Draw(params(3, 10), g, newRand(1, 0)))
 	for i := range 3 {
 		if len(adj[i]) > 2 {
 			t.Fatalf("node %d degree %d > N-1", i, len(adj[i]))

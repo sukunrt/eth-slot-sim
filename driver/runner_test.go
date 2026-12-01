@@ -47,14 +47,13 @@ var testBandwidth = topology.Bandwidth{HomeUp: 25, HomeDown: 50, SuperUp: 1024, 
 
 // fixedParams is n nodes at peer degree k, with 5 ms on every link and home bandwidth.
 func fixedParams(n, k int) topology.Params {
-	return topology.Params{NumNodes: n, Degree: k, Seed: 1, MinLatencyMs: 5,
-		Bandwidth: testBandwidth}
+	return topology.Params{NumNodes: n, Degree: k, MinLatencyMs: 5, Bandwidth: testBandwidth}
 }
 
 // newNetsim is the in-process network of the topology drawn from p and g.
 func newNetsim(t *testing.T, p topology.Params, g topology.Groups) *netsim.Netsim {
 	t.Helper()
-	nw, err := netsim.New(topology.Draw(p, g))
+	nw, err := netsim.New(topology.Draw(p, g, rand.New(rand.NewPCG(1, 0))))
 	if err != nil {
 		t.Fatalf("netsim: %v", err)
 	}
@@ -425,7 +424,7 @@ func TestLargeBlockDisseminates(t *testing.T) {
 		}
 		a.Run.BlockSize, a.Run.SlotDurationSeconds, a.Run.JitterMs =
 			blockSize, int(slotDur/time.Second), 1000
-		nw := newNetsim(t, topology.Params{NumNodes: n, Degree: 4, Seed: 1, MinLatencyMs: 10,
+		nw := newNetsim(t, topology.Params{NumNodes: n, Degree: 4, MinLatencyMs: 10,
 			LatencyMultiple: 1, Bandwidth: testBandwidth}, topology.Groups{})
 		attachPeers(a, nw)
 
@@ -458,8 +457,9 @@ func TestNNodesCyclicDissemination(t *testing.T) {
 		}
 		a.Run.BlockSize, a.Run.SlotDurationSeconds = 16*1024, int(slotDur/time.Second)
 		a.Run.JitterMs, a.Run.VerifyDelayMs = 1000, 10
-		nw := newNetsim(t, topology.Params{NumNodes: n, Degree: 20, Seed: 1,
-			Supers: topology.SupernodeIDs(n, 0.20, 1), MinLatencyMs: 10, LatencyMultiple: 1,
+		nw := newNetsim(t, topology.Params{NumNodes: n, Degree: 20,
+			Supers:       topology.SupernodeIDs(n, 0.20, rand.New(rand.NewPCG(1, 1))),
+			MinLatencyMs: 10, LatencyMultiple: 1,
 			Bandwidth: testBandwidth}, topology.Groups{})
 		attachPeers(a, nw)
 
