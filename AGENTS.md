@@ -22,7 +22,9 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   verify-queue routing, decode + identity/origin extraction. Adding a message kind =
   proto + `validator.Make*` + one registry entry (+ a Python analyzer). Verification is
   modeled as sleep: fixed per-hop (block), width-P semaphore (columns), batched
-  single-server queues (floods).
+  single-server queues (floods). `attestation.transport: pollinate` moves the attestation
+  subnet topics to Pollinate over waggle (`node/pollinate.go`: the sim-only field mapping, the
+  verify queue, slot pruning, the byte log); every other topic stays on gossipsub.
 - `config/` — the run config, and nothing else: structs, defaults, strict YAML decode
   (unknown keys fail). Every block is a value; an absent block is its defaults with
   `enabled: false`. No cross-checks, no draws, no imports from this repo.
@@ -79,6 +81,9 @@ draw or a cross-check, `fromschedule.go` for the nodes).
   check_arrivals stays the stdlib-only REFERENCE implementation;
   the two paths are pinned to identical reports by `analysis/tests/test_duck_report.py` — extend
   both together.
+- `analysis/transport_summary.py <run> [<run> ...]` — one row per run: transport, attestation
+  arrivals and delays, bytes sent on the attestation topics, Pollinate duplicates and expiries.
+  Works on a parquet-only run dir.
 - `analysis/compare.py <run>` — `simctl compare`'s Shadow-vs-simnet table and
   `compare.json`.
 - Inclusion report (`analysis.json` `inclusion`): per vote chain and slot, published →

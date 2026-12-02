@@ -20,6 +20,7 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 	"github.com/prometheus/client_golang/prometheus"
 	gossipsubtrace "github.com/sukunrt/go-gossipsub-trace"
+	"github.com/sukunrt/go-waggle/waggle"
 
 	"github.com/ethp2p/slot-sim/validator"
 )
@@ -106,12 +107,21 @@ type Node struct {
 	RPCLogger *slog.Logger
 
 	// BandwidthLogger, when non-nil, installs a GossipSub bandwidth tracer that logs the RPC
-	// bytes by kind and topic every 100 ms. Off by default.
+	// bytes by kind and topic every 100 ms. Off by default. With Pollinate it also logs the
+	// Pollinate bytes every 100 ms and each topic's counters at Close.
 	BandwidthLogger *slog.Logger
+
+	// Pollinate, when non-nil, carries the attestation subnet topics on Pollinate over waggle,
+	// not on gossipsub. Set before Start.
+	Pollinate *PollinateConfig
 
 	ps          *pubsub.PubSub
 	bandwidth   *gossipsubtrace.Tracer // non-nil iff BandwidthLogger (built at Start)
 	colVerifier *columnVerifier
+
+	waggle     *waggle.Waggle
+	stopWaggle func()
+	traffic    *pollinateTraffic // non-nil iff Pollinate and BandwidthLogger
 
 	// vmu guards verifiers apart from mu: a verify hook looks a verifier up on the pubsub event
 	// loop, and mu is held across calls that wait on that loop (Join, Subscribe, Close).
@@ -125,6 +135,7 @@ type Node struct {
 	topics    map[string]*pubsub.Topic
 	validated map[string]bool // topics with a registered verify hook (register-once)
 	subs      map[string]*pubsub.Subscription
+	pollinate map[string]*pollinateTopic
 
 	rctx   context.Context // parent of every receive goroutine; cancelled by Close
 	cancel context.CancelFunc
@@ -202,6 +213,9 @@ func (n *Node) Start(ctx context.Context) error {
 		return err
 	}
 	n.ps = ps
+	if n.Pollinate != nil {
+		return n.startWaggle()
+	}
 	return nil
 }
 
@@ -213,6 +227,7 @@ func (n *Node) JoinTopics(ctx context.Context) error {
 	n.topics = make(map[string]*pubsub.Topic)
 	n.validated = make(map[string]bool)
 	n.subs = make(map[string]*pubsub.Subscription)
+	n.pollinate = make(map[string]*pollinateTopic)
 	n.verifiers = make(map[string]*batchVerifier)
 	n.rctx, n.cancel = context.WithCancel(ctx)
 
@@ -248,6 +263,9 @@ func (n *Node) Join(topic string) error {
 
 // joinLocked joins topic and registers its verify hook; caller holds n.mu.
 func (n *Node) joinLocked(topic string) error {
+	if n.pollinates(topic) {
+		return n.joinPollinateLocked(topic)
+	}
 	if _, ok := n.topics[topic]; ok {
 		return nil
 	}
@@ -270,6 +288,10 @@ func (n *Node) Subscribe(topic string) error {
 	if err := n.joinLocked(topic); err != nil {
 		n.mu.Unlock()
 		return err
+	}
+	if pt := n.pollinate[topic]; pt != nil {
+		n.mu.Unlock()
+		return pt.subscribe()
 	}
 	if _, ok := n.subs[topic]; ok {
 		n.mu.Unlock()
@@ -296,7 +318,11 @@ func (n *Node) Unsubscribe(topic string) {
 	n.mu.Lock()
 	sub, ok := n.subs[topic]
 	delete(n.subs, topic)
+	pt := n.pollinate[topic]
 	n.mu.Unlock()
+	if pt != nil {
+		pt.unsubscribe()
+	}
 	if ok {
 		sub.Cancel() // the receive goroutine exits on the cancelled subscription
 	}
@@ -409,12 +435,14 @@ func (n *Node) registerVerifyHook(topic string) error {
 	return nil
 }
 
-// Close stops the receive loops and every batched verifier and waits for them to exit, then
-// closes the bandwidth tracer, which logs its last window. Safe to call once.
+// Close stops the receive loops, the Pollinate topics and every batched verifier and waits for
+// them to exit, then closes the bandwidth tracers, which log their last window. Safe to call
+// once.
 func (n *Node) Close() {
 	if n.cancel != nil {
 		n.cancel()
 	}
+	n.closePollinate()
 	n.wg.Wait()
 	n.mu.Lock()
 	for _, sub := range n.subs {
@@ -431,6 +459,7 @@ func (n *Node) Close() {
 		v.stop()
 	}
 	n.closeBandwidth()
+	n.closeWaggle()
 }
 
 func (n *Node) closeBandwidth() {
@@ -493,7 +522,11 @@ func (n *Node) Disconnect(peers []int) {
 func (n *Node) Publish(ctx context.Context, topic string, payload []byte) error {
 	n.mu.Lock()
 	t, ok := n.topics[topic]
+	pt := n.pollinate[topic]
 	n.mu.Unlock()
+	if pt != nil {
+		return pt.publish(payload)
+	}
 	if !ok {
 		return fmt.Errorf("publish: topic %q not joined", topic)
 	}

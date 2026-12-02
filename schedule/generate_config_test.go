@@ -38,6 +38,16 @@ attestation:
   per_item_ms: 0.02
   batch_window_ms: 9
   batch_max_items: 250
+  transport: pollinate
+pollinate:
+  d_md: 9
+  md_tick_ms: 40
+  d_sync: 2
+  sync_tick_ms: 400
+  request_timeout_ms: 250
+  d_forward: 2
+  d_publish: 7
+  batch_size: 12
 data_columns:
   num_columns: 4
   blobs: 7

@@ -77,6 +77,10 @@ var onlyForms = []struct{ name, yaml string }{
 	{"attestations", onlyAtt}, {"aggregations", onlyAgg}, {"both", onlyBoth},
 }
 
+func pollinateYAML(extra string) string {
+	return "attestation:\n  transport: pollinate\n" + extra
+}
+
 // withDelay sets inclusion_delay_slots: 2 unless body sets it.
 func withDelay(body string) string {
 	if strings.Contains(body, "inclusion_delay_slots") {
@@ -119,6 +123,13 @@ func TestValidConfig(t *testing.T) {
 		{"only_attestations_without_aggregators",
 			"attestation:\n  aggregate_due_ms: 0\nonly: [attestations]\n"},
 		{"assumed_participation_one", "assumed_participation: 1\n"},
+		{"transport_empty", "attestation:\n  transport: \"\"\n"},
+		{"pollinate", pollinateYAML("")},
+		{"pollinate_sync_off", pollinateYAML("pollinate:\n  sync_tick_ms: 0\n")},
+		{"pollinate_committee_at_most_2048", "attestation:\n  validators: 2048\n" +
+			"  committee_size: 2048\n  transport: pollinate\n"},
+		{"gossipsub_committee_above_2048",
+			"attestation:\n  validators: 4096\n  committee_size: 2049\n"},
 	}
 	for _, f := range onlyForms {
 		tests = append(tests,
@@ -256,6 +267,13 @@ func TestInvalidConfig(t *testing.T) {
 			decoupled("  ac_vote_size: 8\n  fs_subnets: 2\n"+
 				"  finality_attestation_aggregators: 0\n") + onlyAgg,
 			"finality_attestation_aggregators > 0"},
+		{"transport_known", "attestation:\n  transport: classic\n",
+			`attestation.transport "classic": want gossipsub|pollinate`},
+		{"pollinate_committee_above_2048", "attestation:\n  validators: 4096\n" +
+			"  committee_size: 2049\n  transport: pollinate\n", "committee_size (2049) > 2048"},
+		{"pollinate_md_tick_positive", pollinateYAML("pollinate:\n  md_tick_ms: 0\n"), "> 0"},
+		{"pollinate_counts_non_negative", pollinateYAML("pollinate:\n  d_publish: -1\n"),
+			">= 0"},
 		{"assumed_participation_positive", "assumed_participation: 0\n", "(0, 1]"},
 		{"assumed_participation_at_most_one", "assumed_participation: 1.5\n", "(0, 1]"},
 		{"assumed_participation_checked_with_only", legacyOnly + onlyAgg +
@@ -298,6 +316,24 @@ func TestAssumedParticipationNotes(t *testing.T) {
 			}
 			if got := hasNote(c, "assumed_participation"); got != tt.noted {
 				t.Fatalf("noted %v, want %v: %q", got, tt.noted, Notes(c))
+			}
+		})
+	}
+}
+
+func TestPollinateNotes(t *testing.T) {
+	const set = "pollinate:\n  d_publish: 4\n"
+	for name, tt := range map[string]struct {
+		yaml  string
+		noted bool
+	}{
+		"gossipsub": {set, true},
+		"pollinate": {pollinateYAML(set), false},
+		"default":   {"num_slots: 3\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := hasNote(parse(t, tt.yaml), "pollinate ignored"); got != tt.noted {
+				t.Fatalf("noted %v, want %v", got, tt.noted)
 			}
 		})
 	}

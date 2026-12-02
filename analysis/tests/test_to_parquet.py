@@ -152,3 +152,59 @@ def test_convert_without_block_merge_or_include_events(tmp_path):
         rel = con.execute(f"SELECT * FROM '{out / f'{name}.parquet'}'")
         assert [d[0] for d in rel.description] == cols and rel.fetchall() == []
     assert con.execute(f"SELECT kind FROM '{out / 'publishes.parquet'}'").fetchall() == [(8,)]
+
+
+_POLLINATE = [
+    json.dumps(
+        {"time": "2026-01-01T00:00:00Z", "level": "INFO", "msg": "pollinate topic bandwidth",
+         "node": 0, "topic": "/eth2/00000000/beacon_attestation_0/ssz_snappy", "event": "send",
+         "interval_ms": 100, "available_bytes": 40, "pieces_bytes": 2412, "bytes": 2452}
+    ),
+    json.dumps(
+        {"time": "2026-01-01T00:00:00Z", "level": "INFO", "msg": "pollinate topic bandwidth",
+         "node": 0, "topic": "/eth2/00000000/beacon_attestation_0/ssz_snappy", "event": "recv",
+         "interval_ms": 100, "requests_bytes": 12, "sync_bytes": 18, "bytes": 30, "final": True}
+    ),
+    json.dumps(
+        {"time": "2026-01-01T00:00:00Z", "level": "INFO", "msg": "pollinate stats", "node": 0,
+         "topic": "/eth2/00000000/beacon_attestation_0/ssz_snappy", "duplicates": 3,
+         "duplicate_bytes": 7236, "requests_sent": 5, "request_expiries": 1, "pieces_sent": 9,
+         "pieces_received": 8, "pieces_forwarded": 2, "pieces_published": 4, "invalid": 0}
+    ),
+]
+
+
+def _pollinate_run(tmp_path, transport):
+    run = _mini_run(tmp_path)
+    with open(run / "shadow.data" / "hosts" / "node0" / "slot-sim-node.1000.stdout", "a") as f:
+        f.write("\n".join(_POLLINATE) + "\n")
+    (run / "schedule.json").write_text(json.dumps(
+        {"run": {"gossipsub_bandwidth_log": True, "attestation": {"transport": transport}}}))
+    return run
+
+
+def test_convert_adds_pollinate_bandwidth_and_stats(tmp_path):
+    out = to_parquet.convert(_pollinate_run(tmp_path, "pollinate"))
+    con = duckdb.connect()
+    rows = con.execute(
+        f"SELECT * FROM '{out / 'bandwidth.parquet'}' WHERE topic LIKE '%beacon_attestation_0/%' "
+        "ORDER BY ALL").fetchall()
+    t_ns = 1_767_225_600 * 10**9
+    att = "/eth2/00000000/beacon_attestation_0/ssz_snappy"
+    assert rows == [
+        (0, t_ns, 100.0, att, "recv", "requests", 12),
+        (0, t_ns, 100.0, att, "recv", "sync", 18),
+        (0, t_ns, 100.0, att, "send", "available", 40),
+        (0, t_ns, 100.0, att, "send", "pieces", 2412),
+    ]
+    rel = con.execute(f"SELECT * FROM '{out / 'pollinate_stats.parquet'}'")
+    assert [d[0] for d in rel.description] == ["node", "topic", *to_parquet.POLLINATE_STATS]
+    assert rel.fetchall() == [(0, att, 3, 7236, 5, 1, 9, 8, 2, 4, 0)]
+    # The gossipsub rows are unchanged.
+    assert con.execute(f"SELECT count(*) FROM '{out / 'bandwidth.parquet'}'").fetchone() == (7,)
+
+
+def test_convert_writes_pollinate_stats_only_for_pollinate(tmp_path):
+    out = to_parquet.convert(_pollinate_run(tmp_path, "gossipsub"))
+    assert (out / "bandwidth.parquet").exists()
+    assert not (out / "pollinate_stats.parquet").exists()

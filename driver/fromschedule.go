@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/sukunrt/go-waggle/pollinate"
 
 	"github.com/ethp2p/slot-sim/config"
 	"github.com/ethp2p/slot-sim/metrics"
@@ -136,6 +137,19 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 	}
 	if run.GossipsubBandwidthLog { // JSON on stdout, beside the SlogTracer events
 		nd.BandwidthLogger = slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("node", nodeNum)
+	}
+	if att.Transport == config.TransportPollinate {
+		pc, p := pollinate.DefaultConfig(), run.Pollinate
+		pc.DMD, pc.MDTick, pc.DSync, pc.SyncTick = p.DMD, ms(p.MDTickMs), p.DSync, ms(p.SyncTickMs)
+		pc.RequestTimeout, pc.DForward, pc.DPublish = ms(p.RequestTimeoutMs), p.DForward, p.DPublish
+		pc.BatchSize = p.BatchSize
+		// A piece is about the size of the gossipsub message; its first 4 bytes carry the origin.
+		pc.SignatureSize = max(4, validator.BLSSizes.Attestation-8)
+		if sizes != nil {
+			pc.SignatureSize = max(4, run.PQ.SignatureSize)
+		}
+		nd.Pollinate = &node.PollinateConfig{Protocol: pc, CommitteeSize: a.Params.Sc,
+			NumSlots: a.Params.NumSlots}
 	}
 
 	r := NewRunner(nd, view, a.PeersOf(nodeNum), tracer, RunnerConfig{

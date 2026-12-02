@@ -816,6 +816,7 @@ func (r *NodeRunner) endSlot(slot int, ss *slotState) {
 	r.pruneVotes(slot)
 	r.pruneBlocks(slot)
 	r.pruneInclusions(slot)
+	r.nd.PruneAttestations(slot - 1) // Pollinate keeps this slot and the previous one
 	if r.chain == chainFinality {
 		r.reapFinality(slot)
 	}

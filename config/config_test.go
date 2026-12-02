@@ -204,6 +204,15 @@ func TestLoads(t *testing.T) {
 			func(c *Config) any { return c.Only },
 			[]string{OnlyAggregations},
 		},
+		{
+			"pollinate", "attestation:\n  transport: pollinate\n" +
+				"pollinate:\n  request_timeout_ms: 2000\n  sync_tick_ms: 0\n",
+			func(c *Config) any {
+				p := c.Pollinate
+				return [4]any{c.Attestation.Transport, p.RequestTimeoutMs, p.SyncTickMs, p.DMD}
+			},
+			[4]any{TransportPollinate, 2000, 0, 10},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -253,16 +262,17 @@ func TestAbsentBlockIsDefaultsDisabled(t *testing.T) {
 	a, d, s, dc, q := DefaultAttestation(), DefaultDataColumns(), DefaultSync(),
 		DefaultDecoupledConsensus(), DefaultPQ()
 	a.Enabled, d.Enabled, s.Enabled, dc.Enabled, q.Enabled = false, false, false, false, false
-	want := []any{a, d, s, dc, q, DefaultEPBS(), DefaultValidatorDistribution()}
+	want := []any{a, d, s, dc, q, DefaultEPBS(), DefaultValidatorDistribution(),
+		DefaultPollinate()}
 	blocks := func(c *Config) []any {
 		return []any{c.Attestation, c.DataColumns, c.Sync, c.DecoupledConsensus, c.PQ, c.EPBS,
-			c.ValidatorDistribution}
+			c.ValidatorDistribution, c.Pollinate}
 	}
 	for name, body := range map[string]string{
 		"empty":  "",
 		"absent": "num_slots: 3\n",
 		"null": "attestation:\ndata_columns: null\nsync: ~\ndecoupled_consensus:\npq:\n" +
-			"epbs:\nvalidator_distribution:\n",
+			"epbs:\nvalidator_distribution:\npollinate:\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := blocks(mustLoad(t, body)); !reflect.DeepEqual(got, want) {
@@ -296,8 +306,14 @@ func TestDefaults(t *testing.T) {
 				Enabled: true, Validators: 64, Committees: 1, CommitteeSize: 8, SubnetCount: 64,
 				SubnetsPerNode: 2, SubscribeFloor: 10, AttestationDueMs: 4000, VerifyDelayMs: 10,
 				PerItemMs: 0.01, BatchWindowMs: 10, BatchMaxItems: 300, TargetAggregators: 16,
-				AggregateDueMs: 8000,
+				AggregateDueMs: 8000, Transport: TransportGossipsub,
 			},
+		},
+		{
+			// pollinate.DefaultConfig
+			"pollinate", DefaultPollinate(),
+			Pollinate{DMD: 10, MDTickMs: 50, DSync: 1, SyncTickMs: 500, RequestTimeoutMs: 500,
+				DForward: 1, DPublish: 8, BatchSize: 2},
 		},
 		{
 			"data_columns", DefaultDataColumns(),
@@ -342,8 +358,7 @@ func TestUnknownKeyIsRejected(t *testing.T) {
 		{"validator_segregation_is_gone", segregated("  validator_segregation: true\n")},
 		{"finality_slot_aggregation_fraction_is_gone",
 			segregated("  finality_slot_aggregation_fraction: 50\n")},
-		// The partial transport is gone: its knobs are unknown keys.
-		{"transport_is_gone", "attestation:\n  validators: 16\n  transport: classic\n"},
+		{"in_pollinate", "pollinate:\n  d_announce: 4\n"},
 		{"in_default_block", "epbs:\n  ptc: 4\n"},
 		{"near_only", "only: [attestations]\nonly_stages: [aggregations]\n"},
 	}
@@ -393,6 +408,8 @@ func TestYAMLRoundTrip(t *testing.T) {
 		"only": mustLoad(t, "only: [aggregations, attestations]\n"+
 			"assumed_participation: 0.5\n"),
 		"only_empty": mustLoad(t, "only: []\n"),
+		"pollinate": mustLoad(t, "attestation:\n  transport: pollinate\n"+
+			"pollinate:\n  d_publish: 4\n  sync_tick_ms: 0\n"),
 	}
 	for name, c := range configs {
 		t.Run(name, func(t *testing.T) {

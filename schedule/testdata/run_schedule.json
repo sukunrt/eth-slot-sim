@@ -800,7 +800,18 @@
       "batch_window_ms": 9,
       "batch_max_items": 250,
       "target_aggregators": 16,
-      "aggregate_due_ms": 7500
+      "aggregate_due_ms": 7500,
+      "transport": "pollinate"
+    },
+    "pollinate": {
+      "d_md": 9,
+      "md_tick_ms": 40,
+      "d_sync": 2,
+      "sync_tick_ms": 400,
+      "request_timeout_ms": 250,
+      "d_forward": 2,
+      "d_publish": 7,
+      "batch_size": 12
     },
     "data_columns": {
       "enabled": true,

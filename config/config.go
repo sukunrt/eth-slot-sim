@@ -20,6 +20,8 @@ type Config struct {
 	Topology    Topology    `json:"topology"`
 	Gossipsub   Gossipsub   `json:"gossipsub"`
 	Attestation Attestation `json:"attestation"`
+	// The Pollinate parameters, for attestation.transport: pollinate.
+	Pollinate   Pollinate   `json:"pollinate"`
 	DataColumns DataColumns `json:"data_columns"`
 	Sync        Sync        `json:"sync"`
 	// Replaces attestations.
@@ -106,6 +108,20 @@ type Attestation struct {
 	BatchMaxItems     int     `json:"batch_max_items"` // 0 = uncapped
 	TargetAggregators int     `json:"target_aggregators"`
 	AggregateDueMs    int     `json:"aggregate_due_ms"` // 0 ⇒ no aggregators drawn
+	// The attestation subnet topics: TransportGossipsub (also "") or TransportPollinate.
+	Transport string `json:"transport"`
+}
+
+// Pollinate holds the Pollinate protocol parameters. The defaults are pollinate.DefaultConfig.
+type Pollinate struct {
+	DMD              int `json:"d_md"`
+	MDTickMs         int `json:"md_tick_ms"`
+	DSync            int `json:"d_sync"`
+	SyncTickMs       int `json:"sync_tick_ms"` // 0 = sync off
+	RequestTimeoutMs int `json:"request_timeout_ms"`
+	DForward         int `json:"d_forward"`
+	DPublish         int `json:"d_publish"`
+	BatchSize        int `json:"batch_size"`
 }
 
 type DataColumns struct {
@@ -222,6 +238,7 @@ func Default() Config {
 			SuperDownloadMbps: 1024},
 		Gossipsub:              Gossipsub{D: 8, DLow: 6, DHigh: 12},
 		Attestation:            DefaultAttestation(),
+		Pollinate:              DefaultPollinate(),
 		DataColumns:            DefaultDataColumns(),
 		Sync:                   DefaultSync(),
 		DecoupledConsensus:     DefaultDecoupledConsensus(),
@@ -264,7 +281,20 @@ func DefaultAttestation() Attestation {
 		Enabled: true, Validators: 64, Committees: 1, CommitteeSize: 8, SubnetCount: 64,
 		SubnetsPerNode: 2, SubscribeFloor: 10, AttestationDueMs: 4000, VerifyDelayMs: 10,
 		PerItemMs: 0.01, BatchWindowMs: 10, BatchMaxItems: 300, TargetAggregators: 16,
-		AggregateDueMs: 8000,
+		AggregateDueMs: 8000, Transport: TransportGossipsub,
+	}
+}
+
+// The attestation transports.
+const (
+	TransportGossipsub = "gossipsub"
+	TransportPollinate = "pollinate"
+)
+
+func DefaultPollinate() Pollinate {
+	return Pollinate{
+		DMD: 10, MDTickMs: 50, DSync: 1, SyncTickMs: 500, RequestTimeoutMs: 500, DForward: 1,
+		DPublish: 8, BatchSize: 2,
 	}
 }
 

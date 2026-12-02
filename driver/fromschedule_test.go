@@ -9,6 +9,8 @@ import (
 	"time"
 	"weak"
 
+	"github.com/sukunrt/go-waggle/pollinate"
+
 	"github.com/ethp2p/slot-sim/config"
 	"github.com/ethp2p/slot-sim/driver"
 	"github.com/ethp2p/slot-sim/metrics"
@@ -71,6 +73,46 @@ func TestNewNodeFromScheduleBandwidthLog(t *testing.T) {
 		if set := nd.BandwidthLogger != nil; set != on {
 			t.Fatalf("gossipsub_bandwidth_log=%v: logger set = %v", on, set)
 		}
+	}
+}
+
+// transport: pollinate gives the node the Pollinate config: pollinate.DefaultConfig at the default
+// knobs, and a piece about the size of the gossipsub message. gossipsub gives none.
+func TestNewNodeFromSchedulePollinate(t *testing.T) {
+	bls := pollinate.DefaultConfig()
+	bls.SignatureSize = 232
+	pq := pollinate.DefaultConfig()
+	pq.RequestTimeout, pq.SyncTick, pq.SignatureSize = 2*time.Second, 0, 2000
+	for _, tc := range []struct {
+		name, transport string
+		pq              bool
+		set             func(*config.Pollinate)
+		want            *node.PollinateConfig
+	}{
+		{"empty", "", false, nil, nil},
+		{"gossipsub", config.TransportGossipsub, false, nil, nil},
+		{"pollinate_bls", config.TransportPollinate, false, nil,
+			&node.PollinateConfig{Protocol: bls, CommitteeSize: 6, NumSlots: 1}},
+		{"pollinate_pq", config.TransportPollinate, true,
+			func(p *config.Pollinate) { p.RequestTimeoutMs, p.SyncTickMs = 2000, 0 },
+			&node.PollinateConfig{Protocol: pq, CommitteeSize: 6, NumSlots: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &schedule.Assignment{Params: schedule.Params{N: 2, Seed: 1, NumSlots: 1, Sc: 6},
+				Slots: []schedule.SlotPlan{{Slot: 0}}, Run: testRun()}
+			a.Run.Attestation.Transport, a.Run.Pollinate = tc.transport, config.DefaultPollinate()
+			if tc.set != nil {
+				tc.set(&a.Run.Pollinate)
+			}
+			if tc.pq {
+				a.Run.PQ = config.PQ{Enabled: true, SignatureSize: 2000, ProofSize: 300_000,
+					MergeMode: config.PQMergeProposer, InclusionDelaySlots: 1, MergeFanIn: 16}
+				a.Run.Attestation.Enabled = true
+			}
+			if got := buildNode0(t, a).Pollinate; !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("Pollinate = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -52,7 +52,7 @@ func Validate(c *config.Config) error {
 			c.StartupSeconds, c.MeshJoinStaggerSeconds)
 	}
 	for _, check := range []func(*config.Config) error{
-		checkCommittees, checkDataColumns, checkSync, checkDecoupled, checkPQ,
+		checkCommittees, checkTransport, checkDataColumns, checkSync, checkDecoupled, checkPQ,
 		checkValidatorDistribution, checkOnly,
 	} {
 		if err := check(c); err != nil {
@@ -78,6 +78,31 @@ func checkCommittees(c *config.Config) error {
 	if a.Committees > a.SubnetCount {
 		return fmt.Errorf("C (%d) > subnet_count (%d): no committee→subnet map",
 			a.Committees, a.SubnetCount)
+	}
+	return nil
+}
+
+// maxPollinateCommittee is MAX_VALIDATORS_PER_COMMITTEE, the limit of a Pollinate bitlist.
+const maxPollinateCommittee = 2048
+
+func checkTransport(c *config.Config) error {
+	switch c.Attestation.Transport {
+	case "", config.TransportGossipsub:
+		return nil
+	case config.TransportPollinate:
+	default:
+		return fmt.Errorf("attestation.transport %q: want %s|%s", c.Attestation.Transport,
+			config.TransportGossipsub, config.TransportPollinate)
+	}
+	if n := c.Attestation.CommitteeSize; n > maxPollinateCommittee {
+		return fmt.Errorf("pollinate: committee_size (%d) > %d", n, maxPollinateCommittee)
+	}
+	p := &c.Pollinate
+	if p.MDTickMs <= 0 || p.RequestTimeoutMs <= 0 || p.BatchSize <= 0 {
+		return errors.New("pollinate: md_tick_ms, request_timeout_ms and batch_size must be > 0")
+	}
+	if min(p.SyncTickMs, p.DMD, p.DSync, p.DForward, p.DPublish) < 0 {
+		return errors.New("pollinate: sync_tick_ms and the peer counts must be >= 0")
 	}
 	return nil
 }
@@ -331,6 +356,9 @@ func Notes(c *config.Config) []string {
 		!slices.Contains(c.Only, config.OnlyAttestations)) {
 		notes = append(notes, fmt.Sprintf("assumed_participation (%v) ignored: "+
 			"only [aggregations] uses it", c.AssumedParticipation))
+	}
+	if c.IsSet("pollinate") && c.Attestation.Transport != config.TransportPollinate {
+		notes = append(notes, "pollinate ignored: attestation.transport is not pollinate")
 	}
 	return notes
 }

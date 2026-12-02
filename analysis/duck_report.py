@@ -545,9 +545,8 @@ def _inclusion(con, parquet_dir: Path, schedule_data: dict) -> dict | None:
     return ca.inclusion_report(schedule_data, votes, bits, inclusions, merge_inputs)
 
 
-def build_report(run_dir: Path, parquet_dir: Path) -> dict:
-    """Analyze a converted run: same stdout summary and analysis.json as the reference
-    check_arrivals.build_report, computed from parquet_dir's event tables."""
+def open_events(parquet_dir: Path) -> duckdb.DuckDBPyConnection:
+    """A connection with parquet_dir's arrivals and publishes as temp tables."""
     con = duckdb.connect()
     con.execute(
         "CREATE TEMP TABLE arrivals AS SELECT * FROM read_parquet(?)",
@@ -557,6 +556,30 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
         "CREATE TEMP TABLE publishes AS SELECT * FROM read_parquet(?)",
         [str(parquet_dir / "publishes.parquet")],
     )
+    return con
+
+
+def attestations_report(con, schedule_data: dict) -> tuple[dict, bool]:
+    """The attestation section: each attestation reaches its subnet's subscribers but its
+    publisher. Prints its lines."""
+    _insert(
+        con, "att_members", "subnet BIGINT, node BIGINT",
+        [(s, nd) for s, mem in enumerate(schedule_data["subnet_subscribers"]) for nd in mem],
+    )
+    return _membership_kind(
+        con, "attestation", "attestations", ca.ATTEST_KIND, "att_members",
+        self_col="origin",
+        key_cols="node, slot, subnet, attester, origin",
+        miss_cols="m.node, p.slot, p.subnet, p.attester, p.origin",
+        leak_cols="a.node, a.slot, a.subnet, a.attester, a.origin",
+        voted=("fraction_voted_block", _voted_fraction(con, ca.ATTEST_KIND)),
+    )
+
+
+def build_report(run_dir: Path, parquet_dir: Path) -> dict:
+    """Analyze a converted run: same stdout summary and analysis.json as the reference
+    check_arrivals.build_report, computed from parquet_dir's event tables."""
+    con = open_events(parquet_dir)
     node_nums = json.loads((parquet_dir / "meta.json").read_text())["nodes"]
     _insert(con, "nodes", "node BIGINT", [(n,) for n in node_nums])
 
@@ -601,19 +624,7 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
             kinds["ptc_votes"] = rep
 
         if wire.attestations and (wire.full or schedule_data["subnet_subscribers"]):
-            _insert(
-                con, "att_members", "subnet BIGINT, node BIGINT",
-                [(s, nd) for s, mem in enumerate(schedule_data["subnet_subscribers"])
-                 for nd in mem],
-            )
-            rep, k_ok = _membership_kind(
-                con, "attestation", "attestations", ca.ATTEST_KIND, "att_members",
-                self_col="origin",
-                key_cols="node, slot, subnet, attester, origin",
-                miss_cols="m.node, p.slot, p.subnet, p.attester, p.origin",
-                leak_cols="a.node, a.slot, a.subnet, a.attester, a.origin",
-                voted=("fraction_voted_block", _voted_fraction(con, ca.ATTEST_KIND)),
-            )
+            rep, k_ok = attestations_report(con, schedule_data)
             ok = ok and k_ok
             kinds["attestations"] = rep
 

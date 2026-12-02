@@ -19,7 +19,13 @@ converts a run dir ONCE into <run-dir>/parquet/:
                      schedule.json's run sets gossipsub_bandwidth_log: one row per non-zero
                      (window, topic, event, kind) of the "gossipsub topic bandwidth" lines.
                      t_ns is the window END (slog time, µs precision); topic "" holds the
-                     unattributed bytes. Event tables never depend on it.
+                     unattributed bytes. Event tables never depend on it. With
+                     attestation.transport pollinate it also holds the "pollinate topic
+                     bandwidth" lines: event send|recv, kind available|requests|sync|pieces.
+  pollinate_stats.parquet  node, topic, duplicates, duplicate_bytes, requests_sent,
+                     request_expiries, pieces_sent, pieces_received, pieces_forwarded,
+                     pieces_published, invalid — one row per node and Pollinate topic (the
+                     counters at close); only with bandwidth.parquet and transport pollinate.
 
 The conversion is additive: raw logs are never touched, and re-running is a no-op unless
 --force. DuckDB does the heavy lifting (parallel NDJSON scan over the host glob); non-event
@@ -54,19 +60,40 @@ BANDWIDTH_KINDS = (
     "publish", "subscribe", "unsubscribe", "ihave", "iwant", "idontwant", "graft", "prune",
     "overhead", "other",
 )
+# Pollinate's per-kind byte fields (node/pollinate.go). The names do not clash with gossipsub's.
+POLLINATE_KINDS = ("available", "requests", "sync", "pieces")
 _BANDWIDTH_COLUMNS = (
     "{msg: 'VARCHAR', time: 'VARCHAR', node: 'BIGINT', topic: 'VARCHAR', event: 'VARCHAR', "
     "interval_ms: 'DOUBLE', "
-    + ", ".join(f"{k}_bytes: 'BIGINT'" for k in BANDWIDTH_KINDS) + "}"
+    + ", ".join(f"{k}_bytes: 'BIGINT'" for k in BANDWIDTH_KINDS + POLLINATE_KINDS) + "}"
 )
+# The "pollinate stats" counters, one line per node and topic at close.
+POLLINATE_STATS = (
+    "duplicates", "duplicate_bytes", "requests_sent", "request_expiries", "pieces_sent",
+    "pieces_received", "pieces_forwarded", "pieces_published", "invalid",
+)
+_STATS_COLUMNS = (
+    "{msg: 'VARCHAR', node: 'BIGINT', topic: 'VARCHAR', "
+    + ", ".join(f"{k}: 'BIGINT'" for k in POLLINATE_STATS) + "}"
+)
+
+
+def run_section(run_dir: Path) -> dict:
+    """schedule.json's run section; empty without schedule.json."""
+    path = run_dir / "schedule.json"
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text()).get("run") or {}
+
+
+def transport(run: dict) -> str:
+    """The attestation transport of a run section: gossipsub unless it names another."""
+    return (run.get("attestation") or {}).get("transport") or "gossipsub"
 
 
 def bandwidth_logged(run_dir: Path) -> bool:
     """True when the run set gossipsub_bandwidth_log (schedule.json's run section)."""
-    path = run_dir / "schedule.json"
-    if not path.exists():
-        return False
-    return bool(json.loads(path.read_text()).get("run", {}).get("gossipsub_bandwidth_log"))
+    return bool(run_section(run_dir).get("gossipsub_bandwidth_log"))
 
 
 def convert(run_dir: Path, force: bool = False) -> Path:
@@ -82,9 +109,14 @@ def convert(run_dir: Path, force: bool = False) -> Path:
         out_dir / "inclusions.parquet", out_dir / "meta.json",
     ]
     events = force or not all(p.exists() for p in outputs)
+    run = run_section(run_dir)
+    logged = bool(run.get("gossipsub_bandwidth_log"))
     bandwidth = out_dir / "bandwidth.parquet"
-    bandwidth_todo = bandwidth_logged(run_dir) and (force or not bandwidth.exists())
-    if not events and not bandwidth_todo:
+    bandwidth_todo = logged and (force or not bandwidth.exists())
+    stats = out_dir / "pollinate_stats.parquet"
+    stats_todo = (logged and transport(run) == "pollinate"
+                  and (force or not stats.exists()))
+    if not events and not bandwidth_todo and not stats_todo:
         return out_dir
 
     nodes = sorted(
@@ -104,6 +136,8 @@ def convert(run_dir: Path, force: bool = False) -> Path:
         (out_dir / "meta.json").write_text(json.dumps({"nodes": nodes}) + "\n")
     if bandwidth_todo:
         _convert_bandwidth(con, glob, bandwidth)
+    if stats_todo:
+        _convert_pollinate_stats(con, glob, stats)
     con.close()
     return out_dir
 
@@ -144,17 +178,28 @@ def _convert_events(con: duckdb.DuckDBPyConnection, glob: str, out_dir: Path) ->
 
 def _convert_bandwidth(con: duckdb.DuckDBPyConnection, glob: str, out: Path) -> None:
     src = f"read_ndjson('{glob}', columns={_BANDWIDTH_COLUMNS}, ignore_errors=true)"
-    kinds = ", ".join(f"{k}_bytes AS {k}" for k in BANDWIDTH_KINDS)
-    unpivot = ", ".join(BANDWIDTH_KINDS)
+    kinds = ", ".join(f"{k}_bytes AS {k}" for k in BANDWIDTH_KINDS + POLLINATE_KINDS)
+    unpivot = ", ".join(BANDWIDTH_KINDS + POLLINATE_KINDS)
     con.execute(
         f"""COPY (SELECT node, t_ns, interval_ms, topic, event, kind, bytes
                   FROM (SELECT node, epoch_us(CAST(time AS TIMESTAMPTZ)) * 1000 AS t_ns,
                                interval_ms, topic, event, {kinds}
                         FROM {src}
-                        WHERE msg = 'gossipsub topic bandwidth')
+                        WHERE msg IN ('gossipsub topic bandwidth',
+                                      'pollinate topic bandwidth'))
                   UNPIVOT (bytes FOR kind IN ({unpivot}))
                   WHERE bytes > 0
                   ORDER BY node, t_ns)
+            TO '{out}' (FORMAT parquet, COMPRESSION zstd)"""
+    )
+
+
+def _convert_pollinate_stats(con: duckdb.DuckDBPyConnection, glob: str, out: Path) -> None:
+    src = f"read_ndjson('{glob}', columns={_STATS_COLUMNS}, ignore_errors=true)"
+    cols = ", ".join(POLLINATE_STATS)
+    con.execute(
+        f"""COPY (SELECT node, topic, {cols} FROM {src}
+                  WHERE msg = 'pollinate stats' ORDER BY node, topic)
             TO '{out}' (FORMAT parquet, COMPRESSION zstd)"""
     )
 
