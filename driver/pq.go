@@ -87,14 +87,14 @@ func (r *NodeRunner) proveAggregate(n, c int, bits []byte, publish func(at time.
 // roundCommittees is the number of committees in a round: the attestation committees of a slot,
 // or the FC committees of a round under decoupled.
 func (r *NodeRunner) roundCommittees() int {
-	if r.decoupled {
+	if r.chain == chainFinality {
 		return r.fcCommittees * len(r.view.FinalitySubscribers)
 	}
 	return r.view.Committees
 }
 
 func (r *NodeRunner) aggregateID(n, c, aggregator int) metrics.MsgID {
-	if r.decoupled {
+	if r.chain == chainFinality {
 		return metrics.FinalityAggregateID(n, c, aggregator)
 	}
 	return metrics.AggregateID(n, c, aggregator)
@@ -103,7 +103,7 @@ func (r *NodeRunner) aggregateID(n, c, aggregator int) metrics.MsgID {
 // mergesRound reports whether this node merges round n: as a drawn proof aggregator, or as the
 // proposer of slot n + InclusionDelay.
 func (r *NodeRunner) mergesRound(n int) bool {
-	if r.pq == nil || n < 0 {
+	if r.pq == nil || n < 0 || !r.blocksOn() {
 		return false
 	}
 	switch r.pq.MergeMode {

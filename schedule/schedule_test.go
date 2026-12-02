@@ -739,7 +739,7 @@ func TestLoadRunFixtureContract(t *testing.T) {
 		NumSlots: 4, SlotDurationSeconds: 10, BlockSize: 65536, VerifyDelayMs: 12,
 		OffsetMs: 100, JitterMs: 1500, StartupSeconds: 45, DialStaggerSeconds: 2,
 		MeshJoinStaggerSeconds: 20, DrainSeconds: 25, StopTimeMinutes: 5, LogLevel: "info",
-		Seed: 5, RPCLogNode: -1, GossipsubBandwidthLog: true,
+		Seed: 5, RPCLogNode: -1, GossipsubBandwidthLog: true, AssumedParticipation: 1,
 		Topology: config.Topology{NumNodes: 12, Degree: 5, Seed: 3, SuperNodeFraction: 0.5,
 			LatencyMultiple: 2, MinLatencyMs: 1, HomeUploadMbps: 25, HomeDownloadMbps: 50,
 			SuperUploadMbps: 1024, SuperDownloadMbps: 1024},

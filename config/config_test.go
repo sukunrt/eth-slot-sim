@@ -189,6 +189,21 @@ func TestLoads(t *testing.T) {
 			func(c *Config) any { return [3]any{c.Sync.Enabled, c.Sync.Size, c.LogLevel} },
 			[3]any{true, 99, "bogus"},
 		},
+		{
+			"only_absent", "num_slots: 3\n",
+			func(c *Config) any { return [2]any{c.Only, c.AssumedParticipation} },
+			[2]any{[]string(nil), 1.0},
+		},
+		{
+			"only", "only: [attestations, aggregations]\nassumed_participation: 0.5\n",
+			func(c *Config) any { return [2]any{c.Only, c.AssumedParticipation} },
+			[2]any{[]string{OnlyAttestations, OnlyAggregations}, 0.5},
+		},
+		{
+			"only_block_list", "only:\n- aggregations\n",
+			func(c *Config) any { return c.Only },
+			[]string{OnlyAggregations},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -309,6 +324,8 @@ func TestDefaults(t *testing.T) {
 				MergeMsPerProof: 83.125, XMSSVerifyMs: 0.01, AggregateVerifyMs: 6,
 				MergedVerifyMs: 9},
 		},
+		{"only", Default().Only, []string(nil)},
+		{"assumed_participation", Default().AssumedParticipation, 1.0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -328,6 +345,7 @@ func TestUnknownKeyIsRejected(t *testing.T) {
 		// The partial transport is gone: its knobs are unknown keys.
 		{"transport_is_gone", "attestation:\n  validators: 16\n  transport: classic\n"},
 		{"in_default_block", "epbs:\n  ptc: 4\n"},
+		{"near_only", "only: [attestations]\nonly_stages: [aggregations]\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -336,6 +354,12 @@ func TestUnknownKeyIsRejected(t *testing.T) {
 				t.Fatalf("error %v, want an unknown field", err)
 			}
 		})
+	}
+}
+
+func TestOnlyIsAList(t *testing.T) {
+	if _, err := load(t, "only: attestations\n"); err == nil {
+		t.Fatal("only as a scalar decoded, want an error")
 	}
 }
 
@@ -366,6 +390,9 @@ func TestYAMLRoundTrip(t *testing.T) {
 		"pq_sync": mustLoad(t, pqLegacy(PQMergeProofAggregators, "")),
 		"explicit": mustLoad(t, "topology:\n  num_nodes: 1\n"+placement+
 			"validator_distribution:\n  type: explicit\n  counts: [3]\n"),
+		"only": mustLoad(t, "only: [aggregations, attestations]\n"+
+			"assumed_participation: 0.5\n"),
+		"only_empty": mustLoad(t, "only: []\n"),
 	}
 	for name, c := range configs {
 		t.Run(name, func(t *testing.T) {
@@ -383,5 +410,16 @@ func TestYAMLRoundTrip(t *testing.T) {
 				t.Fatalf("round trip:\n got %+v\nwant %+v\nyaml:\n%s", *got, want, out)
 			}
 		})
+	}
+}
+
+func TestYAMLWritesAbsentOnlyAsNull(t *testing.T) {
+	c := Default()
+	out, err := c.YAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "\nonly: null\n") {
+		t.Fatalf("yaml lacks only: null:\n%s", out)
 	}
 }

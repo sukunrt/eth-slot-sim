@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/host"
@@ -93,6 +94,13 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 			MergeDue: ms(q.MergeDueMs), InclusionDelay: q.InclusionDelaySlots}
 	}
 
+	var only *OnlyParams
+	if len(run.Only) > 0 {
+		only = &OnlyParams{Attestations: slices.Contains(run.Only, config.OnlyAttestations),
+			Aggregates:           slices.Contains(run.Only, config.OnlyAggregations),
+			AssumedParticipation: run.AssumedParticipation}
+	}
+
 	att, cols, verify := run.Attestation, run.DataColumns, ms(run.VerifyDelayMs)
 	nd := &node.Node{
 		Num: nodeNum, Host: h, Network: network,
@@ -101,6 +109,7 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		AttestationPerItem:       fms(att.PerItemMs),
 		AttestationBatchWindow:   ms(att.BatchWindowMs),
 		AttestationBatchMaxItems: att.BatchMaxItems,
+		NoBlockTopics:            only != nil,
 		D:                        run.Gossipsub.D, DLow: run.Gossipsub.DLow, DHigh: run.Gossipsub.DHigh,
 	}
 	if q := run.PQ; q.Enabled {
@@ -135,7 +144,7 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 		Offset: ms(run.OffsetMs), Jitter: ms(run.JitterMs),
 		SlotDuration: seconds(run.SlotDurationSeconds), AttestationDue: ms(att.AttestationDueMs),
 		AggregateDue: ms(att.AggregateDueMs), Prep: ms(att.PrepMs), Seed: a.Params.Seed,
-		Decoupled: dc, EPBS: ep, PQ: pq,
+		Decoupled: dc, EPBS: ep, PQ: pq, Only: only,
 	})
 	r.Attach() // sets nd.OnReceive before JoinTopics
 	return nd, r

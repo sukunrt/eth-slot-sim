@@ -1073,6 +1073,49 @@ func TestGenerateProofAggregators(t *testing.T) {
 	}
 }
 
+// The draw does not read only or assumed_participation: an isolated run has the full run's
+// plan and topology, its run section aside.
+func TestGenerateIgnoresOnly(t *testing.T) {
+	legacy := with(pyConfig(16, 64, 2, 8), func(c *config.Config) {
+		c.NumSlots, c.EPBS.Enabled = 3, true
+	})
+	for name, tc := range map[string]struct {
+		c      *config.Config
+		supers []int
+	}{
+		"legacy":    {legacy, nil},
+		"decoupled": {decoupledConfig(), decoupledSupers},
+	} {
+		full, fullTopo, err := Generate(place(tc.c, tc.supers))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, only := range [][]string{{config.OnlyAttestations}, {config.OnlyAggregations},
+			{config.OnlyAttestations, config.OnlyAggregations}} {
+			t.Run(fmt.Sprint(name, only), func(t *testing.T) {
+				c := with(tc.c, func(c *config.Config) {
+					c.Only, c.AssumedParticipation = only, 0.5
+				})
+				a, topo, err := Generate(place(c, tc.supers))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(a.Run.Only, only) || a.Run.AssumedParticipation != 0.5 {
+					t.Fatalf("run only %v at %v, want %v at 0.5", a.Run.Only,
+						a.Run.AssumedParticipation, only)
+				}
+				a.Run.Only, a.Run.AssumedParticipation = nil, 1
+				if !reflect.DeepEqual(a, full) {
+					t.Error("only moved the draw")
+				}
+				if !reflect.DeepEqual(topo, fullTopo) {
+					t.Error("only moved the topology")
+				}
+			})
+		}
+	}
+}
+
 func firstDraws(seed int64, key ...int) []uint64 {
 	r := newRand(seed, key...)
 	out := make([]uint64, 8)

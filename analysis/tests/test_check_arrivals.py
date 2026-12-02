@@ -1121,3 +1121,31 @@ def test_inclusion_report_legacy_pq_merged():
     att = rep["attestations"]
     assert att["delay"] == 2 and att["not_covered"] == [1]
     assert (att["published"], att["aggregated"], att["included"]) == (4, 3, 3)
+
+
+def test_on_wire():
+    full = ca.Wire(True, True, True)
+    assert full.full
+    for data in (None, {}, {"run": None}, {"run": {}}, {"run": {"only": None}},
+                 {"run": {"only": []}}):
+        assert ca.on_wire(data) == full
+    assert ca.on_wire({"run": {"only": ["attestations"]}}) == ca.Wire(False, True, False)
+    assert ca.on_wire({"run": {"only": ["aggregations"]}}) == ca.Wire(False, False, True)
+    both = ca.on_wire({"run": {"only": ["attestations", "aggregations"]}})
+    assert both == ca.Wire(False, True, True) and not both.full
+
+
+def test_finality_aggregation_due_committees():
+    """Go's integer arithmetic (driver.committeeAt): 67 % of a 12 s slot is D = 8040 ms; with X = 7
+    and S = 2, committee c is due at floor((c // 2 + 1) · 8040 / 7) ms: c 0, 1 → 1148 (8040 / 7 =
+    1148.57, floored, not rounded); c 2 → 2297 (16080 / 7 = 2297.14: (i + 1) · D is floored once,
+    not (i + 1) · floor(D / X) = 2296); c 13 → 8040. Slot 3 starts 2 s + 3 · 12 s in."""
+    data = {"params": {"fc_committees_per_subnet_per_slot": 7},
+            "finality_subscribers": [[0], [1]],
+            "run": {"startup_seconds": 2, "slot_duration_seconds": 12,
+                    "decoupled_consensus": {"round_aggregation_fraction": 67}}}
+    due = ca.finality_aggregation_due(data)
+    start = ca.SHADOW_EPOCH_NS + 38_000 * MS
+    assert [(due(3, c) - start) // MS for c in (0, 1, 2, 13)] == [1148, 1148, 2297, 8040]
+    del data["params"]["fc_committees_per_subnet_per_slot"]  # one committee per subnet: D
+    assert due(3, 0) != ca.finality_aggregation_due(data)(3, 0) == start + 8040 * MS

@@ -133,6 +133,13 @@ go generate ./pb     # after editing .proto files
   block (consensus-specs pq). Either way, the block of slot n + `inclusion_delay_slots`
   (no default) includes round n. Each node has one prover; every merge is traced. Sync
   members send XMSS messages; nobody aggregates them (`sync.target_aggregators` is 0).
+- `only: [attestations]`, `[aggregations]` or both puts only those stages on the wire, on the
+  full scenario's plan (the draw does not read `only`). The block pipeline is off: no block,
+  payload, column, AC/PTC/sync vote, merge or inclusion, and a node joins no topic whose kind is
+  off the wire. Legacy attestations fire at `attestation_due_ms` and vote prior head; FC
+  attestations keep their schedule, meshes and dials. Aggregates without attestations carry the
+  first round(`assumed_participation` × population) bits. The seams: `RunnerConfig.Only`
+  (driver), `on_wire` (analysis: a kind's section needs its plan data and its stage on the wire).
 - Votes reach blocks through aggregates with real bits: an aggregator collects the
   attestations it holds before its deadline (all votes, its own validators included); a
   block includes the aggregate with the most bits per committee (BLS legacy: slot n − 1; BLS

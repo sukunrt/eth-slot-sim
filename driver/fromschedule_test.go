@@ -3,6 +3,7 @@ package driver_test
 import (
 	"maps"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 	"time"
@@ -69,6 +70,37 @@ func TestNewNodeFromScheduleBandwidthLog(t *testing.T) {
 		nd := buildNode0(t, a)
 		if set := nd.BandwidthLogger != nil; set != on {
 			t.Fatalf("gossipsub_bandwidth_log=%v: logger set = %v", on, set)
+		}
+	}
+}
+
+// only maps to the runner's stages on the wire and keeps the node off the block topics; a full
+// run maps to the zero value.
+func TestNewNodeFromScheduleOnly(t *testing.T) {
+	both := []string{config.OnlyAggregations, config.OnlyAttestations}
+	for _, tc := range []struct {
+		only []string
+		want *driver.OnlyParams
+	}{
+		{nil, nil},
+		{[]string{}, nil},
+		{[]string{config.OnlyAttestations},
+			&driver.OnlyParams{Attestations: true, AssumedParticipation: 0.5}},
+		{[]string{config.OnlyAggregations},
+			&driver.OnlyParams{Aggregates: true, AssumedParticipation: 0.5}},
+		{both, &driver.OnlyParams{Attestations: true, Aggregates: true,
+			AssumedParticipation: 0.5}},
+	} {
+		a := &schedule.Assignment{Params: schedule.Params{N: 2, Seed: 1, NumSlots: 1},
+			Run: testRun()}
+		a.Run.Only, a.Run.AssumedParticipation = tc.only, 0.5
+		nw := newNetsim(t, fixedParams(2, 1), topology.Groups{})
+		nd, r := driver.NewNodeFromSchedule(a, 0, nw.Host(0), nw, metrics.NewRecorder())
+		if got := driver.OnlyOf(r); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("only %q: OnlyParams %+v, want %+v", tc.only, got, tc.want)
+		}
+		if nd.NoBlockTopics != (tc.want != nil) {
+			t.Errorf("only %q: NoBlockTopics = %v", tc.only, nd.NoBlockTopics)
 		}
 	}
 }

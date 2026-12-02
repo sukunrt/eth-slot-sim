@@ -7,6 +7,8 @@ a new report field."""
 
 import json
 
+import pytest
+
 from analysis import check_arrivals as ca
 from analysis import duck_report, to_parquet
 
@@ -42,16 +44,22 @@ def _write_run(tmp_path, n, lines, schedule=None, supernodes=()):
     return tmp_path
 
 
-def _assert_equivalent(run_dir, capsys):
-    """Both paths on one run: identical report dicts (and analysis.json contents)."""
+def _equivalent(run_dir, capsys):
+    """Both paths on one run: identical report dicts, analysis.json contents and stdout. Returns
+    the report and the stdout."""
     to_parquet.convert(run_dir)
     raw = ca.build_report(run_dir)
     raw_json = (run_dir / "analysis.json").read_text()
-    capsys.readouterr()
+    raw_out = capsys.readouterr().out
     duck = duck_report.build_report(run_dir, run_dir / "parquet")
     assert duck == raw
     assert (run_dir / "analysis.json").read_text() == raw_json
-    return raw
+    assert capsys.readouterr().out == raw_out
+    return raw, raw_out
+
+
+def _assert_equivalent(run_dir, capsys):
+    return _equivalent(run_dir, capsys)[0]
 
 
 def test_equivalence_block_only(tmp_path, capsys):
@@ -401,10 +409,10 @@ def _fc_vote(slot, val, voted_origin, t_ms):
     )
 
 
-def _fc_agg(slot, committee, aggregator, bits, t_ms):
+def _fc_agg(slot, committee, aggregator, bits, t_ms, kind=9):
     return json.dumps(
-        {"msg": "publish", "kind": 9, "slot": slot, "subnet": committee, "attester": aggregator,
-         "origin": -1, "voted_origin": -1, "t_ns": t_ms * MS, "bits": bits}
+        {"msg": "publish", "kind": kind, "slot": slot, "subnet": committee,
+         "attester": aggregator, "origin": -1, "voted_origin": -1, "t_ns": t_ms * MS, "bits": bits}
     )
 
 
@@ -485,3 +493,221 @@ def test_equivalence_inclusion_merged(tmp_path, capsys):
     raw = _assert_equivalent(run, capsys)
     fc = raw["inclusion"]["finality_attestations"]
     assert [(r["slot"], r["aggregated"], r["included"]) for r in fc["slots"]] == [(0, 3, 3)]
+
+
+# --- run.only: an unchanged plan, only attestations and/or aggregates on the wire ---
+
+EPOCH_MS = ca.SHADOW_EPOCH_NS // MS
+ONLY_FORMS = [["attestations"], ["aggregations"], ["attestations", "aggregations"]]
+
+
+def _at(slot, ms):
+    """ms into a slot on the Shadow clock: startup 1 s, 12 s slots (_only_run)."""
+    return EPOCH_MS + 1000 + slot * 12_000 + ms
+
+
+def _only_run(only, **decoupled):
+    """A run section with `only`, pq (so a full run would report merges) and, given decoupled
+    knobs, decoupled consensus."""
+    return {"only": only, "startup_seconds": 1, "slot_duration_seconds": 12,
+            "assumed_participation": 1.0,
+            "pq": {"enabled": True, "merge_mode": "proof_aggregators", "inclusion_delay_slots": 1},
+            "decoupled_consensus": {"enabled": bool(decoupled), **decoupled}}
+
+
+def _assert_only(raw, out, kinds):
+    assert raw["result"] == "OK" and "RESULT: OK" in out
+    assert set(raw["kinds"]) == kinds
+    assert "merges" not in raw and "merges (" not in out
+    assert raw["proposer_guard"]["ok"]
+    assert "not covered" not in out
+
+
+def _legacy_only_schedule(only):
+    """_classic_schedule with seats: committee 0 (subnet 0) = vals 10, 11 on nodes 0, 1;
+    committee 1 (subnet 1) = vals 12, 13 on nodes 2, 3. The plan keeps the block-coupled draws
+    (proposer, columns, sync, proof aggregators) that run.only keeps off the wire."""
+    def seat(val, subnet, pos):
+        return {"node": val % 5, "val": val, "subnet": subnet, "position": pos}
+
+    sched = _classic_schedule()
+    sched["params"]["num_slots"] = 2
+    sched["run"] = _only_run(only)
+    for sp in sched["slots"]:
+        sp["committees"] = [[seat(10, 0, 0), seat(11, 0, 1)], [seat(12, 1, 0), seat(13, 1, 1)]]
+        sp["proof_aggregators"] = [4]
+    return sched
+
+
+def _legacy_only_lines(only):
+    """Every seat attests at the attestation deadline (4 s), voting the prior head, to its subnet's
+    other subscribers. Every planned aggregator (slot 0: 1, 3; slot 1: 2, 4) publishes at 8 s to
+    every other node; slot 0's committee-1 aggregate lacks val 12 (bits 0b10)."""
+    subs = {0: (1, 2), 1: (3, 4)}
+    bits = {(0, 0): "Aw==", (0, 1): "Ag==", (1, 0): "Aw==", (1, 1): "Aw=="}
+    lines = []
+    for sp in _classic_schedule()["slots"]:
+        s = sp["slot"]
+        if "attestations" in only:
+            for val, subnet in ((10, 0), (11, 0), (12, 1), (13, 1)):
+                o = val % 5
+                lines.append(_pub(2, s, subnet, val, o, _at(s, 4000)))
+                lines += [_arr(i, 2, s, subnet, val, o, _at(s, 4100 + i))
+                          for i in subs[subnet] if i != o]
+        if "aggregations" in only:
+            for subnet, (agg,) in enumerate(sp["aggregators"]):
+                lines.append(_fc_agg(s, subnet, agg, bits[(s, subnet)], _at(s, 8000), kind=3))
+                lines += [_arr(i, 3, s, subnet, agg, -1, _at(s, 8100 + i))
+                          for i in range(5) if i != agg]
+    return lines
+
+
+@pytest.mark.parametrize("only", ONLY_FORMS)
+def test_equivalence_only_legacy(tmp_path, capsys, only):
+    """Legacy run.only: no block-shaped, column, sync or merged section, no merges, no FAIL for the
+    unpublished blocks. With both stages the inclusion report ends at the aggregates (7 of 8);
+    with one it has no chain (no bits, or no attestation)."""
+    run = _write_run(tmp_path, 5, _legacy_only_lines(only), schedule=_legacy_only_schedule(only),
+                     supernodes={0})
+    raw, out = _equivalent(run, capsys)
+    on = {"attestations": "attestations", "aggregations": "aggregates"}
+    _assert_only(raw, out, {on[o] for o in only})
+    if "attestations" in only:
+        assert raw["kinds"]["attestations"]["fraction_voted_block"] == 0.0
+    if only == ["attestations", "aggregations"]:
+        assert raw["inclusion"] == {"attestations": {
+            "slots": [{"slot": 0, "published": 4, "aggregated": 3},
+                      {"slot": 1, "published": 4, "aggregated": 4}],
+            "published": 8, "aggregated": 7}}
+        assert ("inclusion (attestations): published 8, aggregated 7 (0.875); "
+                "no block on the wire") in out
+    else:
+        assert "inclusion" not in raw
+
+
+def _decoupled_only_schedule(only):
+    """n=4, V=8 (node i hosts vals 2i, 2i+1), k=1, stagger on: subnet 0 = vals 0-3 (members 0, 1),
+    subnet 1 = vals 4-7 (members 2, 3). Aggregator hosts: slot 0 → 1 (subnet 0), 3 (subnet 1);
+    slot 1 → 0, 2. The aggregation deadline is 75 % of the 12 s slot: 9 s in. The plan keeps the
+    block-coupled draws (AC voters, proof aggregators) that run.only keeps off the wire."""
+    def ref(val, subnet, pos=0):
+        return {"node": val // 2, "val": val, "subnet": subnet, "position": pos}
+
+    aggs = {0: (2, 6), 1: (0, 4)}
+    return {
+        "params": {"n": 4, "v": 8, "ac_slots_per_finality_slot": 1, "num_slots": 2},
+        "run": _only_run(only, fc_attestation_stagger=True, fc_attestation_stagger_step_ms=2000,
+                         round_aggregation_fraction=75),
+        "subnet_subscribers": [],
+        "finality_subscribers": [[0, 1], [2, 3]],
+        "finality_subnet_of": [0, 0, 0, 0, 1, 1, 1, 1],
+        "finality_round_of": [0] * 8,
+        "validator_counts": [2, 2, 2, 2],
+        "slots": [
+            {"slot": s, "proposer": 0, "committees": [], "subnet_of": [], "aggregators": [],
+             "ac_voters": [ref(1, 0), ref(5, 0, 1)],
+             "finality_attestation_buckets": [[0, 1, 2, 3], [3, 2, 1, 0]],
+             "finality_aggregators": [[ref(aggs[s][0], 0)], [ref(aggs[s][1], 1)]],
+             "proof_aggregators": [3]}
+            for s in (0, 1)
+        ],
+    }
+
+
+# (slot, val) -> ms into the slot its attestation reaches the aggregator host; else publish + 100
+_LATE = {(0, 1): 9001, (1, 2): 9000, (1, 3): 9001, (1, 6): 9500, (1, 7): 9500}
+
+
+def _decoupled_only_lines(only):
+    """Each val attests every slot at its stagger bucket · 2 s, to its subnet's other member (the
+    required set: the aggregator hosts are members). Each planned host publishes its aggregate at
+    9.5 s, past the configured deadline, to every other node."""
+    buckets = [0, 1, 2, 3, 3, 2, 1, 0]
+    bits = {(0, 0): "DQ==", (0, 1): "Dw==", (1, 0): "Bw==", (1, 1): "Aw=="}
+    hosts = {0: (1, 3), 1: (0, 2)}
+    lines = []
+    for s in (0, 1):
+        if "attestations" in only:
+            for val in range(8):
+                host, subnet = val // 2, val // 4
+                mate = ({0, 1} if subnet == 0 else {2, 3}) - {host}
+                t = buckets[val] * 2000
+                lines.append(_pub(8, s, subnet, val, host, _at(s, t)))
+                lines += [_arr(i, 8, s, subnet, val, host, _at(s, _LATE.get((s, val), t + 100)))
+                          for i in mate]
+        if "aggregations" in only:
+            for subnet, host in enumerate(hosts[s]):
+                lines.append(_fc_agg(s, subnet, host, bits[(s, subnet)], _at(s, 9500)))
+                lines += [_arr(i, 9, s, subnet, host, -1, _at(s, 9600 + i))
+                          for i in range(4) if i != host]
+    return lines
+
+
+@pytest.mark.parametrize("only", ONLY_FORMS)
+def test_equivalence_only_decoupled(tmp_path, capsys, only):
+    """Decoupled run.only (stagger on): no AC vote, merged aggregate or merge. Coverage at the
+    aggregation deadline, by hand: with no aggregate on the wire the deadline is configured,
+    1 s + slot · 12 s + 9 s, and each cell counts the attestations of the other host of its
+    subnet. Slot 0: host 1 gets val 0 at 100 ms and val 1 at 9001 ms ⇒ 0.5; host 3 gets vals 4, 5
+    early ⇒ 1.0. Slot 1: host 0 gets val 2 at 9000 ms (on time) and val 3 at 9001 ⇒ 0.5; host 2
+    gets vals 6, 7 at 9.5 s ⇒ 0.0. With aggregates on the wire the deadline is observed, their
+    9.5 s publish ⇒ all 1.0."""
+    run = _write_run(tmp_path, 4, _decoupled_only_lines(only),
+                     schedule=_decoupled_only_schedule(only), supernodes={0})
+    raw, out = _equivalent(run, capsys)
+    on = {"attestations": "finality_attestations", "aggregations": "finality_aggregates"}
+    _assert_only(raw, out, {on[o] for o in only})
+    if only == ["attestations"]:
+        assert raw["kinds"]["finality_attestations"]["coverage_at_deadline"] == {
+            "0": {"0": 0.5, "1": 1.0}, "1": {"0": 0.5, "1": 0.0}}
+        assert "    slot 1: subnet 0: 0.500  subnet 1: 0.000" in out
+    if only == ["attestations", "aggregations"]:
+        assert raw["kinds"]["finality_attestations"]["coverage_at_deadline"] == {
+            "0": {"0": 1.0, "1": 1.0}, "1": {"0": 1.0, "1": 1.0}}
+        assert raw["inclusion"] == {"finality_attestations": {
+            "slots": [{"slot": 0, "published": 8, "aggregated": 7},
+                      {"slot": 1, "published": 8, "aggregated": 5}],
+            "published": 16, "aggregated": 12}}
+    else:
+        assert "inclusion" not in raw
+    if only == ["aggregations"]:
+        assert "coverage" not in out
+
+
+def test_equivalence_only_fc_committees_deadline(tmp_path, capsys):
+    """[attestations] with FC committees (X = 2, D = 9000 ms): committee 0 (vals 0, 2; hosts 1, 3)
+    attests at 0 and is due at floor(1 · D / 2) = 4500 ms; committee 1 (vals 1, 3; host 2) attests
+    at 4500 and is due at floor(2 · D / 2) = 9000 ms. Val 2 reaches host 3 at 4501 ms ⇒ committee 0
+    at 3/4; vals 1, 3 reach host 2 at 8000 and 9000 ms ⇒ committee 1 at 1.0."""
+    sched = _inclusion_schedule()
+    sched["run"] = _only_run(["attestations"], fc_committees_per_subnet_per_slot=2,
+                             round_aggregation_fraction=75)
+    late = {(2, 3): 4501, (1, 2): 8000, (3, 2): 9000}  # (val, node) -> ms into slot 0
+    lines = []
+    for val in range(4):
+        t = 0 if val % 2 == 0 else 4500
+        lines.append(_fc_vote(0, val, -1, _at(0, t)))
+        lines += [_arr(i, 8, 0, 0, val, val, _at(0, late.get((val, i), t + 100)))
+                  for i in range(4) if i != val]
+    raw, out = _equivalent(_write_run(tmp_path, 4, lines, schedule=sched, supernodes={0}), capsys)
+    _assert_only(raw, out, {"finality_attestations"})
+    assert raw["kinds"]["finality_attestations"]["coverage_at_deadline"] == {
+        "0": {"0": 0.75, "1": 1.0}}
+    assert "inclusion" not in raw
+
+
+@pytest.mark.parametrize("only", [None, []])
+def test_equivalence_only_empty_is_full(tmp_path, capsys, only):
+    """only null or empty is a full run: the report of the run without the key."""
+    reports = []
+    for name, sched in (("absent", _legacy_only_schedule(None)),
+                        ("set", _legacy_only_schedule(only))):
+        if name == "absent":
+            del sched["run"]["only"]
+        run = _write_run(tmp_path / name, 5, _legacy_only_lines(["attestations", "aggregations"]),
+                         schedule=sched, supernodes={0})
+        raw, _out = _equivalent(run, capsys)
+        reports.append({k: v for k, v in raw.items() if k != "run_dir"})
+    assert reports[0] == reports[1]
+    assert {"blocks", "columns", "sync_messages", "merged_aggregates"} <= set(reports[0]["kinds"])
+    assert "merges" in reports[0] and reports[0]["inclusion"]["attestations"]["delay"] == 1

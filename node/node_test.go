@@ -353,3 +353,14 @@ func TestSupersetAggregatesIgnoresCoveredBits(t *testing.T) {
 		}
 	})
 }
+
+func TestStartSmallD(t *testing.T) {
+	for _, d := range [][3]int{{2, 2, 3}, {3, 2, 4}, {4, 3, 6}, {8, 6, 12}} {
+		nw := newNetsim(t, 1, 0)
+		nd := &node.Node{Num: 0, Host: nw.Host(0), Network: nw, D: d[0], DLow: d[1], DHigh: d[2]}
+		if err := nd.Start(t.Context()); err != nil {
+			t.Errorf("D=%d d_low=%d d_high=%d: %v", d[0], d[1], d[2], err)
+		}
+		nd.Close()
+	}
+}

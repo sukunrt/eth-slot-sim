@@ -96,6 +96,10 @@ type Node struct {
 	// (slot, committee) contains, and record its bits once it validates (own publishes too).
 	SupersetAggregates bool
 
+	// NoBlockTopics keeps JoinTopics off the block-family topics, for a run with no block on
+	// the wire (config only): a node joins no topic whose kind is off the wire.
+	NoBlockTopics bool
+
 	// RPCLogger, when non-nil, enables gossipsub's built-in debug RPC logger (every
 	// RPC sent/received, with topics + data length) — a diagnostic for how many block
 	// copies a node sources via mesh push vs gossip IWANT pull. Off by default.
@@ -140,7 +144,9 @@ func (n *Node) Start(ctx context.Context) error {
 	params.D = n.D
 	params.Dlo = n.DLow
 	params.Dhi = n.DHigh
-	params.Dout = 1
+	// gossipsub wants Dout < Dlo, Dout < D/2 and Dscore <= Dhi: a small D gets Dout 0.
+	params.Dout = max(0, min(1, n.DLow-1, n.D/2-1))
+	params.Dscore = min(params.Dscore, n.DHigh)
 	params.Dlazy = 6
 	params.HeartbeatInterval = 700 * time.Millisecond
 	params.FanoutTTL = 60 * time.Second
@@ -217,8 +223,11 @@ func (n *Node) JoinTopics(ctx context.Context) error {
 	n.colVerifier = newColumnVerifier(n.DataColumnsVerifyParallelism, colService)
 
 	// The block-family global topics: Join + Subscribe with the fixed verify hook. All three
-	// are always joined — the node is phase-ignorant, and an idle mesh carries no traffic
-	// (legacy runs publish only the Block, ePBS runs only the consensus block + payload).
+	// are joined unless NoBlockTopics — the node is phase-ignorant, and an idle mesh carries no
+	// traffic (legacy runs publish only the Block, ePBS runs only the consensus block + payload).
+	if n.NoBlockTopics {
+		return nil
+	}
 	for _, topic := range []string{
 		validator.BlockTopic, validator.ConsensusBlockTopic, validator.ExecutionPayloadTopic,
 	} {

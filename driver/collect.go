@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"math"
 	"math/bits"
 	"slices"
 	"time"
@@ -40,6 +41,17 @@ func (r *NodeRunner) aggregationBits(k voteKey, size int, before time.Time) []by
 		if bit >= 0 && bit < size && at.Before(before) {
 			out[bit>>3] |= 1 << (bit & 7)
 		}
+	}
+	return out
+}
+
+func (r *NodeRunner) aggregateBits(k voteKey, size int, before time.Time) []byte {
+	if r.attestationsOn() {
+		return r.aggregationBits(k, size, before)
+	}
+	out := make([]byte, (size+7)/8)
+	for bit := range int(math.Round(r.only.AssumedParticipation * float64(size))) {
+		out[bit>>3] |= 1 << (bit & 7)
 	}
 	return out
 }

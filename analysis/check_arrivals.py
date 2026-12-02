@@ -29,6 +29,10 @@ Inclusion (when aggregates carry bits): per vote chain (legacy attestations → 
 n + 1; FC attestations → FC aggregates (→ merged aggregate) → block n + d), per slot how many
 published attestations are in some aggregate and how many in one a block included.
 
+run.only (attestations and/or aggregations) keeps the other stages, and always the block
+pipeline, off the wire on an unchanged plan: a kind's section runs when its plan is present and
+its stage is on the wire (on_wire).
+
 Usage: python analysis/check_arrivals.py <run-dir> [--raw]
 
 The default is the DuckDB fast path over the parquet event tables written by
@@ -69,6 +73,41 @@ CONSENSUS_BLOCK_KIND = 10
 EXECUTION_PAYLOAD_KIND = 11
 PTC_VOTE_KIND = 12
 MERGED_AGGREGATE_KIND = 13
+
+SHADOW_EPOCH_NS = 946_684_800 * 10**9  # Shadow's clock starts at 2000-01-01T00:00:00Z
+
+
+@dataclass(frozen=True)
+class Wire:
+    """The stages a run puts on the wire. blocks is the block pipeline: everything block-coupled
+    (blocks / consensus blocks / payloads, columns, AC, PTC and sync votes, merged aggregates,
+    merges, inclusions into blocks). attestations and aggregates are the legacy or the finality
+    ones."""
+
+    blocks: bool
+    attestations: bool
+    aggregates: bool
+
+    @property
+    def full(self) -> bool:
+        return self.blocks and self.attestations and self.aggregates
+
+
+def on_wire(schedule_data: dict | None) -> Wire:
+    """The stages run.only puts on the wire: all three in a full run (only null, empty or absent,
+    or no schedule.json), else the listed ones and never the block pipeline. The plan is drawn the
+    same either way, so a kind's plan data alone does not mean it was published."""
+    only = ((schedule_data or {}).get("run") or {}).get("only") or []
+    if not only:
+        return Wire(True, True, True)
+    return Wire(False, "attestations" in only, "aggregations" in only)
+
+
+def slot_start_ns(run: dict, slot: int) -> int:
+    """A slot's start on the Shadow clock: every host starts at sim time 0 (the Shadow epoch)
+    and RunNode starts slot 0 startup_seconds later."""
+    return SHADOW_EPOCH_NS + (run["startup_seconds"] + slot * run["slot_duration_seconds"]) * 10**9
+
 
 # pub key: (kind, slot, subnet, attester, origin) -> (t_ns, voted_origin); voted_origin is the
 # voted block's origin, or -1 for the prior head, no block, or a kind that does not vote
@@ -205,39 +244,44 @@ def _fc_position(schedule_data: dict) -> Callable[[int, int], tuple[int, int]]:
 
 
 def _chain(
-    att_kind: int, delay: int, num_slots: int,
+    att_kind: int, delay: int | None, num_slots: int,
     position: Callable[[int, int, int], tuple[int, int] | None],
     votes: Votes, aggregated: dict, included: dict,
 ) -> dict:
     """One vote chain (attestation kind → aggregates → blocks): per slot, the published
     attestations, those whose bit is in any aggregate of their committee, and those whose bit is
     in an aggregate a block included (and of those, the ones that voted for a block). Slots
-    whose inclusion block is past the run are listed as not covered and left out of the totals."""
+    whose inclusion block is past the run are listed as not covered and left out of the totals.
+    delay None (no block on the wire) ends the chain at the aggregates, over every slot."""
+    stages = ("published", "aggregated")
+    if delay is not None:
+        stages += ("included", "included_voted_block")
     rows: dict[int, dict] = {}
     not_covered: set[int] = set()
     for (kind, slot, subnet, val), voted in sorted(votes.items()):
         if kind != att_kind:
             continue
-        if slot + delay >= num_slots:
+        if delay is not None and slot + delay >= num_slots:
             not_covered.add(slot)
             continue
         pos = position(slot, subnet, val)
-        row = rows.setdefault(slot, {"slot": slot, "block": slot + delay, "published": 0,
-                                     "aggregated": 0, "included": 0,
-                                     "included_voted_block": 0})
+        block = {} if delay is None else {"block": slot + delay}
+        row = rows.setdefault(slot, {"slot": slot, **block, **dict.fromkeys(stages, 0)})
         row["published"] += 1
         if pos is None:
             continue
         committee, i = pos
         if any(_bit(b, i) for b in aggregated.get((slot, committee), [])):
             row["aggregated"] += 1
-        if any(_bit(b, i) for b in included.get((slot, committee), [])):
+        if delay is not None and any(_bit(b, i) for b in included.get((slot, committee), [])):
             row["included"] += 1
             if voted >= 0:
                 row["included_voted_block"] += 1
     slots = [rows[s] for s in sorted(rows)]
-    rep = {"delay": delay, "not_covered": sorted(not_covered), "slots": slots}
-    for k in ("published", "aggregated", "included", "included_voted_block"):
+    rep: dict = {"slots": slots}
+    if delay is not None:
+        rep = {"delay": delay, "not_covered": sorted(not_covered), **rep}
+    for k in stages:
         rep[k] = sum(r[k] for r in slots)
     return rep
 
@@ -248,12 +292,16 @@ def inclusion_report(schedule_data: dict, votes: Votes, bits: Bits,
     aggregates, or FC attestations → FC aggregates, (→ merged aggregate) → block n + d,
     d = pq.inclusion_delay_slots under pq, else 1), per slot how many published attestations
     are in some aggregate and how many in an included one. Bits map to validators through
-    schedule.json, as the Go schedule deals committee positions."""
+    schedule.json, as the Go schedule deals committee positions. With no block on the wire
+    (run.only) a chain ends at the aggregates: no block, so nothing to include and no slot past
+    the run."""
     num_slots = schedule_data["params"]["num_slots"]
     merged_kind = (FINALITY_AGGREGATE_KIND if schedule_data.get("finality_subscribers")
                    else AGGREGATE_KIND)
     pq = schedule_data.get("run", {}).get("pq") or {}
     delay = pq.get("inclusion_delay_slots", 1) if pq.get("enabled") else 1
+    if not on_wire(schedule_data).blocks:
+        delay = None
     aggregated: dict[int, dict] = {AGGREGATE_KIND: {}, FINALITY_AGGREGATE_KIND: {}}
     for (kind, slot, committee, _agg), b in bits.items():
         aggregated[kind].setdefault((slot, committee), []).append(b)
@@ -284,6 +332,11 @@ def inclusion_report(schedule_data: dict, votes: Votes, bits: Bits,
             votes, aggregated[FINALITY_AGGREGATE_KIND], included[FINALITY_AGGREGATE_KIND])
     for name, chain in rep.items():
         p = chain["published"]
+        if delay is None:
+            a = chain["aggregated"]
+            print(f"inclusion ({name}): published {p}, aggregated {a} "
+                  f"({a / p if p else 0.0:.3f}); no block on the wire")
+            continue
         print(f"inclusion ({name}): published {p}, aggregated {chain['aggregated']}, included "
               f"{chain['included']} ({chain['included'] / p if p else 0.0:.3f}), included "
               f"voting a block {chain['included_voted_block']}; not covered: slots "
@@ -1123,22 +1176,46 @@ def _finality_aggregate_published(schedule_data: dict) -> tuple[set[tuple[int, i
     return published, n
 
 
+def finality_aggregation_due(schedule_data: dict) -> Callable[[int, int], int]:
+    """(AC slot, committee) -> its configured aggregation deadline, ns on the Shadow clock: the
+    slot start + round_aggregation_fraction % of the slot (Go: finalityAggDue). With FC
+    committees (X > 1), committee c is due at floor((c // S + 1) · D / X) ms, D that deadline in
+    whole ms (Go: committeeAt)."""
+    run = schedule_data["run"]
+    fraction = run["decoupled_consensus"]["round_aggregation_fraction"]
+    due_ns = fraction * run["slot_duration_seconds"] * 10**9 // 100
+    x = _fc_committees(schedule_data)
+    subnets = len(schedule_data["finality_subscribers"])
+
+    def due(slot: int, committee: int) -> int:
+        at = due_ns
+        if x > 1:
+            at = (committee // subnets + 1) * (due_ns // 10**6) // x * 10**6
+        return slot_start_ns(run, slot) + at
+
+    return due
+
+
 def finality_coverage_at_deadline(
     pubs: dict[PubKey, tuple[int, int]], arrs: list[Arrival], schedule_data: dict
 ) -> dict[tuple[int, int], float]:
     """Per (round key, committee): the fraction of the committee's published attestations that
     reached its aggregator HOSTS by the aggregation deadline — "how many of the round's attestations
     does each aggregate capture?", the Python twin of the Go Recorder's FinalityCoverageAtDeadline
-    (a headline metric, NOT an invariant: a late tail lowers it without being a failure). The
-    deadline is observed, not configured: each host's own FinalityAggregate publish instant (all of
-    a committee's aggregates publish at one fixed instant by construction). An attestation is not
-    expected back at its own publisher; (key, committee) cells whose hosts published no aggregate
-    are skipped (no deadline to measure against). Keys are AC slots. An attestation's committee is
-    i·S + subnet, i = finality_attestation_buckets at its cell rank (the ascending-validator rank of
-    schedule/position.go); it is the subnet with one committee per subnet. Shadow-slog only: the
-    simnet CSV carries per-message delays, not the absolute instants this comparison needs."""
+    (a headline metric, NOT an invariant: a late tail lowers it without being a failure). With
+    aggregates on the wire the deadline is observed: each host's own FinalityAggregate publish
+    instant (all of a committee's aggregates publish at one fixed instant by construction), and
+    (key, committee) cells whose hosts published no aggregate are skipped (no deadline to measure
+    against). Without (run.only), it is the configured one (finality_aggregation_due) for every
+    planned host. An attestation is not expected back at its own publisher. Keys are AC slots. An
+    attestation's committee is i·S + subnet, i = finality_attestation_buckets at its cell rank (the
+    ascending-validator rank of schedule/position.go); it is the subnet with one committee per
+    subnet. Shadow-slog only: the simnet CSV carries per-message delays, not the absolute instants
+    this comparison needs."""
     agg_pub_t = {(s, sub, a): t for (k, s, sub, a, _o), (t, _v) in pubs.items()
                  if k == FINALITY_AGGREGATE_KIND}
+    configured = (None if on_wire(schedule_data).aggregates
+                  else finality_aggregation_due(schedule_data))
     first_arr: dict[tuple[int, int, int, int, int], int] = {}
     for n, k, s, sub, a, o, t in arrs:
         if k != FINALITY_ATTESTATION_KIND:
@@ -1160,7 +1237,7 @@ def finality_coverage_at_deadline(
         for host in hosts.get((s, c), ()):
             if host == origin:
                 continue
-            due = agg_pub_t.get((s, c, host))
+            due = agg_pub_t.get((s, c, host)) if configured is None else configured(s, c)
             if due is None:
                 continue  # this host never published: no deadline for the pair
             total[(s, c)] += 1
@@ -1513,6 +1590,10 @@ def build_report(run_dir: Path) -> dict:
     pubs, arrs = parse_events(lines)
     report: dict = {"run_dir": str(run_dir), "nodes": len(node_nums), "kinds": {}}
     kinds = report["kinds"]
+    schedule_path = run_dir / "schedule.json"
+    schedule_data = json.loads(schedule_path.read_text()) if schedule_path.exists() else None
+    # A kind's section runs when its plan data is present AND its stage is on the wire.
+    wire = on_wire(schedule_data)
 
     print(f"nodes: {len(node_nums)}")
     ok = True
@@ -1520,14 +1601,14 @@ def build_report(run_dir: Path) -> dict:
     # are block-shaped (every node != origin receives once), plus the payload-lag headline —
     # the extra wait the payload reveal costs each node beyond its consensus-block arrival.
     n_cb = sum(1 for k, *_ in pubs if k == CONSENSUS_BLOCK_KIND)
-    if not n_cb:
+    if wire.blocks and not n_cb:
         res = analyze(pubs, arrs, node_nums)
         ok = res.ok
         n_blocks = sum(1 for k, *_ in pubs if k == BLOCK_KIND)
         kinds["blocks"] = _kind_report(
             "block", "blocks", res, pubs, arrs, BLOCK_KIND, published=n_blocks
         )
-    else:
+    elif wire.blocks:
         cres = analyze(pubs, arrs, node_nums, kind=CONSENSUS_BLOCK_KIND)
         ok = ok and cres.ok
         kinds["consensus_blocks"] = _kind_report(
@@ -1550,13 +1631,10 @@ def build_report(run_dir: Path) -> dict:
                 f"p99={lag_cdf['p99']:.1f} p100={lag_cdf['p100']:.1f}"
             )
 
-    schedule_path = run_dir / "schedule.json"
-    if schedule_path.exists():
-        schedule_data = json.loads(schedule_path.read_text())
-
+    if schedule_data is not None:
         # PTC votes (ePBS family; present when the schedule draws ptc_voters): the AC-vote
         # coverage shape, headline = the payload-present fraction over the scheduled votes.
-        if schedule_data["slots"] and schedule_data["slots"][0].get("ptc_voters"):
+        if wire.blocks and schedule_data["slots"] and schedule_data["slots"][0].get("ptc_voters"):
             pvres = analyze_ptc_votes(pubs, arrs, schedule_data)
             ok = ok and pvres.ok
             kinds["ptc_votes"] = _kind_report(
@@ -1564,22 +1642,25 @@ def build_report(run_dir: Path) -> dict:
                 voted=("fraction_payload_present", pvres.fraction_voted_block),
             )
 
-        subscribers = {sub: set(mem) for sub, mem in enumerate(schedule_data["subnet_subscribers"])}
-        ares = analyze_attestations(pubs, arrs, subscribers)
-        ok = ok and ares.ok
-        kinds["attestations"] = _kind_report(
-            "attestation", "attestations", ares, pubs, arrs, ATTEST_KIND,
-            voted=("fraction_voted_block", ares.fraction_voted_block),
-        )
+        # A full run keeps the section with no legacy plan (decoupled: nothing published).
+        if wire.attestations and (wire.full or schedule_data["subnet_subscribers"]):
+            subscribers = {s: set(m) for s, m in enumerate(schedule_data["subnet_subscribers"])}
+            ares = analyze_attestations(pubs, arrs, subscribers)
+            ok = ok and ares.ok
+            kinds["attestations"] = _kind_report(
+                "attestation", "attestations", ares, pubs, arrs, ATTEST_KIND,
+                voted=("fraction_voted_block", ares.fraction_voted_block),
+            )
 
-        if schedule_data["slots"] and schedule_data["slots"][0].get("aggregators"):
+        if (wire.aggregates and schedule_data["slots"]
+                and schedule_data["slots"][0].get("aggregators")):
             gres = analyze_aggregates(pubs, arrs, schedule_data)
             ok = ok and gres.ok
             kinds["aggregates"] = _kind_report(
                 "aggregate", "aggregates (distinct)", gres, pubs, arrs, AGGREGATE_KIND
             )
 
-        if schedule_data.get("column_subscribers"):
+        if wire.blocks and schedule_data.get("column_subscribers"):
             custodiers = {col: set(m) for col, m in enumerate(schedule_data["column_subscribers"])}
             cres = analyze_columns(pubs, arrs, custodiers)
             ok = ok and cres.ok
@@ -1587,7 +1668,7 @@ def build_report(run_dir: Path) -> dict:
                 "column", "columns (distinct)", cres, pubs, arrs, COLUMN_KIND
             )
 
-        if schedule_data.get("sync_subscribers"):
+        if wire.blocks and schedule_data.get("sync_subscribers"):
             sync_subs = {i: set(m) for i, m in enumerate(schedule_data["sync_subscribers"])}
             smres = analyze_sync_messages(pubs, arrs, sync_subs)
             ok = ok and smres.ok
@@ -1605,7 +1686,8 @@ def build_report(run_dir: Path) -> dict:
                 )
 
         if schedule_data.get("finality_subscribers"):
-            if schedule_data["slots"] and schedule_data["slots"][0].get("ac_voters"):
+            if (wire.blocks and schedule_data["slots"]
+                    and schedule_data["slots"][0].get("ac_voters")):
                 avres = analyze_ac_votes(pubs, arrs, schedule_data)
                 ok = ok and avres.ok
                 kinds["ac_votes"] = _kind_report(
@@ -1613,28 +1695,31 @@ def build_report(run_dir: Path) -> dict:
                     voted=("fraction_voted_block", avres.fraction_voted_block),
                 )
 
-            fattres = analyze_finality_attestations(pubs, arrs, schedule_data)
-            ok = ok and fattres.ok
-            kinds["finality_attestations"] = _kind_report(
-                "finality attestation", "finality attestations",
-                fattres, pubs, arrs, FINALITY_ATTESTATION_KIND,
-            )
+            if wire.attestations:
+                fattres = analyze_finality_attestations(pubs, arrs, schedule_data)
+                ok = ok and fattres.ok
+                kinds["finality_attestations"] = _kind_report(
+                    "finality attestation", "finality attestations",
+                    fattres, pubs, arrs, FINALITY_ATTESTATION_KIND,
+                )
 
             # Every slot carries an aggregator draw.
-            if any(sp.get("finality_aggregators") for sp in schedule_data["slots"]):
+            fc_aggregators = any(sp.get("finality_aggregators") for sp in schedule_data["slots"])
+            if wire.aggregates and fc_aggregators:
                 fares = analyze_finality_aggregates(pubs, arrs, schedule_data)
                 ok = ok and fares.ok
                 kinds["finality_aggregates"] = _kind_report(
                     "finality aggregate", "finality aggregates (distinct)",
                     fares, pubs, arrs, FINALITY_AGGREGATE_KIND,
                 )
-                # Coverage at the aggregation deadline: a headline metric (per AC slot — k points
-                # per fslot), not a pass/fail invariant.
+            # Coverage at the aggregation deadline: a headline metric (per AC slot — k points
+            # per fslot), not a pass/fail invariant.
+            if wire.attestations and fc_aggregators:
                 cov = finality_coverage_at_deadline(pubs, arrs, schedule_data)
                 if cov:
                     _print_coverage_at_deadline(kinds, cov, schedule_data)
 
-        if any(sp.get("proof_aggregators") for sp in schedule_data["slots"]):
+        if wire.blocks and any(sp.get("proof_aggregators") for sp in schedule_data["slots"]):
             mares = analyze_merged_aggregates(pubs, arrs, schedule_data)
             ok = ok and mares.ok
             kinds["merged_aggregates"] = _kind_report(
@@ -1656,16 +1741,17 @@ def build_report(run_dir: Path) -> dict:
                 "top hosts: " + " ".join(f"{n}={c}" for n, c in top[:5])
             )
 
-    mode = merge_mode(json.loads(schedule_path.read_text())) if schedule_path.exists() else None
-    merges = parse_merges(lines)
-    if merges or mode:
-        report["merges"] = merge_report(merges, mode)
+    if wire.blocks:
+        mode = merge_mode(schedule_data) if schedule_data is not None else None
+        merges = parse_merges(lines)
+        if merges or mode:
+            report["merges"] = merge_report(merges, mode)
 
-    if schedule_path.exists():
+    if schedule_data is not None and wire.attestations:
         votes, bits, inclusions, merge_inputs = parse_inclusion_events(lines)
         if bits or inclusions:
             report["inclusion"] = inclusion_report(
-                json.loads(schedule_path.read_text()), votes, bits, inclusions, merge_inputs)
+                schedule_data, votes, bits, inclusions, merge_inputs)
 
     proposers = load_proposers(run_dir)
     supernodes = load_supernodes(run_dir)

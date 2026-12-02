@@ -78,7 +78,7 @@ func TestFinalityVote(t *testing.T) {
 
 func TestIncludeInBlock(t *testing.T) {
 	rec := metrics.NewRecorder()
-	r := &NodeRunner{num: 3, attest: true, tracer: rec,
+	r := &NodeRunner{num: 3, chain: chainLegacy, tracer: rec,
 		view:       schedule.View{Proposes: []bool{false, true}, CommitteeSize: 6},
 		candidates: map[inclKey]map[int]candidate{}}
 	t0 := time.Unix(100, 0)

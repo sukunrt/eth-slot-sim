@@ -33,7 +33,6 @@ except ImportError:  # invoked as a script: the repo root is not on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from analysis import check_arrivals, to_parquet
 
-SHADOW_EPOCH_NS = 946_684_800 * 10**9  # Shadow's clock starts at 2000-01-01T00:00:00Z
 PAD_MS = 500  # read past the slot edges so the kernel sees the neighbouring windows
 
 FAMILY_SQL = (
@@ -80,15 +79,15 @@ class Window:
 
 
 def slot_window(run_dir: Path, slot: int) -> Window:
-    """The slot's wall-clock window. Shadow starts every host at sim time 0, which reads as
-    the Shadow epoch, and RunNode starts slot 0 startup_seconds later."""
+    """The slot's wall-clock window (check_arrivals.slot_start_ns). The proposer is None when
+    run.only keeps the blocks off the wire: the planned proposer then publishes no block."""
     doc = json.loads((run_dir / "schedule.json").read_text())
     run = doc["run"]
     if not 0 <= slot < len(doc["slots"]):
         raise ValueError(f"slot {slot} outside the run's {len(doc['slots'])} slots")
-    slot_ms = run["slot_duration_seconds"] * 1000
-    start = SHADOW_EPOCH_NS + (run["startup_seconds"] * 1000 + slot * slot_ms) * 10**6
-    return Window(start, slot_ms, doc["slots"][slot].get("proposer"))
+    proposer = doc["slots"][slot].get("proposer") if check_arrivals.on_wire(doc).blocks else None
+    return Window(check_arrivals.slot_start_ns(run, slot), run["slot_duration_seconds"] * 1000,
+                  proposer)
 
 
 def _overlaps(w: Window, pad_ms: int = 0) -> str:

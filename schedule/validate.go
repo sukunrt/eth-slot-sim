@@ -53,7 +53,7 @@ func Validate(c *config.Config) error {
 	}
 	for _, check := range []func(*config.Config) error{
 		checkCommittees, checkDataColumns, checkSync, checkDecoupled, checkPQ,
-		checkValidatorDistribution,
+		checkValidatorDistribution, checkOnly,
 	} {
 		if err := check(c); err != nil {
 			return err
@@ -268,6 +268,41 @@ func checkValidatorDistribution(c *config.Config) error {
 	return nil
 }
 
+func checkOnly(c *config.Config) error {
+	if p := c.AssumedParticipation; !(p > 0 && p <= 1) {
+		return fmt.Errorf("assumed_participation (%v) must be in (0, 1]", p)
+	}
+	if len(c.Only) == 0 {
+		return nil
+	}
+	stages := []string{config.OnlyAttestations, config.OnlyAggregations}
+	for i, s := range c.Only {
+		if !slices.Contains(stages, s) {
+			return fmt.Errorf("only %q: want %s|%s", s, stages[0], stages[1])
+		}
+		if slices.Contains(c.Only[:i], s) {
+			return fmt.Errorf("only lists %q twice", s)
+		}
+	}
+	dc, a := &c.DecoupledConsensus, &c.Attestation
+	if !dc.Enabled && (!a.Enabled || a.Committees == 0) {
+		return errors.New("only needs attestations (committees > 0) or decoupled_consensus")
+	}
+	if !slices.Contains(c.Only, config.OnlyAggregations) {
+		return nil
+	}
+	if dc.Enabled {
+		if dc.FinalityAttestationAggregators <= 0 {
+			return errors.New("only aggregations needs " +
+				"decoupled_consensus.finality_attestation_aggregators > 0")
+		}
+	} else if a.AggregateDueMs <= 0 || a.TargetAggregators <= 0 {
+		return errors.New("only aggregations needs attestation.aggregate_due_ms > 0 and " +
+			"attestation.target_aggregators > 0")
+	}
+	return nil
+}
+
 // Notes are the knobs the YAML sets but the run ignores. They read the YAML's keys
 // (config.IsSet), so a config built in Go has none.
 func Notes(c *config.Config) []string {
@@ -291,6 +326,11 @@ func Notes(c *config.Config) []string {
 			notes = append(notes, fmt.Sprintf("%s: fc_attestation_offset_ms (%d) ignored", mode,
 				dc.FCAttestationOffsetMs))
 		}
+	}
+	if c.IsSet("assumed_participation") && !(slices.Contains(c.Only, config.OnlyAggregations) &&
+		!slices.Contains(c.Only, config.OnlyAttestations)) {
+		notes = append(notes, fmt.Sprintf("assumed_participation (%v) ignored: "+
+			"only [aggregations] uses it", c.AssumedParticipation))
 	}
 	return notes
 }

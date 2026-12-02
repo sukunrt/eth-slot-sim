@@ -467,13 +467,21 @@ def _finality_attestations(con, schedule_data: dict) -> tuple[dict, bool]:
 def _coverage_at_deadline(con, schedule_data: dict) -> dict[tuple[int, int], float]:
     """finality_coverage_at_deadline in SQL: per (round key, committee), the fraction of the
     committee's published attestations whose FIRST copy reached each aggregator host by that host's
-    own aggregate-publish instant. Hosts come from the schedule draw; pairs whose host never
-    published an aggregate have no deadline and are skipped (inner join). The aggregate's subnet
-    field carries the committee; an attestation's committee is its subnet unless FC committees are
-    on, then check_arrivals._finality_committee_of maps it."""
+    own aggregate-publish instant, or by the configured deadline when no aggregate is on the wire
+    (check_arrivals.finality_aggregation_due). Hosts come from the schedule draw; pairs whose host
+    never published an aggregate have no deadline and are skipped (inner join). The aggregate's
+    subnet field carries the committee; an attestation's committee is its subnet unless FC
+    committees are on, then check_arrivals._finality_committee_of maps it."""
     kind = ca.FINALITY_ATTESTATION_KIND
     published, _n = ca._finality_aggregate_published(schedule_data)
     _insert(con, "fa_hosts", "slot BIGINT, subnet BIGINT, host BIGINT", sorted(published))
+    agg_t = (f"SELECT slot, subnet, attester AS host, min(t_ns) AS due "
+             f"FROM publishes WHERE kind = {ca.FINALITY_AGGREGATE_KIND} GROUP BY ALL")
+    if not ca.on_wire(schedule_data).aggregates:
+        due = ca.finality_aggregation_due(schedule_data)
+        _insert(con, "fa_due", "slot BIGINT, subnet BIGINT, host BIGINT, due BIGINT",
+                [(s, c, h, due(s, c)) for s, c, h in sorted(published)])
+        agg_t = "SELECT * FROM fa_due"
     attestations = (f"SELECT DISTINCT slot, subnet, attester AS val, origin, subnet AS committee "
                     f"FROM publishes WHERE kind = {kind}")
     if ca._fc_committees(schedule_data) > 1:
@@ -489,8 +497,7 @@ def _coverage_at_deadline(con, schedule_data: dict) -> dict[tuple[int, int], flo
             f"AND m.subnet = p.subnet AND m.val = p.attester WHERE p.kind = {kind}")
     rows = con.execute(
         f"""WITH attestations AS ({attestations}),
-        agg_t AS (SELECT slot, subnet, attester AS host, min(t_ns) AS due
-                  FROM publishes WHERE kind = {ca.FINALITY_AGGREGATE_KIND} GROUP BY ALL),
+        agg_t AS ({agg_t}),
         first_arr AS (SELECT node, slot, subnet, attester, origin, min(t_ns) AS t
                       FROM arrivals WHERE kind = {kind} GROUP BY ALL)
         SELECT v.slot, v.committee, count(*),
@@ -555,15 +562,18 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
 
     report: dict = {"run_dir": str(run_dir), "nodes": len(node_nums), "kinds": {}}
     kinds = report["kinds"]
+    schedule_path = run_dir / "schedule.json"
+    schedule_data = json.loads(schedule_path.read_text()) if schedule_path.exists() else None
+    wire = ca.on_wire(schedule_data)
     print(f"nodes: {len(node_nums)}")
     ok = True
     # ePBS replaces the block: both halves are block-shaped; the payload-lag headline mirrors
     # the reference.
-    if not _pub_count(con, ca.CONSENSUS_BLOCK_KIND):
+    if wire.blocks and not _pub_count(con, ca.CONSENSUS_BLOCK_KIND):
         blocks = _blocks(con, len(node_nums))
         ok = blocks["ok"]
         kinds["blocks"] = blocks
-    else:
+    elif wire.blocks:
         rep = _blocks(con, len(node_nums), ca.CONSENSUS_BLOCK_KIND,
                       "consensus block", "consensus blocks")
         ok = ok and rep["ok"]
@@ -580,34 +590,35 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
                 f"p99={lag_cdf['p99']:.1f} p100={lag_cdf['p100']:.1f}"
             )
 
-    schedule_path = run_dir / "schedule.json"
-    if schedule_path.exists():
-        schedule_data = json.loads(schedule_path.read_text())
+    if schedule_data is not None:
         n = schedule_data["params"]["n"]
         _insert(con, "nodes_n", "node BIGINT", [(i,) for i in range(n)])
 
         # PTC votes (ePBS family; same relative position as the reference).
-        if schedule_data["slots"] and schedule_data["slots"][0].get("ptc_voters"):
+        if wire.blocks and schedule_data["slots"] and schedule_data["slots"][0].get("ptc_voters"):
             rep, k_ok = _ptc_votes(con, schedule_data)
             ok = ok and k_ok
             kinds["ptc_votes"] = rep
 
-        _insert(
-            con, "att_members", "subnet BIGINT, node BIGINT",
-            [(s, nd) for s, mem in enumerate(schedule_data["subnet_subscribers"]) for nd in mem],
-        )
-        rep, k_ok = _membership_kind(
-            con, "attestation", "attestations", ca.ATTEST_KIND, "att_members",
-            self_col="origin",
-            key_cols="node, slot, subnet, attester, origin",
-            miss_cols="m.node, p.slot, p.subnet, p.attester, p.origin",
-            leak_cols="a.node, a.slot, a.subnet, a.attester, a.origin",
-            voted=("fraction_voted_block", _voted_fraction(con, ca.ATTEST_KIND)),
-        )
-        ok = ok and k_ok
-        kinds["attestations"] = rep
+        if wire.attestations and (wire.full or schedule_data["subnet_subscribers"]):
+            _insert(
+                con, "att_members", "subnet BIGINT, node BIGINT",
+                [(s, nd) for s, mem in enumerate(schedule_data["subnet_subscribers"])
+                 for nd in mem],
+            )
+            rep, k_ok = _membership_kind(
+                con, "attestation", "attestations", ca.ATTEST_KIND, "att_members",
+                self_col="origin",
+                key_cols="node, slot, subnet, attester, origin",
+                miss_cols="m.node, p.slot, p.subnet, p.attester, p.origin",
+                leak_cols="a.node, a.slot, a.subnet, a.attester, a.origin",
+                voted=("fraction_voted_block", _voted_fraction(con, ca.ATTEST_KIND)),
+            )
+            ok = ok and k_ok
+            kinds["attestations"] = rep
 
-        if schedule_data["slots"] and schedule_data["slots"][0].get("aggregators"):
+        if (wire.aggregates and schedule_data["slots"]
+                and schedule_data["slots"][0].get("aggregators")):
             published, _ = ca._aggregate_published(schedule_data)
             rep, k_ok = _global_kind(
                 con, "aggregate", "aggregates (distinct)", ca.AGGREGATE_KIND, published, n
@@ -615,7 +626,7 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
             ok = ok and k_ok
             kinds["aggregates"] = rep
 
-        if schedule_data.get("column_subscribers"):
+        if wire.blocks and schedule_data.get("column_subscribers"):
             _insert(
                 con, "col_members", "subnet BIGINT, node BIGINT",
                 [(c, nd) for c, mem in enumerate(schedule_data["column_subscribers"])
@@ -631,7 +642,7 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
             ok = ok and k_ok
             kinds["columns"] = rep
 
-        if schedule_data.get("sync_subscribers"):
+        if wire.blocks and schedule_data.get("sync_subscribers"):
             _insert(
                 con, "sync_members", "subnet BIGINT, node BIGINT",
                 [(s, nd) for s, mem in enumerate(schedule_data["sync_subscribers"])
@@ -658,16 +669,19 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
                 kinds["sync_contributions"] = rep
 
         if schedule_data.get("finality_subscribers"):
-            if schedule_data["slots"] and schedule_data["slots"][0].get("ac_voters"):
+            if (wire.blocks and schedule_data["slots"]
+                    and schedule_data["slots"][0].get("ac_voters")):
                 rep, k_ok = _ac_votes(con, schedule_data)
                 ok = ok and k_ok
                 kinds["ac_votes"] = rep
 
-            rep, k_ok = _finality_attestations(con, schedule_data)
-            ok = ok and k_ok
-            kinds["finality_attestations"] = rep
+            if wire.attestations:
+                rep, k_ok = _finality_attestations(con, schedule_data)
+                ok = ok and k_ok
+                kinds["finality_attestations"] = rep
 
-            if any(sp.get("finality_aggregators") for sp in schedule_data["slots"]):
+            fc_aggregators = any(sp.get("finality_aggregators") for sp in schedule_data["slots"])
+            if wire.aggregates and fc_aggregators:
                 published, _ = ca._finality_aggregate_published(schedule_data)
                 rep, k_ok = _global_kind(
                     con, "finality aggregate", "finality aggregates (distinct)",
@@ -675,11 +689,12 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
                 )
                 ok = ok and k_ok
                 kinds["finality_aggregates"] = rep
+            if wire.attestations and fc_aggregators:
                 cov = _coverage_at_deadline(con, schedule_data)
                 if cov:
                     ca._print_coverage_at_deadline(kinds, cov, schedule_data)
 
-        if any(sp.get("proof_aggregators") for sp in schedule_data["slots"]):
+        if wire.blocks and any(sp.get("proof_aggregators") for sp in schedule_data["slots"]):
             published, _ = ca._merged_aggregate_published(schedule_data)
             rep, k_ok = _global_kind(
                 con, "merged aggregate", "merged aggregates (distinct)",
@@ -702,20 +717,20 @@ def build_report(run_dir: Path, parquet_dir: Path) -> dict:
                 "top hosts: " + " ".join(f"{nd}={c}" for nd, c in top[:5])
             )
 
-    schedule_path = run_dir / "schedule.json"
-    mode = ca.merge_mode(json.loads(schedule_path.read_text())) if schedule_path.exists() else None
-    merges_path = parquet_dir / "merges.parquet"
-    merges = []
-    if merges_path.exists():
-        merges = con.execute(
-            "SELECT node, slot, committees, total, round_start_ns, start_ns, end_ns, due_ns "
-            "FROM read_parquet(?)", [str(merges_path)],
-        ).fetchall()
-    if merges or mode:
-        report["merges"] = ca.merge_report(merges, mode)
+    if wire.blocks:
+        mode = ca.merge_mode(schedule_data) if schedule_data is not None else None
+        merges_path = parquet_dir / "merges.parquet"
+        merges = []
+        if merges_path.exists():
+            merges = con.execute(
+                "SELECT node, slot, committees, total, round_start_ns, start_ns, end_ns, due_ns "
+                "FROM read_parquet(?)", [str(merges_path)],
+            ).fetchall()
+        if merges or mode:
+            report["merges"] = ca.merge_report(merges, mode)
 
-    if schedule_path.exists():
-        inclusion = _inclusion(con, parquet_dir, json.loads(schedule_path.read_text()))
+    if schedule_data is not None and wire.attestations:
+        inclusion = _inclusion(con, parquet_dir, schedule_data)
         if inclusion is not None:
             report["inclusion"] = inclusion
 

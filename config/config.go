@@ -50,6 +50,12 @@ type Config struct {
 	GossipsubBandwidthLog bool `json:"gossipsub_bandwidth_log"` // RPC bytes every 100 ms
 	// Shadow pcap per host, headers only (96 B a packet).
 	Pcap bool `json:"pcap"`
+	// The stages on the wire, OnlyAttestations and/or OnlyAggregations; absent = the full run.
+	// The rest of the config is the full scenario, and its draw is the full run's.
+	Only []string `json:"only"`
+	// The fraction of its committee's bits an aggregate carries when aggregations go out
+	// without attestations.
+	AssumedParticipation float64 `json:"assumed_participation"`
 
 	set map[string]bool // dotted keys present in the YAML
 }
@@ -235,6 +241,7 @@ func Default() Config {
 		LogLevel:               "info",
 		Seed:                   1,
 		RPCLogNode:             -1,
+		AssumedParticipation:   1.0,
 	}
 	for _, on := range c.phases() {
 		*on = false
@@ -293,6 +300,12 @@ func DefaultEPBS() EPBS {
 const (
 	PQMergeProofAggregators = "proof_aggregators"
 	PQMergeProposer         = "proposer"
+)
+
+// The stages only can name.
+const (
+	OnlyAttestations = "attestations"
+	OnlyAggregations = "aggregations"
 )
 
 // DefaultPQ: a 16 → 1 merge takes 1.33 s, aggregating 1,400 signatures 1.12 s (AX42). MergeMode

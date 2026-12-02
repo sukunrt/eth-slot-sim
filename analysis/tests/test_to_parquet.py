@@ -132,3 +132,23 @@ def test_convert_adds_bandwidth_table_without_rewriting_events(tmp_path):
         (0, t_ns, 36.4, attestation, "queue", "iwant", 20),
         (0, t_ns, 36.4, attestation, "queue", "publish", 900),
     ]
+
+
+def test_convert_without_block_merge_or_include_events(tmp_path):
+    """A run.only run logs no block publish, merge or include: their tables still exist, typed and
+    empty, for the parquet report path."""
+    hosts = tmp_path / "shadow.data" / "hosts"
+    (hosts / "node0").mkdir(parents=True)
+    (hosts / "node1").mkdir()
+    (hosts / "node0" / "slot-sim-node.1000.stdout").write_text(_pub(8, 0, 0, 0, 0, 0) + "\n")
+    (hosts / "node1" / "slot-sim-node.1001.stdout").write_text(_arr(1, 8, 0, 0, 0, 0, 9) + "\n")
+    out = to_parquet.convert(tmp_path)
+    con = duckdb.connect()
+    for name, cols in (
+        ("merges", ["node", "slot", "committees", "total", "round_start_ns", "start_ns", "end_ns",
+                    "due_ns", "inputs"]),
+        ("inclusions", ["node", "slot", "kind", "agg_slot", "subnet", "attester", "origin"]),
+    ):
+        rel = con.execute(f"SELECT * FROM '{out / f'{name}.parquet'}'")
+        assert [d[0] for d in rel.description] == cols and rel.fetchall() == []
+    assert con.execute(f"SELECT kind FROM '{out / 'publishes.parquet'}'").fetchall() == [(8,)]

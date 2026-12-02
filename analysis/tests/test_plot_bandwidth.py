@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import duckdb
 import pytest
 
+from analysis import check_arrivals as ca
 from analysis import plot_bandwidth as pb
 from analysis import to_parquet
 
@@ -75,12 +76,12 @@ def test_bandwidth_table_keeps_zero_length_final_window(tmp_path):
     rows = duckdb.connect().execute(
         f"SELECT node, t_ns, interval_ms, kind, bytes FROM '{path}' WHERE kind = 'prune'"
     ).fetchall()
-    assert rows == [(0, pb.SHADOW_EPOCH_NS + 5000 * 10**6, 0.0, "prune", 50)]
+    assert rows == [(0, ca.SHADOW_EPOCH_NS + 5000 * 10**6, 0.0, "prune", 50)]
 
 
 def test_slot_window(tmp_path):
     run_dir, _ = _run(tmp_path)
-    assert pb.slot_window(run_dir, 1) == pb.Window(pb.SHADOW_EPOCH_NS + 2000 * 10**6, 1000, 1)
+    assert pb.slot_window(run_dir, 1) == pb.Window(ca.SHADOW_EPOCH_NS + 2000 * 10**6, 1000, 1)
     with pytest.raises(ValueError):
         pb.slot_window(run_dir, 2)
 
@@ -156,3 +157,17 @@ def test_render_writes_png(tmp_path, capsys):
     assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     printed = capsys.readouterr().out
     assert "node 3 (home) by topic" in printed and "node 2 (super) by kind" in printed
+
+
+def test_only_run_has_no_proposer_or_block_mark(tmp_path):
+    """run.only keeps the blocks off the wire: no block publish to mark, and the planned proposer
+    is no outlier, so the medians keep it (supernode 2 here; [3, 1] with it skipped)."""
+    run_dir, path = _run(tmp_path, proposer=2)
+    doc = json.loads((run_dir / "schedule.json").read_text())
+    doc["run"]["only"] = ["attestations"]
+    (run_dir / "schedule.json").write_text(json.dumps(doc))
+    w = pb.slot_window(run_dir, 1)
+    assert w == pb.Window(ca.SHADOW_EPOCH_NS + 2000 * 10**6, 1000, None)
+    con = duckdb.connect()
+    assert pb.block_marks(con, run_dir, 1, w) == []
+    assert pb.representatives(pb.node_totals(con, path, w), {1, 2}, w.proposer) == [3, 2]

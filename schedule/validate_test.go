@@ -64,6 +64,19 @@ func pqProposer(body string) string {
 	return segregated("") + "pq:\n  merge_mode: proposer\n" + withDelay(body)
 }
 
+// legacyOnly is a full legacy scenario: columns, sync, attestations and their aggregators.
+const (
+	legacyOnly = "topology:\n  num_nodes: 20\n  super_node_fraction: 0.5\n" +
+		"attestation:\n  validators: 40\ndata_columns:\n  num_columns: 32\nsync:\n" + syncBody
+	onlyAtt  = "only: [attestations]\n"
+	onlyAgg  = "only: [aggregations]\n"
+	onlyBoth = "only: [attestations, aggregations]\n"
+)
+
+var onlyForms = []struct{ name, yaml string }{
+	{"attestations", onlyAtt}, {"aggregations", onlyAgg}, {"both", onlyBoth},
+}
+
 // withDelay sets inclusion_delay_slots: 2 unless body sets it.
 func withDelay(body string) string {
 	if strings.Contains(body, "inclusion_delay_slots") {
@@ -103,6 +116,15 @@ func TestValidConfig(t *testing.T) {
 		{"decoupled_without_attestation_block",
 			"topology:\n  num_nodes: 8\n  super_node_fraction: 0.75\n" + cols8 +
 				"decoupled_consensus:\n  ac_vote_size: 8\n  fs_subnets: 2\n"},
+		{"only_attestations_without_aggregators",
+			"attestation:\n  aggregate_due_ms: 0\nonly: [attestations]\n"},
+		{"assumed_participation_one", "assumed_participation: 1\n"},
+	}
+	for _, f := range onlyForms {
+		tests = append(tests,
+			struct{ name, yaml string }{"only_legacy_" + f.name, legacyOnly + f.yaml},
+			struct{ name, yaml string }{"only_decoupled_" + f.name, segregated("") + f.yaml},
+			struct{ name, yaml string }{"only_pq_" + f.name, pq("") + f.yaml})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -215,6 +237,32 @@ func TestInvalidConfig(t *testing.T) {
 		// Per AC slot: 67%·12 s = 8040 ms.
 		{"pq_merge_due_after_deadline", pq("  merge_due_ms: 8040\n"), "aggregation deadline"},
 		{"pq_compute_non_negative", pq("  merge_ms_per_proof: -1\n"), ">= 0"},
+		{"only_stage_known", legacyOnly + "only: [blocks]\n",
+			`only "blocks": want attestations|aggregations`},
+		{"only_stage_once", legacyOnly + "only: [aggregations, attestations, aggregations]\n",
+			`only lists "aggregations" twice`},
+		{"only_needs_a_vote_chain", "topology:\n  num_nodes: 16\nsync:\n" + syncBody + onlyAtt,
+			"only needs attestations"},
+		{"only_needs_attestation_enabled", syncYAML(syncBody, attestOff) + onlyAgg,
+			"only needs attestations"},
+		{"only_needs_committees", "attestation:\n  committees: 0\n" + onlyAtt, "committees > 0"},
+		{"only_aggregations_needs_aggregate_due", "attestation:\n  aggregate_due_ms: 0\n" + onlyAgg,
+			"aggregate_due_ms > 0"},
+		{"only_both_needs_aggregate_due", "attestation:\n  aggregate_due_ms: 0\n" + onlyBoth,
+			"aggregate_due_ms > 0"},
+		{"only_aggregations_needs_target_aggregators",
+			"attestation:\n  target_aggregators: 0\n" + onlyAgg, "target_aggregators > 0"},
+		{"only_aggregations_needs_finality_aggregators",
+			decoupled("  ac_vote_size: 8\n  fs_subnets: 2\n"+
+				"  finality_attestation_aggregators: 0\n") + onlyAgg,
+			"finality_attestation_aggregators > 0"},
+		{"assumed_participation_positive", "assumed_participation: 0\n", "(0, 1]"},
+		{"assumed_participation_at_most_one", "assumed_participation: 1.5\n", "(0, 1]"},
+		{"assumed_participation_checked_with_only", legacyOnly + onlyAgg +
+			"assumed_participation: -0.5\n", "(0, 1]"},
+		// An only config is a full scenario: the phase checks still hold.
+		{"only_keeps_phase_checks", decoupledYAML("true", cols8, dcBody) + onlyAtt,
+			"replaces attestations"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -224,6 +272,32 @@ func TestInvalidConfig(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tt.match) {
 				t.Fatalf("error %q does not contain %q", err, tt.match)
+			}
+		})
+	}
+}
+
+func TestAssumedParticipationNotes(t *testing.T) {
+	const set = "assumed_participation: 0.5\n"
+	tests := []struct {
+		name, yaml string
+		noted      bool
+	}{
+		{"no_only", legacyOnly + set, true},
+		{"attestations", legacyOnly + onlyAtt + set, true},
+		{"both", legacyOnly + onlyBoth + set, true},
+		{"aggregations", legacyOnly + onlyAgg + set, false},
+		{"decoupled_aggregations", segregated("") + onlyAgg + set, false},
+		{"default", legacyOnly + onlyAtt, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := parse(t, tt.yaml)
+			if err := Validate(c); err != nil {
+				t.Fatal(err)
+			}
+			if got := hasNote(c, "assumed_participation"); got != tt.noted {
+				t.Fatalf("noted %v, want %v: %q", got, tt.noted, Notes(c))
 			}
 		})
 	}

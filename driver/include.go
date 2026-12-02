@@ -26,11 +26,11 @@ type candidate struct {
 func (r *NodeRunner) inclusionDelay(kind node.Kind) int {
 	switch kind {
 	case node.KindAggregate:
-		if r.attest && r.pq == nil {
+		if r.chain == chainLegacy && r.pq == nil {
 			return 1
 		}
 	case node.KindFinalityAggregate:
-		if r.decoupled && r.pq == nil {
+		if r.chain == chainFinality && r.pq == nil {
 			return 1
 		}
 	case node.KindMergedAggregate:
@@ -43,7 +43,7 @@ func (r *NodeRunner) inclusionDelay(kind node.Kind) int {
 
 func (r *NodeRunner) includes(kind node.Kind, n int) bool {
 	d := r.inclusionDelay(kind)
-	return d > 0 && n >= 0 && n+d < len(r.view.Proposes) && r.view.Proposes[n+d]
+	return d > 0 && r.blocksOn() && n >= 0 && n+d < len(r.view.Proposes) && r.view.Proposes[n+d]
 }
 
 func (r *NodeRunner) offerInclusion(kind node.Kind, n, committee int, c candidate) {

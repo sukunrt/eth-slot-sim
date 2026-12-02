@@ -888,7 +888,9 @@
     "seed": 5,
     "rpc_log_node": -1,
     "gossipsub_bandwidth_log": true,
-    "pcap": false
+    "pcap": false,
+    "only": null,
+    "assumed_participation": 1
   },
   "peers": [
     [

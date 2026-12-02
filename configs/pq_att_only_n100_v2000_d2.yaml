@@ -1,0 +1,39 @@
+# PQ attestations only, D=2: 100 nodes (20 supernodes at 1024/1024 Mbps, 80 home nodes at 50 up /
+# 100 down), all in one attestation subnet. 2000 validators, 20 per node, all attest each slot
+# with an XMSS-sized attestation. Nothing else is on the wire: with no block, every attestation
+# fires at attestation_due_ms.
+topology:
+  num_nodes: 100
+  degree: 50
+  seed: 12
+  super_node_fraction: 0.2
+  latency_multiple: 1.0
+  home_upload_mbps: 50
+  home_download_mbps: 100
+gossipsub:
+  d: 2
+  d_low: 2
+  d_high: 3
+attestation:
+  enabled: true
+  validators: 2000
+  committees: 1
+  committee_size: 2000
+  subnet_count: 1
+  subnets_per_node: 1
+  attestation_due_ms: 4000
+  aggregate_due_ms: 8000
+pq:
+  enabled: true
+  merge_mode: proposer
+  inclusion_delay_slots: 1
+only: [attestations]
+num_slots: 8
+slot_duration_seconds: 12
+startup_seconds: 240
+mesh_join_stagger_seconds: 30
+drain_seconds: 30
+stop_time_minutes: 7
+log_level: warning
+gossipsub_bandwidth_log: true
+seed: 1

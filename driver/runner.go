@@ -56,6 +56,18 @@ type EPBSParams struct {
 	PTCDue time.Duration
 }
 
+// OnlyParams puts only the named vote stages on the wire (nil ⇒ the full run); the plan stays
+// the full run's. The block pipeline is off: no block, payload, column, AC, PTC or sync
+// message, no merge, no inclusion. Attestations keep the full run's meshes and dials; with no
+// block, a legacy attestation votes the prior head at its deadline and an FC attestation keeps
+// its schedule. Aggregators publish at their deadline; without Attestations each aggregate
+// carries its first round(AssumedParticipation × population) bits.
+type OnlyParams struct {
+	Attestations         bool
+	Aggregates           bool
+	AssumedParticipation float64 // in (0, 1]
+}
+
 // NodeRunner is one node's stateful per-slot orchestrator. It owns the slot loop AND
 // is the node's OnReceive sink, so it can couple block arrival to attestation emit
 // while keeping Node pure. RunNode builds one per node, on either backend.
@@ -69,9 +81,9 @@ type NodeRunner struct {
 	sizes          validator.Sizes
 	offset         time.Duration // block publish offset into the slot
 	jitter         time.Duration // block publish lands in [offset, offset+jitter)
-	attest         bool          // emit attestations (with a view set but false ⇒ columns-only)
+	chain          voteChain     // the vote phase (with a view set but none ⇒ columns-only)
+	only           *OnlyParams   // the stages on the wire (nil ⇒ the full run)
 	sync           bool          // emit sync-committee messages + contributions (members only)
-	decoupled      bool          // emit AC votes + FC attestations/aggregates (not attestations)
 	epbs           *EPBSParams   // ePBS two-phase block send (nil ⇒ the legacy single Block)
 	pq             *PQParams     // post-quantum prove/merge compute (nil ⇒ off)
 	tracer         metrics.Tracer
@@ -120,6 +132,42 @@ type NodeRunner struct {
 	// are pruned.
 	candidates map[inclKey]map[int]candidate
 	inclFloor  int
+}
+
+// voteChain is the vote phase: legacy attestations, or decoupled consensus (AC votes + the
+// finality chain). Exclusive: decoupled replaces attestation emit.
+type voteChain int
+
+const (
+	chainNone voteChain = iota
+	chainLegacy
+	chainFinality
+)
+
+func chainOf(cfg RunnerConfig) voteChain {
+	switch {
+	case cfg.Decoupled != nil:
+		return chainFinality
+	case cfg.Attest:
+		return chainLegacy
+	}
+	return chainNone
+}
+
+func (r *NodeRunner) blocksOn() bool { return r.only == nil }
+
+func (r *NodeRunner) attestationsOn() bool { return r.only == nil || r.only.Attestations }
+
+func (r *NodeRunner) aggregatesOn() bool { return r.only == nil || r.only.Aggregates }
+
+func (r *NodeRunner) gatedVoteOn() bool {
+	switch r.chain {
+	case chainLegacy:
+		return r.attestationsOn()
+	case chainFinality:
+		return r.blocksOn()
+	}
+	return false
 }
 
 // finalityState is the per-(node, round) state of the finality chain. Every AC slot is a round:
@@ -248,6 +296,9 @@ type RunnerConfig struct {
 	// PQ (nil ⇒ off) adds the post-quantum compute and the proof-aggregation stage, on
 	// attestations or on decoupled consensus.
 	PQ *PQParams
+
+	// Only (nil ⇒ the full run) puts only some vote stages on the wire.
+	Only *OnlyParams
 }
 
 // NewRunner builds a runner for one node: nd identifies it, view is its slice of the plan
@@ -278,7 +329,8 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 		sizes:          sizes,
 		offset:         cfg.Offset,
 		jitter:         cfg.Jitter,
-		attest:         cfg.Attest,
+		chain:          chainOf(cfg),
+		only:           cfg.Only,
 		sync:           cfg.Sync,
 		tracer:         tracer,
 		slotDuration:   cfg.SlotDuration,
@@ -301,8 +353,10 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 		panic("driver: epbs on but ConsensusBlockSize is unset")
 	}
 	// The plan decides who PTC-votes; ePBS + PTCDue only say how and when. A plan that draws
-	// PTC voters without them would silently never vote — refuse instead.
-	if slices.ContainsFunc(view.PTCDuties, func(d []schedule.PTCDuty) bool { return len(d) > 0 }) {
+	// PTC voters without them would silently never vote — refuse instead. The same holds for
+	// every plan check below, for the stages on the wire only: the plan is the full run's.
+	if r.blocksOn() &&
+		slices.ContainsFunc(view.PTCDuties, func(d []schedule.PTCDuty) bool { return len(d) > 0 }) {
 		if cfg.EPBS == nil {
 			panic("driver: the plan draws PTC voters but ePBS is off")
 		}
@@ -310,7 +364,7 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 			panic("driver: the plan draws PTC voters but PTCDue is unset")
 		}
 	}
-	if view.HasProofAggregators &&
+	if r.blocksOn() && view.HasProofAggregators &&
 		(cfg.PQ == nil || cfg.PQ.MergeMode != MergeProofAggregators) {
 		panic("driver: the plan draws proof aggregators but pq is off or merges at the proposer")
 	}
@@ -324,12 +378,12 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 		if q.InclusionDelay < 1 {
 			panic("driver: pq InclusionDelay < 1")
 		}
-		if (view.HasProofAggregators || q.MergeMode == MergeProposer) && q.MergeFanIn < 1 {
+		if r.blocksOn() && (view.HasProofAggregators || q.MergeMode == MergeProposer) &&
+			q.MergeFanIn < 1 {
 			panic("driver: pq merges but MergeFanIn < 1")
 		}
 	}
 	if dc := cfg.Decoupled; dc != nil {
-		r.decoupled = true
 		k := dc.AcSlotsPerFinalitySlot
 		r.acSlotsPerFinalitySlot, r.fcAttestationOffset = k, dc.FCAttestationOffset
 		r.fcAttestationStaggerStep = dc.FCAttestationStaggerStep
@@ -341,10 +395,10 @@ func NewRunner(nd *node.Node, view schedule.View, basePeers []int,
 	// The plan decides who aggregates; the deadline only says when. A plan that draws
 	// aggregators with no deadline set would silently never publish them — refuse instead.
 	if cfg.AggregateDue <= 0 {
-		if cfg.Attest && view.HasAggregators {
+		if cfg.Attest && r.aggregatesOn() && view.HasAggregators {
 			panic("driver: the plan draws aggregators but AggregateDue is unset")
 		}
-		if cfg.Sync && view.HasSyncAggregators {
+		if cfg.Sync && r.blocksOn() && view.HasSyncAggregators {
 			panic("driver: the plan draws sync aggregators but AggregateDue is unset")
 		}
 	}
@@ -365,76 +419,37 @@ func (r *NodeRunner) Attach() { r.nd.OnReceive = r.onReceive }
 // Prepare subscribes the node's own subnets (its long-lived meshes). Call during bring-up,
 // before the settle, so the meshes form before slot 0.
 func (r *NodeRunner) Prepare() {
-	if r.attest {
-		if r.view.HasAggregators { // every node joins the global aggregate mesh (it downloads all aggregates)
-			if err := r.nd.Subscribe(validator.AggregateTopic); err != nil {
-				slog.Error("subscribe aggregate topic failed", "node", r.num, "err", err)
-			}
-		}
-		for _, s := range r.view.SubscribedSubnets {
-			if err := r.nd.Subscribe(validator.AttestationTopic(s)); err != nil {
-				slog.Error("subscribe subnet failed", "node", r.num, "subnet", s, "err", err)
-			}
-		}
+	legacy, finality := r.chain == chainLegacy, r.chain == chainFinality
+	if legacy && r.aggregatesOn() {
+		r.subscribeAggregateTopic()
 	}
-	if r.view.NumColumns > 0 { // the node's custody column meshes (the DA dissemination phase)
-		for _, c := range r.view.CustodyColumns {
-			if err := r.nd.Subscribe(validator.ColumnTopic(c)); err != nil {
-				slog.Error("subscribe column failed", "node", r.num, "column", c, "err", err)
-			}
-		}
-		// Without a full-custody backbone a proposer publishes the columns it does not custody
-		// by fanout, over the links the plan gave it into each column group.
-		if slices.Contains(r.view.Proposes, true) {
-			for c := range r.view.NumColumns {
-				if slices.Contains(r.view.CustodyColumns, c) {
-					continue
-				}
-				if err := r.nd.Join(validator.ColumnTopic(c)); err != nil {
-					slog.Error("join column failed", "node", r.num, "column", c, "err", err)
-				}
-			}
-		}
+	if legacy && r.attestationsOn() {
+		r.subscribeAttestationSubnets()
 	}
-	if r.sync {
-		// Every node downloads all contributions (the global topic, like aggregates); a member
-		// also meshes its one sync subnet (no backbone, no per-slot dial).
-		if err := r.nd.Subscribe(validator.SyncContributionTopic); err != nil {
-			slog.Error("subscribe sync contribution topic failed", "node", r.num, "err", err)
-		}
-		if r.view.SyncMember {
-			if err := r.nd.Subscribe(validator.SyncMessageTopic(r.view.SyncSubnet)); err != nil {
-				slog.Error("subscribe sync subnet failed", "node", r.num, "subnet", r.view.SyncSubnet, "err", err)
-			}
-		}
+	if r.blocksOn() && r.view.NumColumns > 0 {
+		r.subscribeColumns()
 	}
-	if r.epbs != nil {
-		// Every node downloads all PTC votes (a global topic, like aggregates); whether anyone
-		// publishes is the plan's business (ptc_voters in the schedule).
-		if err := r.nd.Subscribe(validator.PTCVoteTopic); err != nil {
-			slog.Error("subscribe ptc vote topic failed", "node", r.num, "err", err)
-		}
+	if r.blocksOn() && r.sync {
+		r.subscribeSync()
 	}
-	if r.pq != nil && r.pq.MergeMode == MergeProofAggregators {
-		if err := r.nd.Subscribe(validator.MergedAggregateTopic); err != nil {
-			slog.Error("subscribe merged aggregate topic failed", "node", r.num, "err", err)
-		}
+	if r.blocksOn() && r.epbs != nil {
+		r.subscribePTCVotes()
 	}
-	if r.decoupled {
+	if r.blocksOn() && r.pq != nil && r.pq.MergeMode == MergeProofAggregators {
+		r.subscribeMergedAggregates()
+	}
+	if finality {
 		// Every node downloads all AC votes and FC aggregates (global topics, like aggregates), and
 		// persistently meshes its finality subnets (the stable receiver core; its validators'
 		// attestations ride their own drawn subnets, fanning out where the node isn't a member).
-		// Columns (subscribed above) gate the AC vote. Attestation topics are not joined.
-		if err := r.nd.Subscribe(validator.AvailabilityVoteTopic); err != nil {
-			slog.Error("subscribe availability vote topic failed", "node", r.num, "err", err)
+		if r.blocksOn() {
+			r.subscribeACVotes()
 		}
-		if err := r.nd.Subscribe(validator.FinalityAggregateTopic); err != nil {
-			slog.Error("subscribe finality aggregate topic failed", "node", r.num, "err", err)
+		if r.aggregatesOn() {
+			r.subscribeFinalityAggregates()
 		}
-		for _, subnet := range r.view.FinalitySubnets {
-			if err := r.nd.Subscribe(validator.FinalityAttestationTopic(subnet)); err != nil {
-				slog.Error("subscribe finality subnet failed", "node", r.num, "subnet", subnet, "err", err)
-			}
+		if r.attestationsOn() {
+			r.subscribeFinalitySubnets()
 		}
 		// Round 0's finality warm-up belongs to bring-up: kicked here it runs during the settle
 		// window (in Shadow each host reaches Prepare at its own mesh-join stagger, so the fleet's
@@ -442,6 +457,95 @@ func (r *NodeRunner) Prepare() {
 		// Kicking it from Run instead would fire it AT runStart — Run is only invoked at slot 0 —
 		// recreating the very race the warm-up exists to avoid.
 		go r.round0Warmup()
+	}
+}
+
+func (r *NodeRunner) subscribeAggregateTopic() {
+	if !r.view.HasAggregators {
+		return
+	}
+	// Every node joins the global aggregate mesh: it downloads all aggregates.
+	if err := r.nd.Subscribe(validator.AggregateTopic); err != nil {
+		slog.Error("subscribe aggregate topic failed", "node", r.num, "err", err)
+	}
+}
+
+func (r *NodeRunner) subscribeAttestationSubnets() {
+	for _, s := range r.view.SubscribedSubnets {
+		if err := r.nd.Subscribe(validator.AttestationTopic(s)); err != nil {
+			slog.Error("subscribe subnet failed", "node", r.num, "subnet", s, "err", err)
+		}
+	}
+}
+
+func (r *NodeRunner) subscribeColumns() {
+	for _, c := range r.view.CustodyColumns {
+		if err := r.nd.Subscribe(validator.ColumnTopic(c)); err != nil {
+			slog.Error("subscribe column failed", "node", r.num, "column", c, "err", err)
+		}
+	}
+	// Without a full-custody backbone a proposer publishes the columns it does not custody
+	// by fanout, over the links the plan gave it into each column group.
+	if !slices.Contains(r.view.Proposes, true) {
+		return
+	}
+	for c := range r.view.NumColumns {
+		if slices.Contains(r.view.CustodyColumns, c) {
+			continue
+		}
+		if err := r.nd.Join(validator.ColumnTopic(c)); err != nil {
+			slog.Error("join column failed", "node", r.num, "column", c, "err", err)
+		}
+	}
+}
+
+func (r *NodeRunner) subscribeSync() {
+	// Every node downloads all contributions (the global topic, like aggregates); a member
+	// also meshes its one sync subnet (no backbone, no per-slot dial).
+	if err := r.nd.Subscribe(validator.SyncContributionTopic); err != nil {
+		slog.Error("subscribe sync contribution topic failed", "node", r.num, "err", err)
+	}
+	if !r.view.SyncMember {
+		return
+	}
+	if err := r.nd.Subscribe(validator.SyncMessageTopic(r.view.SyncSubnet)); err != nil {
+		slog.Error("subscribe sync subnet failed",
+			"node", r.num, "subnet", r.view.SyncSubnet, "err", err)
+	}
+}
+
+func (r *NodeRunner) subscribePTCVotes() {
+	// Every node downloads all PTC votes (a global topic, like aggregates); whether anyone
+	// publishes is the plan's business (ptc_voters in the schedule).
+	if err := r.nd.Subscribe(validator.PTCVoteTopic); err != nil {
+		slog.Error("subscribe ptc vote topic failed", "node", r.num, "err", err)
+	}
+}
+
+func (r *NodeRunner) subscribeMergedAggregates() {
+	if err := r.nd.Subscribe(validator.MergedAggregateTopic); err != nil {
+		slog.Error("subscribe merged aggregate topic failed", "node", r.num, "err", err)
+	}
+}
+
+func (r *NodeRunner) subscribeACVotes() {
+	if err := r.nd.Subscribe(validator.AvailabilityVoteTopic); err != nil {
+		slog.Error("subscribe availability vote topic failed", "node", r.num, "err", err)
+	}
+}
+
+func (r *NodeRunner) subscribeFinalityAggregates() {
+	if err := r.nd.Subscribe(validator.FinalityAggregateTopic); err != nil {
+		slog.Error("subscribe finality aggregate topic failed", "node", r.num, "err", err)
+	}
+}
+
+func (r *NodeRunner) subscribeFinalitySubnets() {
+	for _, subnet := range r.view.FinalitySubnets {
+		if err := r.nd.Subscribe(validator.FinalityAttestationTopic(subnet)); err != nil {
+			slog.Error("subscribe finality subnet failed",
+				"node", r.num, "subnet", subnet, "err", err)
+		}
 	}
 }
 
@@ -474,86 +578,29 @@ func (r *NodeRunner) beginSlot(slot int, slotStart time.Time) {
 // slot-end cleanup. Every slot gets the same lifecycle; a block-only slot just carries no duties.
 func (r *NodeRunner) setupSlot(slot int, slotStart time.Time) {
 	ss := &slotState{deadline: slotStart.Add(r.attestationDue)}
-	if r.attest {
-		ss.attestationDuties = r.view.AttestDuties[slot]
-		subscribed := map[int]bool{}
-		for _, s := range r.view.SubscribedSubnets {
-			subscribed[s] = true
+	switch r.chain {
+	case chainLegacy:
+		if r.attestationsOn() {
+			r.setupAttestations(slot, slotStart, ss)
 		}
-		ss.attestationSubnetsSubscribed = subscribed
-
-		needsDial := false
-		for _, d := range ss.attestationDuties {
-			if !subscribed[d.Subnet] {
-				needsDial = true
-				break
-			}
+		if r.aggregatesOn() {
+			r.setupAggregates(slot, slotStart, ss)
 		}
-
-		if needsDial {
-			ss.dialReady = make(chan struct{})
-			go r.dialDuties(slot, ss)
-			ss.dialTimer = time.AfterFunc(time.Until(slotStart.Add(r.slotDuration)),
-				func() { r.dropDials(ss) })
+		if r.blocksOn() {
+			r.armMerge(slot, slotStart)
 		}
-
-		// Aggregate phase: if this node aggregates any committee this slot, arm a timer to
-		// publish its M aggregates at the aggregation deadline (fixed offset, no coupling).
-		ss.aggSubnets = r.view.AggregateSubnets[slot]
-		if len(ss.aggSubnets) > 0 {
-			ss.aggTimer = time.AfterFunc(time.Until(slotStart.Add(r.aggregateDue)), func() {
-				r.emitAggregate(slot, ss)
-			})
+	case chainFinality:
+		if r.blocksOn() {
+			r.setupACVotes(slot, ss)
 		}
-		r.armMerge(slot, slotStart)
-	} else if r.decoupled {
-		// The AC vote is the column-gated attestation, retargeted: duties come from the per-slot
-		// VRF draw, the vote rides the global topic (subscribed in Prepare — no per-subnet dial),
-		// and columns gate it exactly as for attestations.
-		ss.acVoteDuties = r.view.ACVoteDuties[slot]
-
 		r.armFinality(slot, slotStart)
 	}
-
-	// The DA gate: this node's custody columns (from the column phase; empty ⇒ gate
-	// trivially complete). Only the vote paths wait on it — the attestation and the AC
-	// vote emit block only once all custody is in (tryEarlyEmit); sync votes head
-	// un-gated by design, isolating the DA gate's effect. Under ePBS the gate starts
-	// complete: columns ride the payload reveal (a builder duty) and can no longer make
-	// the vote deadline — votes gate on the consensus block alone, and the DA check moves
-	// to the payload-timeliness committee (the PTC vote below; haveColumn keeps counting
-	// so its deadline can read real custody state).
-	ss.custody = r.view.CustodyColumns
-	if r.blobs == 0 { // no blob data: nothing to custody
-		ss.custody = nil
+	r.setupCustody(ss)
+	if r.blocksOn() && r.epbs != nil {
+		r.setupPTC(slot, slotStart, ss)
 	}
-	ss.columnsComplete = len(ss.custody) == 0 || r.epbs != nil
-	ss.haveColumn = make(map[int]bool, len(ss.custody))
-
-	// ePBS PTC: the payload-attestation deadline is the fallback for members that did not
-	// vote on payload arrival (tryPTCEmit); the emit reads what the node holds by then.
-	if r.epbs != nil && slot < len(r.view.PTCDuties) {
-		ss.ptcDuties = r.view.PTCDuties[slot]
-		if len(ss.ptcDuties) > 0 {
-			ss.ptcTimer = time.AfterFunc(time.Until(slotStart.Add(r.epbs.PTCDue)), func() {
-				r.onPTCDue(slot, ss)
-			})
-		}
-	}
-
-	if r.sync {
-		// This node's stable sync membership (a member emits one message on its subnet).
-		ss.syncSubnet, ss.syncMember = r.view.SyncSubnet, r.view.SyncMember
-
-		// Sync contribution phase: if this node aggregates any sync subnet this slot, arm a
-		// timer to publish its contributions at the aggregation deadline (shared with
-		// aggregates).
-		ss.syncAggSubnets = r.view.SyncAggregateSubnets[slot]
-		if len(ss.syncAggSubnets) > 0 {
-			ss.syncAggTimer = time.AfterFunc(time.Until(slotStart.Add(r.aggregateDue)), func() {
-				r.emitSyncContribution(slot, ss)
-			})
-		}
+	if r.blocksOn() && r.sync {
+		r.setupSync(slot, slotStart, ss)
 	}
 
 	r.mu.Lock()
@@ -561,16 +608,96 @@ func (r *NodeRunner) setupSlot(slot int, slotStart time.Time) {
 	r.mu.Unlock()
 	// The deadline dispatches per phase inside onBlockDeadline; with no vote phase on it no-ops.
 	ss.timer = time.AfterFunc(time.Until(ss.deadline), func() { r.onBlockDeadline(slot, ss) })
-	if r.proposes(slot) {
-		if r.epbs != nil {
-			go r.publishConsensusBlock(slotStart.Add(r.blockPublishAt(slot)), slot)
-			go r.publishExecutionPayload(slotStart.Add(r.payloadPublishAt(slot)), slot)
-		} else {
-			go r.publishBlock(slotStart.Add(r.blockPublishAt(slot)), slot)
-		}
+	if r.blocksOn() && r.proposes(slot) {
+		r.startProposal(slot, slotStart)
 	}
 	// Slot-end cleanup runs off a timer, not the Run loop (which has moved on).
 	time.AfterFunc(time.Until(slotStart.Add(r.slotDuration)), func() { r.endSlot(slot, ss) })
+}
+
+func (r *NodeRunner) setupAttestations(slot int, slotStart time.Time, ss *slotState) {
+	ss.attestationDuties = r.view.AttestDuties[slot]
+	subscribed := map[int]bool{}
+	for _, s := range r.view.SubscribedSubnets {
+		subscribed[s] = true
+	}
+	ss.attestationSubnetsSubscribed = subscribed
+	if !slices.ContainsFunc(ss.attestationDuties,
+		func(d schedule.AttestDuty) bool { return !subscribed[d.Subnet] }) {
+		return
+	}
+	ss.dialReady = make(chan struct{})
+	go r.dialDuties(slot, ss)
+	ss.dialTimer = time.AfterFunc(time.Until(slotStart.Add(r.slotDuration)),
+		func() { r.dropDials(ss) })
+}
+
+func (r *NodeRunner) setupAggregates(slot int, slotStart time.Time, ss *slotState) {
+	ss.aggSubnets = r.view.AggregateSubnets[slot]
+	if len(ss.aggSubnets) == 0 {
+		return
+	}
+	ss.aggTimer = time.AfterFunc(time.Until(slotStart.Add(r.aggregateDue)), func() {
+		r.emitAggregate(slot, ss)
+	})
+}
+
+func (r *NodeRunner) setupACVotes(slot int, ss *slotState) {
+	// The AC vote is the column-gated attestation, retargeted: duties come from the per-slot
+	// VRF draw, the vote rides the global topic (subscribed in Prepare — no per-subnet dial),
+	// and columns gate it exactly as for attestations.
+	ss.acVoteDuties = r.view.ACVoteDuties[slot]
+}
+
+func (r *NodeRunner) setupCustody(ss *slotState) {
+	// The DA gate: this node's custody columns (empty ⇒ gate trivially complete). Only the
+	// vote paths wait on it — the attestation and the AC vote emit block only once all
+	// custody is in (tryEarlyEmit); sync votes head un-gated by design, isolating the DA
+	// gate's effect. Under ePBS the gate starts complete: columns ride the payload reveal (a
+	// builder duty) and can no longer make the vote deadline — votes gate on the consensus
+	// block alone, and the DA check moves to the payload-timeliness committee (the PTC vote;
+	// haveColumn keeps counting so its deadline can read real custody state).
+	ss.custody = r.view.CustodyColumns
+	if r.blobs == 0 {
+		ss.custody = nil
+	}
+	ss.columnsComplete = len(ss.custody) == 0 || r.epbs != nil
+	ss.haveColumn = make(map[int]bool, len(ss.custody))
+}
+
+func (r *NodeRunner) setupPTC(slot int, slotStart time.Time, ss *slotState) {
+	if slot >= len(r.view.PTCDuties) {
+		return
+	}
+	ss.ptcDuties = r.view.PTCDuties[slot]
+	if len(ss.ptcDuties) == 0 {
+		return
+	}
+	// The payload-attestation deadline is the fallback for members that did not vote on
+	// payload arrival (tryPTCEmit); the emit reads what the node holds by then.
+	ss.ptcTimer = time.AfterFunc(time.Until(slotStart.Add(r.epbs.PTCDue)), func() {
+		r.onPTCDue(slot, ss)
+	})
+}
+
+func (r *NodeRunner) setupSync(slot int, slotStart time.Time, ss *slotState) {
+	ss.syncSubnet, ss.syncMember = r.view.SyncSubnet, r.view.SyncMember
+	ss.syncAggSubnets = r.view.SyncAggregateSubnets[slot]
+	if len(ss.syncAggSubnets) == 0 {
+		return
+	}
+	ss.syncAggTimer = time.AfterFunc(time.Until(slotStart.Add(r.aggregateDue)), func() {
+		r.emitSyncContribution(slot, ss)
+	})
+}
+
+func (r *NodeRunner) startProposal(slot int, slotStart time.Time) {
+	if r.epbs == nil {
+		go r.publishBlock(slotStart.Add(r.blockPublishAt(slot)), slot)
+		return
+	}
+	go r.publishConsensusBlock(slotStart.Add(r.blockPublishAt(slot)), slot)
+	go r.publishExecutionPayload(slotStart.Add(r.payloadPublishAt(slot)), slot)
 }
 
 // proposes reports whether this node publishes slot's block: the plan's per-slot proposer
@@ -689,7 +816,7 @@ func (r *NodeRunner) endSlot(slot int, ss *slotState) {
 	r.pruneVotes(slot)
 	r.pruneBlocks(slot)
 	r.pruneInclusions(slot)
-	if r.decoupled {
+	if r.chain == chainFinality {
 		r.reapFinality(slot)
 	}
 	if r.pq != nil {
@@ -701,43 +828,63 @@ func (r *NodeRunner) endSlot(slot int, ss *slotState) {
 // before a round warms it up off the slot path; the round's slot arms this node's attestation
 // burst and the aggregation deadline.
 func (r *NodeRunner) armFinality(slot int, slotStart time.Time) {
+	fs := r.warmFinality(slot)
+	if fs == nil {
+		return
+	}
+	if r.attestationsOn() {
+		r.armFinalityAttestations(slot, slotStart, fs)
+	}
+	if r.aggregatesOn() {
+		r.armFinalityAggregates(slot, slotStart, fs)
+	}
+	if r.blocksOn() {
+		r.armMerge(slot, slotStart)
+	}
+	r.armFinalityDrop(slotStart, fs)
+}
+
+func (r *NodeRunner) warmFinality(slot int) *finalityState {
 	if slot == 0 {
 		r.round0Warmup()
 	}
 	go r.prejoinFinality(slot + 1)
-	n := slot
 	r.mu.Lock()
-	fs := r.finals[n]
-	r.mu.Unlock()
-	if fs == nil {
-		return
-	}
+	defer r.mu.Unlock()
+	return r.finals[slot]
+}
+
+func (r *NodeRunner) armFinalityAttestations(n int, roundStart time.Time, fs *finalityState) {
 	bursts := r.attestationBursts(n, fs.duties)
 	for _, at := range slices.Sorted(maps.Keys(bursts)) {
 		duties := bursts[at]
-		t := time.AfterFunc(time.Until(slotStart.Add(at)), func() {
+		t := time.AfterFunc(time.Until(roundStart.Add(at)), func() {
 			r.emitFinalityAttestations(n, fs, duties)
 		})
 		fs.attestationTimers = append(fs.attestationTimers, t)
 	}
-	// An aggregator publishes at the aggregation deadline, or each committee's at B[i+1]. At
-	// the deadline every node that pre-joined drops its extra network state. With no
-	// aggregation phase, reapFinality tears down instead.
+}
+
+func (r *NodeRunner) armFinalityAggregates(n int, roundStart time.Time, fs *finalityState) {
 	aggs := r.aggregateBursts(fs.aggregateCommittees)
 	for _, at := range slices.Sorted(maps.Keys(aggs)) {
 		committees := aggs[at]
 		fs.aggregateTimers = append(fs.aggregateTimers,
-			time.AfterFunc(time.Until(slotStart.Add(at)), func() {
+			time.AfterFunc(time.Until(roundStart.Add(at)), func() {
 				r.emitFinalityAggregates(n, committees)
 			}))
 	}
-	r.armMerge(n, slotStart)
-	aggregationDueAt := slotStart.Add(r.finalityAggDue)
-	if r.view.HasFinalityAggregators && fs.hasPrejoinState() {
-		fs.dropTimer = time.AfterFunc(time.Until(aggregationDueAt), func() {
-			r.dropFinality(fs)
-		})
+}
+
+func (r *NodeRunner) armFinalityDrop(roundStart time.Time, fs *finalityState) {
+	// At the aggregation deadline every node that pre-joined drops its extra network state.
+	// With no aggregation phase, reapFinality tears down instead.
+	if !r.view.HasFinalityAggregators || !fs.hasPrejoinState() {
+		return
 	}
+	fs.dropTimer = time.AfterFunc(time.Until(roundStart.Add(r.finalityAggDue)), func() {
+		r.dropFinality(fs)
+	})
 }
 
 func (r *NodeRunner) attestationBursts(
@@ -808,60 +955,70 @@ func (r *NodeRunner) prejoinFinality(n int) {
 	if !r.view.FinalityMember || n >= len(r.view.FinalityAttestationDuties) {
 		return
 	}
-	own := r.view.FinalitySubnets
-	duties := r.view.FinalityAttestationDuties[n]
-	aggCommittees := r.view.FinalityAggregations[n]
-	var aggSubnets []int
-	for _, c := range aggCommittees {
-		if subnet := c % len(r.view.FinalitySubscribers); !slices.Contains(aggSubnets, subnet) {
-			aggSubnets = append(aggSubnets, subnet)
-		}
-	}
-
-	picked := map[int]bool{}
-	dialTwo := func(subnet int) []int {
-		return r.pickFresh(r.view.FinalitySubscribers[subnet], finalityDialStream, n, subnet, picked)
-	}
+	fs := &finalityState{duties: r.view.FinalityAttestationDuties[n],
+		aggregateCommittees: r.view.FinalityAggregations[n]}
+	// Without attestations on the wire there is nothing to carry or collect. The fan-out picks
+	// first, so the aggregation picks skip the peers it took.
 	var dutySubnets []int
-	for _, d := range duties {
-		if !slices.Contains(own, d.Subnet) && !slices.Contains(dutySubnets, d.Subnet) {
-			dutySubnets = append(dutySubnets, d.Subnet)
-		}
-	}
-	var attestationDialed, aggregateDialed []int
-	for _, subnet := range dutySubnets {
-		attestationDialed = append(attestationDialed, dialTwo(subnet)...)
-	}
-	var aggregateSubscribed []string
-	for _, subnet := range aggSubnets {
-		aggregateDialed = append(aggregateDialed, dialTwo(subnet)...)
-		if !slices.Contains(own, subnet) { // a stable member already subscribes (Prepare); keep it
-			aggregateSubscribed = append(aggregateSubscribed,
-				validator.FinalityAttestationTopic(subnet))
-		}
+	if r.attestationsOn() {
+		picked := map[int]bool{}
+		dutySubnets = r.prejoinFanout(n, fs, picked)
+		r.prejoinAggregation(n, fs, picked)
 	}
 
 	// Register the state BEFORE the network ops: the previous finality slot's teardown (its
 	// aggregation deadline) can land on this very instant (k=2 at 50% puts it on the pre-join
 	// slot), and dropFinality spares whatever a live state lists — in either firing order the
 	// idempotent Join/Subscribe below then leaves this slot warmed up.
-	fs := &finalityState{duties: duties, attestationDialed: attestationDialed,
-		aggregateCommittees: aggCommittees, aggregateSubscribed: aggregateSubscribed,
-		aggregateDialed: aggregateDialed}
 	r.mu.Lock()
 	r.finals[n] = fs
 	r.mu.Unlock()
 
 	for _, subnet := range dutySubnets {
 		if err := r.nd.Join(validator.FinalityAttestationTopic(subnet)); err != nil {
-			slog.Error("join finality duty subnet failed", "node", r.num, "subnet", subnet, "err", err)
+			slog.Error("join finality duty subnet failed",
+				"node", r.num, "subnet", subnet, "err", err)
 		}
 	}
-	// synchronous: up before the boundary
-	r.nd.Dial(slices.Concat(attestationDialed, aggregateDialed))
-	for _, topic := range aggregateSubscribed {
+	// One dial for both halves: a synchronous barrier, up before the boundary.
+	r.nd.Dial(slices.Concat(fs.attestationDialed, fs.aggregateDialed))
+	for _, topic := range fs.aggregateSubscribed {
 		if err := r.nd.Subscribe(topic); err != nil {
-			slog.Error("subscribe aggregation subnet failed", "node", r.num, "topic", topic, "err", err)
+			slog.Error("subscribe aggregation subnet failed",
+				"node", r.num, "topic", topic, "err", err)
+		}
+	}
+}
+
+func (r *NodeRunner) prejoinFanout(n int, fs *finalityState, picked map[int]bool) []int {
+	var dutySubnets []int
+	for _, d := range fs.duties {
+		if !slices.Contains(r.view.FinalitySubnets, d.Subnet) &&
+			!slices.Contains(dutySubnets, d.Subnet) {
+			dutySubnets = append(dutySubnets, d.Subnet)
+		}
+	}
+	for _, subnet := range dutySubnets {
+		fs.attestationDialed = append(fs.attestationDialed, r.pickFresh(
+			r.view.FinalitySubscribers[subnet], finalityDialStream, n, subnet, picked)...)
+	}
+	return dutySubnets
+}
+
+func (r *NodeRunner) prejoinAggregation(n int, fs *finalityState, picked map[int]bool) {
+	var aggSubnets []int
+	for _, c := range fs.aggregateCommittees {
+		if subnet := c % len(r.view.FinalitySubscribers); !slices.Contains(aggSubnets, subnet) {
+			aggSubnets = append(aggSubnets, subnet)
+		}
+	}
+	for _, subnet := range aggSubnets {
+		fs.aggregateDialed = append(fs.aggregateDialed, r.pickFresh(
+			r.view.FinalitySubscribers[subnet], finalityDialStream, n, subnet, picked)...)
+		// A stable member already subscribes (Prepare); keep it.
+		if !slices.Contains(r.view.FinalitySubnets, subnet) {
+			fs.aggregateSubscribed = append(fs.aggregateSubscribed,
+				validator.FinalityAttestationTopic(subnet))
 		}
 	}
 }
@@ -891,7 +1048,7 @@ func (r *NodeRunner) pickFresh(members []int, stream uint64, key, subnet int,
 // that cell. c == subnet unless FC committees are on. 0 if out of range. Legacy: the committee
 // size.
 func (r *NodeRunner) aggregatePopulation(n, c int) int {
-	if !r.decoupled {
+	if r.chain != chainFinality {
 		return r.view.CommitteeSize
 	}
 	if r.fcCommittees > 1 {
@@ -942,7 +1099,7 @@ func (r *NodeRunner) emitFinalityAggregates(n int, committees []int) {
 	at := time.Now()
 	for _, c := range committees {
 		pop := r.aggregatePopulation(n, c)
-		bits := r.aggregationBits(voteKey{finality: true, slot: n, committee: c}, pop, at)
+		bits := r.aggregateBits(voteKey{finality: true, slot: n, committee: c}, pop, at)
 		if r.pq != nil {
 			r.proveAggregate(n, c, bits, func(at time.Time) {
 				r.publishFinalityAggregate(n, c, pop, bits, at)
@@ -1261,7 +1418,7 @@ func (r *NodeRunner) markCustodyHeld(slot int) {
 // just votes prior head when nothing was claimed. Called on every block/column event; the first one
 // that finds the node ready-in-time wins the claim, the rest no-op.
 func (r *NodeRunner) tryEarlyEmit(slot int, ss *slotState) {
-	if !r.attest && !r.decoupled { // a sync-only run has a slotState but no column-gated vote
+	if !r.gatedVoteOn() { // a sync-only run has a slotState but no column-gated vote
 		return
 	}
 	r.mu.Lock()
@@ -1288,9 +1445,9 @@ func (r *NodeRunner) tryEarlyEmit(slot int, ss *slotState) {
 
 // emitGated dispatches the claimed vote to the active phase's emitter: the AC vote (one global
 // topic) under decoupled, else the per-subnet attestation. The decision (block vs prior head) was
-// recorded in ss by the claim, so the emitter reads it; attest and decoupled are exclusive.
+// recorded in ss by the claim, so the emitter reads it.
 func (r *NodeRunner) emitGated(slot int, ss *slotState) {
-	if r.decoupled {
+	if r.chain == chainFinality {
 		r.emitACVote(slot, ss)
 		return
 	}
@@ -1333,7 +1490,7 @@ func (r *NodeRunner) trySyncEmit(slot int, ss *slotState) {
 // reaches here unclaimed and votes prior. If the early path already claimed (block), this no-ops.
 // The claim is atomic (under r.mu), so the deadline and the early path never both emit.
 func (r *NodeRunner) onBlockDeadline(slot int, ss *slotState) {
-	if r.attest || r.decoupled {
+	if r.gatedVoteOn() {
 		r.mu.Lock()
 		voteParent := !ss.alreadyVoted
 		if voteParent { // claim the prior-head vote; leave an early block claim untouched
@@ -1474,7 +1631,7 @@ func (r *NodeRunner) emitAggregate(slot int, ss *slotState) {
 	ss.aggEmitOnce.Do(func() {
 		at := time.Now()
 		for _, subnet := range ss.aggSubnets {
-			bits := r.aggregationBits(voteKey{slot: slot, committee: subnet}, r.view.CommitteeSize,
+			bits := r.aggregateBits(voteKey{slot: slot, committee: subnet}, r.view.CommitteeSize,
 				at)
 			if r.pq != nil {
 				r.proveAggregate(slot, subnet, bits, func(at time.Time) {
