@@ -62,7 +62,7 @@ func (n *Node) startWaggle() error {
 	}
 	n.stopWaggle = stop
 	if n.BandwidthLogger != nil {
-		n.traffic = newPollinateTraffic(n.BandwidthLogger)
+		n.traffic = newWaggleTraffic(n.BandwidthLogger)
 	}
 	return nil
 }
@@ -81,7 +81,7 @@ func (n *Node) joinPollinateLocked(topic string) error {
 		ids:      map[pollinate.ObjectID]bool{}}
 	cfg := n.Pollinate.Protocol
 	if n.traffic != nil {
-		cfg.OnMessage = n.traffic.counter(topic)
+		cfg.OnMessage = n.traffic.pollinateCounter(topic)
 	}
 	var pl *pollinate.Pollinate
 	wt, err := n.waggle.NewTopic(topic, pollinate.SendQueueSize,
@@ -244,106 +244,4 @@ func pollinateAttestation(id pollinate.ObjectID, pos int, piece pollinate.Piece)
 		Position:    uint32(pos),
 		VotedOrigin: binary.LittleEndian.Uint32(id.Data.BeaconBlockRoot[:]),
 	}
-}
-
-// pollinateTraffic logs the Pollinate bytes by topic, direction and kind every 100 ms, in
-// the shape of the gossipsub topic bandwidth lines.
-type pollinateTraffic struct {
-	log  *slog.Logger
-	stop chan struct{}
-	done chan struct{}
-
-	mu   sync.Mutex
-	win  map[trafficKey]*[pollinate.NumKinds]int64
-	last time.Time
-}
-
-type trafficKey struct {
-	topic string
-	sent  bool
-}
-
-func newPollinateTraffic(log *slog.Logger) *pollinateTraffic {
-	t := &pollinateTraffic{log: log, stop: make(chan struct{}), done: make(chan struct{}),
-		win: map[trafficKey]*[pollinate.NumKinds]int64{}, last: time.Now()}
-	go t.run()
-	return t
-}
-
-func (t *pollinateTraffic) counter(topic string) func(bool, peer.ID, pollinate.Kind, int) {
-	return func(sent bool, _ peer.ID, kind pollinate.Kind, size int) {
-		k := trafficKey{topic, sent}
-		t.mu.Lock()
-		w := t.win[k]
-		if w == nil {
-			w = new([pollinate.NumKinds]int64)
-			t.win[k] = w
-		}
-		w[kind] += int64(size)
-		t.mu.Unlock()
-	}
-}
-
-func (t *pollinateTraffic) run() {
-	defer close(t.done)
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		select {
-		case <-tick.C:
-			t.flush(false)
-		case <-t.stop:
-			t.flush(true)
-			return
-		}
-	}
-}
-
-func (t *pollinateTraffic) close() {
-	close(t.stop)
-	<-t.done
-}
-
-func (t *pollinateTraffic) flush(final bool) {
-	t.mu.Lock()
-	win := t.win
-	t.win = map[trafficKey]*[pollinate.NumKinds]int64{}
-	now := time.Now()
-	elapsed := now.Sub(t.last)
-	t.last = now
-	t.mu.Unlock()
-	keys := slices.SortedFunc(maps.Keys(win), func(a, b trafficKey) int {
-		if c := strings.Compare(a.topic, b.topic); c != 0 {
-			return c
-		}
-		return boolInt(a.sent) - boolInt(b.sent)
-	})
-	for _, k := range keys {
-		event := "recv"
-		if k.sent {
-			event = "send"
-		}
-		attrs := []slog.Attr{slog.String("topic", k.topic), slog.String("event", event),
-			slog.Float64("interval_ms", float64(elapsed)/float64(time.Millisecond))}
-		var total int64
-		for kind, b := range win[k] {
-			if b != 0 {
-				attrs = append(attrs, slog.Int64(pollinate.Kind(kind).String()+"_bytes", b))
-				total += b
-			}
-		}
-		attrs = append(attrs, slog.Int64("bytes", total))
-		if final {
-			attrs = append(attrs, slog.Bool("final", true))
-		}
-		t.log.LogAttrs(context.Background(), slog.LevelInfo, "pollinate topic bandwidth",
-			attrs...)
-	}
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }

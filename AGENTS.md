@@ -24,7 +24,10 @@ Layering, bottom-up. Each package has a doc comment worth reading; this is the m
   modeled as sleep: fixed per-hop (block), width-P semaphore (columns), batched
   single-server queues (floods). `attestation.transport: pollinate` moves the attestation
   subnet topics to Pollinate over waggle (`node/pollinate.go`: the sim-only field mapping, the
-  verify queue, slot pruning, the byte log); every other topic stays on gossipsub.
+  verify queue, slot pruning, the byte log). `pq.aggregate_transport: woof` moves the aggregate,
+  finality aggregate and merged aggregate topics to woof over waggle (`node/woof.go`: the
+  sim-only header/proof split, the verify queue, the byte log). Every other topic stays on
+  gossipsub.
 - `config/` — the run config, and nothing else: structs, defaults, strict YAML decode
   (unknown keys fail). Every block is a value; an absent block is its defaults with
   `enabled: false`. No cross-checks, no draws, no imports from this repo.

@@ -21,7 +21,9 @@ type Config struct {
 	Gossipsub   Gossipsub   `json:"gossipsub"`
 	Attestation Attestation `json:"attestation"`
 	// The Pollinate parameters, for attestation.transport: pollinate.
-	Pollinate   Pollinate   `json:"pollinate"`
+	Pollinate Pollinate `json:"pollinate"`
+	// The woof parameters, for pq.aggregate_transport: woof.
+	Woof        Woof        `json:"woof"`
 	DataColumns DataColumns `json:"data_columns"`
 	Sync        Sync        `json:"sync"`
 	// Replaces attestations.
@@ -206,6 +208,22 @@ type PQ struct {
 	XMSSVerifyMs        float64 `json:"xmss_verify_ms"`
 	AggregateVerifyMs   float64 `json:"aggregate_verify_ms"`
 	MergedVerifyMs      float64 `json:"merged_verify_ms"`
+	// The aggregate, finality aggregate and merged aggregate topics: TransportGossipsub (also "")
+	// or TransportWoof.
+	AggregateTransport string `json:"aggregate_transport"`
+}
+
+// Woof holds the woof protocol parameters. The defaults are woof.DefaultConfig.
+type Woof struct {
+	PushPeers               int `json:"push_peers"`
+	PushPhaseMs             int `json:"push_phase_ms"`
+	AnnounceIntervalMs      int `json:"announce_interval_ms"`
+	MaxRequestsPerPeer      int `json:"max_requests_per_peer"`
+	RequestDelayMs          int `json:"request_delay_ms"`
+	RequestTimeoutMs        int `json:"request_timeout_ms"`
+	RequestTimeoutNsPerByte int `json:"request_timeout_ns_per_byte"`
+	ServeLimit              int `json:"serve_limit"` // 0 = serve all requests
+	ClockDisparityMs        int `json:"clock_disparity_ms"`
 }
 
 // ValidatorDistribution: uniform keeps v % N. tiered: regular nodes draw 1..len(weights)
@@ -239,6 +257,7 @@ func Default() Config {
 		Gossipsub:              Gossipsub{D: 8, DLow: 6, DHigh: 12},
 		Attestation:            DefaultAttestation(),
 		Pollinate:              DefaultPollinate(),
+		Woof:                   DefaultWoof(),
 		DataColumns:            DefaultDataColumns(),
 		Sync:                   DefaultSync(),
 		DecoupledConsensus:     DefaultDecoupledConsensus(),
@@ -289,7 +308,16 @@ func DefaultAttestation() Attestation {
 const (
 	TransportGossipsub = "gossipsub"
 	TransportPollinate = "pollinate"
+	TransportWoof      = "woof"
 )
+
+func DefaultWoof() Woof {
+	return Woof{
+		PushPeers: 2, PushPhaseMs: 250, AnnounceIntervalMs: 50, MaxRequestsPerPeer: 1,
+		RequestDelayMs: 100, RequestTimeoutMs: 500, RequestTimeoutNsPerByte: 16_000, ServeLimit: 1,
+		ClockDisparityMs: 500,
+	}
+}
 
 func DefaultPollinate() Pollinate {
 	return Pollinate{
@@ -345,6 +373,7 @@ func DefaultPQ() PQ {
 		Enabled: true, SignatureSize: 2404, ProofSize: 300_000, ProofAggregators: 4,
 		MergeFanIn: 16, MergeDueMs: 12000, ProveMsPerSignature: 0.8,
 		MergeMsPerProof: 83.125, XMSSVerifyMs: 0.01, AggregateVerifyMs: 6, MergedVerifyMs: 9,
+		AggregateTransport: TransportGossipsub,
 	}
 }
 

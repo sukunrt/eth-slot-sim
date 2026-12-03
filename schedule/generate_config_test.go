@@ -48,6 +48,16 @@ pollinate:
   d_forward: 2
   d_publish: 7
   batch_size: 12
+woof:
+  push_peers: 3
+  push_phase_ms: 200
+  announce_interval_ms: 40
+  max_requests_per_peer: 2
+  request_delay_ms: 90
+  request_timeout_ms: 400
+  request_timeout_ns_per_byte: 12000
+  serve_limit: 2
+  clock_disparity_ms: 400
 data_columns:
   num_columns: 4
   blobs: 7
@@ -89,6 +99,7 @@ pq:
   xmss_verify_ms: 0.02
   aggregate_verify_ms: 5
   merged_verify_ms: 8
+  aggregate_transport: woof
 num_slots: 4
 slot_duration_seconds: 10
 block_size: 65536

@@ -24,6 +24,8 @@ github.com/filecoin-project/go-clock v0.1.0 h1:SFbYIM75M8NnFm1yMHhN9Ahy3W5bEZV9g
 github.com/filecoin-project/go-clock v0.1.0/go.mod h1:4uB/O4PvOjlx1VCMdZ9MyDZXRm//gkj1ELEbxfI1AZs=
 github.com/flynn/noise v1.1.0 h1:KjPQoQCEFdZDiP03phOvGi11+SVVhBG2wOWAorLsstg=
 github.com/flynn/noise v1.1.0/go.mod h1:xbMo+0i6+IGbYdJhF31t2eR1BIU0CYc12+BNAKwUTag=
+github.com/golang/snappy v1.0.0 h1:Oy607GVXHs7RtbggtPBnr2RmDArIsAefDwvrdWvRhGs=
+github.com/golang/snappy v1.0.0/go.mod h1:/XxbfmMg8lxefKM7IXC3fBNl/7bRcc72aCRzEWrmP2Q=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
@@ -174,8 +176,8 @@ github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
 github.com/sukunrt/go-gossipsub-trace v0.0.3-0.20261008193949-077b486fd988 h1:2E1FZcOeGyxvHxWzP0K6B/n9BwPUt+NGHLSKfGd0lOQ=
 github.com/sukunrt/go-gossipsub-trace v0.0.3-0.20261008193949-077b486fd988/go.mod h1:RMLsOV9u4BmxB1ZM6NgSg9wo/ehdo0Dd47OKmRS+EOg=
-github.com/sukunrt/go-waggle v0.0.0-20261203080839-a54204a4f0ce h1:twGfgJ5B7gc3N75bXK2m4EdR4X50Rz0V3EypNrzC1fQ=
-github.com/sukunrt/go-waggle v0.0.0-20261203080839-a54204a4f0ce/go.mod h1:7qPM2PUlFdGU6N4DXP6NoAyJJy6fahcshw2S80i8pt8=
+github.com/sukunrt/go-waggle v0.0.0-20261203083846-4172edd5d9de h1:+gzEknhtc8+nGInoXqbGnmbD5oeftI0v4ZN+OfIwo/k=
+github.com/sukunrt/go-waggle v0.0.0-20261203083846-4172edd5d9de/go.mod h1:7qPM2PUlFdGU6N4DXP6NoAyJJy6fahcshw2S80i8pt8=
 github.com/wlynxg/anet v0.0.5 h1:J3VJGi1gvo0JwZ/P1/Yc/8p63SoW98B5dHkYDmpgvvU=
 github.com/wlynxg/anet v0.0.5/go.mod h1:eay5PRQr7fIVAMbTbchTnO9gG65Hg/uYGdc7mguHxoA=
 go.uber.org/dig v1.19.0 h1:BACLhebsYdpQ7IROQ1AGPjrXcP5dF80U3gKoFzbaq/4=

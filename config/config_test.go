@@ -213,6 +213,13 @@ func TestLoads(t *testing.T) {
 			},
 			[4]any{TransportPollinate, 2000, 0, 10},
 		},
+		{
+			"woof", "pq:\n  aggregate_transport: woof\nwoof:\n  push_peers: 0\n",
+			func(c *Config) any {
+				return [3]any{c.PQ.AggregateTransport, c.Woof.PushPeers, c.Woof.AnnounceIntervalMs}
+			},
+			[3]any{TransportWoof, 0, 50},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -263,16 +270,16 @@ func TestAbsentBlockIsDefaultsDisabled(t *testing.T) {
 		DefaultDecoupledConsensus(), DefaultPQ()
 	a.Enabled, d.Enabled, s.Enabled, dc.Enabled, q.Enabled = false, false, false, false, false
 	want := []any{a, d, s, dc, q, DefaultEPBS(), DefaultValidatorDistribution(),
-		DefaultPollinate()}
+		DefaultPollinate(), DefaultWoof()}
 	blocks := func(c *Config) []any {
 		return []any{c.Attestation, c.DataColumns, c.Sync, c.DecoupledConsensus, c.PQ, c.EPBS,
-			c.ValidatorDistribution, c.Pollinate}
+			c.ValidatorDistribution, c.Pollinate, c.Woof}
 	}
 	for name, body := range map[string]string{
 		"empty":  "",
 		"absent": "num_slots: 3\n",
 		"null": "attestation:\ndata_columns: null\nsync: ~\ndecoupled_consensus:\npq:\n" +
-			"epbs:\nvalidator_distribution:\npollinate:\n",
+			"epbs:\nvalidator_distribution:\npollinate:\nwoof:\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := blocks(mustLoad(t, body)); !reflect.DeepEqual(got, want) {
@@ -316,6 +323,13 @@ func TestDefaults(t *testing.T) {
 				DForward: 1, DPublish: 8, BatchSize: 2},
 		},
 		{
+			// woof.DefaultConfig
+			"woof", DefaultWoof(),
+			Woof{PushPeers: 2, PushPhaseMs: 250, AnnounceIntervalMs: 50, MaxRequestsPerPeer: 1,
+				RequestDelayMs: 100, RequestTimeoutMs: 500, RequestTimeoutNsPerByte: 16_000,
+				ServeLimit: 1, ClockDisparityMs: 500},
+		},
+		{
 			"data_columns", DefaultDataColumns(),
 			DataColumns{Enabled: true, NumColumns: 128, Blobs: 6, CustodyFloor: 8,
 				FullCustodyFraction: 0.5, ColumnBackboneFloor: 3, VerifyServiceMs: 3,
@@ -338,7 +352,7 @@ func TestDefaults(t *testing.T) {
 			PQ{Enabled: true, SignatureSize: 2404, ProofSize: 300_000, ProofAggregators: 4,
 				MergeFanIn: 16, MergeDueMs: 12000, ProveMsPerSignature: 0.8,
 				MergeMsPerProof: 83.125, XMSSVerifyMs: 0.01, AggregateVerifyMs: 6,
-				MergedVerifyMs: 9},
+				MergedVerifyMs: 9, AggregateTransport: TransportGossipsub},
 		},
 		{"only", Default().Only, []string(nil)},
 		{"assumed_participation", Default().AssumedParticipation, 1.0},

@@ -236,7 +236,7 @@ func TestOnlyPQAggregates(t *testing.T) {
 		{"decoupled", dcYAML + pqOnlyYAML + only, node.KindFinalityAggregate, finalityAggDuties},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runConfig(t, tc.yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
+			runTransports(t, tc.yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
 				runStart time.Time) {
 				assertOnlyKinds(t, clock, tc.kind)
 				duties := tc.duties(a, runStart)

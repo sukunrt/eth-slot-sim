@@ -813,6 +813,17 @@
       "d_publish": 7,
       "batch_size": 12
     },
+    "woof": {
+      "push_peers": 3,
+      "push_phase_ms": 200,
+      "announce_interval_ms": 40,
+      "max_requests_per_peer": 2,
+      "request_delay_ms": 90,
+      "request_timeout_ms": 400,
+      "request_timeout_ns_per_byte": 12000,
+      "serve_limit": 2,
+      "clock_disparity_ms": 400
+    },
     "data_columns": {
       "enabled": true,
       "num_columns": 4,
@@ -865,7 +876,8 @@
       "merge_ms_per_proof": 80,
       "xmss_verify_ms": 0.02,
       "aggregate_verify_ms": 5,
-      "merged_verify_ms": 8
+      "merged_verify_ms": 8,
+      "aggregate_transport": "woof"
     },
     "validator_distribution": {
       "type": "uniform",

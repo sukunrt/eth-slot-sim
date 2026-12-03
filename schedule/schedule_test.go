@@ -752,6 +752,9 @@ func TestLoadRunFixtureContract(t *testing.T) {
 		},
 		Pollinate: config.Pollinate{DMD: 9, MDTickMs: 40, DSync: 2, SyncTickMs: 400,
 			RequestTimeoutMs: 250, DForward: 2, DPublish: 7, BatchSize: 12},
+		Woof: config.Woof{PushPeers: 3, PushPhaseMs: 200, AnnounceIntervalMs: 40,
+			MaxRequestsPerPeer: 2, RequestDelayMs: 90, RequestTimeoutMs: 400,
+			RequestTimeoutNsPerByte: 12000, ServeLimit: 2, ClockDisparityMs: 400},
 		DataColumns: config.DataColumns{Enabled: true, NumColumns: 4, Blobs: 7, CustodyFloor: 2,
 			FullCustodyFraction: 0.5, ColumnBackboneFloor: 3, VerifyServiceMs: 5,
 			VerifyParallelismSuper: 12, VerifyParallelismRegular: 3},
@@ -767,7 +770,8 @@ func TestLoadRunFixtureContract(t *testing.T) {
 		PQ: config.PQ{Enabled: true, SignatureSize: 2000, ProofSize: 250000,
 			MergeMode: config.PQMergeProofAggregators, ProofAggregators: 3,
 			InclusionDelaySlots: 2, MergeFanIn: 8, MergeDueMs: 9500, ProveMsPerSignature: 0.7,
-			MergeMsPerProof: 80, XMSSVerifyMs: 0.02, AggregateVerifyMs: 5, MergedVerifyMs: 8},
+			MergeMsPerProof: 80, XMSSVerifyMs: 0.02, AggregateVerifyMs: 5, MergedVerifyMs: 8,
+			AggregateTransport: config.TransportWoof},
 		ValidatorDistribution: config.DefaultValidatorDistribution(),
 	}
 	if !reflect.DeepEqual(a.Run, want) {

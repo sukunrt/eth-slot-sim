@@ -115,13 +115,17 @@ type Node struct {
 	// not on gossipsub. Set before Start.
 	Pollinate *PollinateConfig
 
+	// Woof, when non-nil, carries the aggregate topics on woof over waggle, not on gossipsub.
+	// Set before Start.
+	Woof *WoofConfig
+
 	ps          *pubsub.PubSub
 	bandwidth   *gossipsubtrace.Tracer // non-nil iff BandwidthLogger (built at Start)
 	colVerifier *columnVerifier
 
 	waggle     *waggle.Waggle
 	stopWaggle func()
-	traffic    *pollinateTraffic // non-nil iff Pollinate and BandwidthLogger
+	traffic    *waggleTraffic // non-nil iff waggle runs and BandwidthLogger
 
 	// vmu guards verifiers apart from mu: a verify hook looks a verifier up on the pubsub event
 	// loop, and mu is held across calls that wait on that loop (Join, Subscribe, Close).
@@ -136,6 +140,7 @@ type Node struct {
 	validated map[string]bool // topics with a registered verify hook (register-once)
 	subs      map[string]*pubsub.Subscription
 	pollinate map[string]*pollinateTopic
+	woof      map[string]*woofTopic
 
 	rctx   context.Context // parent of every receive goroutine; cancelled by Close
 	cancel context.CancelFunc
@@ -213,7 +218,7 @@ func (n *Node) Start(ctx context.Context) error {
 		return err
 	}
 	n.ps = ps
-	if n.Pollinate != nil {
+	if n.Pollinate != nil || n.Woof != nil {
 		return n.startWaggle()
 	}
 	return nil
@@ -228,6 +233,7 @@ func (n *Node) JoinTopics(ctx context.Context) error {
 	n.validated = make(map[string]bool)
 	n.subs = make(map[string]*pubsub.Subscription)
 	n.pollinate = make(map[string]*pollinateTopic)
+	n.woof = make(map[string]*woofTopic)
 	n.verifiers = make(map[string]*batchVerifier)
 	n.rctx, n.cancel = context.WithCancel(ctx)
 
@@ -266,6 +272,9 @@ func (n *Node) joinLocked(topic string) error {
 	if n.pollinates(topic) {
 		return n.joinPollinateLocked(topic)
 	}
+	if n.woofs(topic) {
+		return n.joinWoofLocked(topic)
+	}
 	if _, ok := n.topics[topic]; ok {
 		return nil
 	}
@@ -293,6 +302,11 @@ func (n *Node) Subscribe(topic string) error {
 		n.mu.Unlock()
 		return pt.subscribe()
 	}
+	if wt := n.woof[topic]; wt != nil {
+		n.mu.Unlock()
+		wt.subscribed.Store(true)
+		return nil
+	}
 	if _, ok := n.subs[topic]; ok {
 		n.mu.Unlock()
 		return nil
@@ -319,9 +333,13 @@ func (n *Node) Unsubscribe(topic string) {
 	sub, ok := n.subs[topic]
 	delete(n.subs, topic)
 	pt := n.pollinate[topic]
+	wt := n.woof[topic]
 	n.mu.Unlock()
 	if pt != nil {
 		pt.unsubscribe()
+	}
+	if wt != nil {
+		wt.subscribed.Store(false)
 	}
 	if ok {
 		sub.Cancel() // the receive goroutine exits on the cancelled subscription
@@ -435,7 +453,7 @@ func (n *Node) registerVerifyHook(topic string) error {
 	return nil
 }
 
-// Close stops the receive loops, the Pollinate topics and every batched verifier and waits for
+// Close stops the receive loops, the Pollinate and woof topics and every batched verifier and waits for
 // them to exit, then closes the bandwidth tracers, which log their last window. Safe to call
 // once.
 func (n *Node) Close() {
@@ -443,6 +461,7 @@ func (n *Node) Close() {
 		n.cancel()
 	}
 	n.closePollinate()
+	n.closeWoof()
 	n.wg.Wait()
 	n.mu.Lock()
 	for _, sub := range n.subs {
@@ -523,9 +542,13 @@ func (n *Node) Publish(ctx context.Context, topic string, payload []byte) error 
 	n.mu.Lock()
 	t, ok := n.topics[topic]
 	pt := n.pollinate[topic]
+	wt := n.woof[topic]
 	n.mu.Unlock()
 	if pt != nil {
 		return pt.publish(payload)
+	}
+	if wt != nil {
+		return wt.publish(payload)
 	}
 	if !ok {
 		return fmt.Errorf("publish: topic %q not joined", topic)

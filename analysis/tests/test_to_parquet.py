@@ -208,3 +208,52 @@ def test_convert_writes_pollinate_stats_only_for_pollinate(tmp_path):
     out = to_parquet.convert(_pollinate_run(tmp_path, "gossipsub"))
     assert (out / "bandwidth.parquet").exists()
     assert not (out / "pollinate_stats.parquet").exists()
+
+
+_AGG = "/eth2/00000000/beacon_aggregate_and_proof/ssz_snappy"
+_WOOF_COUNTS = dict(zip(to_parquet.WOOF_STATS, range(1, len(to_parquet.WOOF_STATS) + 1)))
+_WOOF = [
+    json.dumps(
+        {"time": "2026-01-01T00:00:00Z", "level": "INFO", "msg": "woof topic bandwidth",
+         "node": 0, "topic": _AGG, "event": "send", "interval_ms": 100, "chunk_bytes": 4700,
+         "header_chunk_bytes": 900, "metadata_bytes": 30, "bytes": 5630}
+    ),
+    json.dumps(
+        {"time": "2026-01-01T00:00:00Z", "level": "INFO", "msg": "woof stats", "node": 0,
+         "topic": _AGG, **_WOOF_COUNTS}
+    ),
+]
+
+
+def _woof_run(tmp_path, aggregate_transport):
+    run = _mini_run(tmp_path)
+    with open(run / "shadow.data" / "hosts" / "node0" / "slot-sim-node.1000.stdout", "a") as f:
+        f.write("\n".join(_WOOF) + "\n")
+    (run / "schedule.json").write_text(json.dumps(
+        {"run": {"gossipsub_bandwidth_log": True,
+                 "pq": {"aggregate_transport": aggregate_transport}}}))
+    return run
+
+
+def test_convert_adds_woof_bandwidth_and_stats(tmp_path):
+    out = to_parquet.convert(_woof_run(tmp_path, "woof"))
+    con = duckdb.connect()
+    rows = con.execute(
+        f"SELECT * FROM '{out / 'bandwidth.parquet'}' WHERE topic = '{_AGG}' "
+        "ORDER BY ALL").fetchall()
+    t_ns = 1_767_225_600 * 10**9
+    assert rows == [
+        (0, t_ns, 100.0, _AGG, "send", "chunk", 4700),
+        (0, t_ns, 100.0, _AGG, "send", "header_chunk", 900),
+        (0, t_ns, 100.0, _AGG, "send", "metadata", 30),
+    ]
+    rel = con.execute(f"SELECT * FROM '{out / 'woof_stats.parquet'}'")
+    assert [d[0] for d in rel.description] == ["node", "topic", *to_parquet.WOOF_STATS]
+    assert rel.fetchall() == [(0, _AGG, *_WOOF_COUNTS.values())]
+    assert not (out / "pollinate_stats.parquet").exists()
+
+
+def test_convert_writes_woof_stats_only_for_woof(tmp_path):
+    out = to_parquet.convert(_woof_run(tmp_path, "gossipsub"))
+    assert (out / "bandwidth.parquet").exists()
+    assert not (out / "woof_stats.parquet").exists()

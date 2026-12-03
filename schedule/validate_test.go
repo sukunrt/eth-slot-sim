@@ -130,6 +130,9 @@ func TestValidConfig(t *testing.T) {
 			"  committee_size: 2048\n  transport: pollinate\n"},
 		{"gossipsub_committee_above_2048",
 			"attestation:\n  validators: 4096\n  committee_size: 2049\n"},
+		{"woof", pq("  aggregate_transport: woof\n")},
+		{"woof_legacy", pqLegacy("proof_aggregators", "  aggregate_transport: woof\n")},
+		{"woof_push_off", pq("  aggregate_transport: woof\n") + "woof:\n  push_peers: 0\n"},
 	}
 	for _, f := range onlyForms {
 		tests = append(tests,
@@ -274,6 +277,16 @@ func TestInvalidConfig(t *testing.T) {
 		{"pollinate_md_tick_positive", pollinateYAML("pollinate:\n  md_tick_ms: 0\n"), "> 0"},
 		{"pollinate_counts_non_negative", pollinateYAML("pollinate:\n  d_publish: -1\n"),
 			">= 0"},
+		{"aggregate_transport_known", pq("  aggregate_transport: pollinate\n"),
+			`pq.aggregate_transport "pollinate": want gossipsub|woof`},
+		{"woof_needs_pq", "pq:\n  enabled: false\n  aggregate_transport: woof\n",
+			"woof needs pq"},
+		{"woof_proof_at_most_1mib", pq("  aggregate_transport: woof\n  proof_size: 1048577\n"),
+			"proof_size (1048577) > 1048576"},
+		{"woof_announce_positive",
+			pq("  aggregate_transport: woof\n") + "woof:\n  announce_interval_ms: 0\n", "> 0"},
+		{"woof_counts_non_negative",
+			pq("  aggregate_transport: woof\n") + "woof:\n  push_peers: -1\n", ">= 0"},
 		{"assumed_participation_positive", "assumed_participation: 0\n", "(0, 1]"},
 		{"assumed_participation_at_most_one", "assumed_participation: 1.5\n", "(0, 1]"},
 		{"assumed_participation_checked_with_only", legacyOnly + onlyAgg +
@@ -333,6 +346,24 @@ func TestPollinateNotes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := hasNote(parse(t, tt.yaml), "pollinate ignored"); got != tt.noted {
+				t.Fatalf("noted %v, want %v", got, tt.noted)
+			}
+		})
+	}
+}
+
+func TestWoofNotes(t *testing.T) {
+	const set = "woof:\n  push_peers: 4\n"
+	for name, tt := range map[string]struct {
+		yaml  string
+		noted bool
+	}{
+		"gossipsub": {pq("") + set, true},
+		"woof":      {pq("  aggregate_transport: woof\n") + set, false},
+		"default":   {"num_slots: 3\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := hasNote(parse(t, tt.yaml), "woof ignored"); got != tt.noted {
 				t.Fatalf("noted %v, want %v", got, tt.noted)
 			}
 		})

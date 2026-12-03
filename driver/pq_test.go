@@ -362,6 +362,17 @@ drain_seconds: 12
 seed: 4
 `
 
+// runTransports runs runConfig once per pq.aggregate_transport. yaml has a "pq: {" flow map.
+func runTransports(t *testing.T, yaml string,
+	check func(t *testing.T, a *schedule.Assignment, clock *pubClock, runStart time.Time)) {
+	for _, tr := range []string{config.TransportGossipsub, config.TransportWoof} {
+		t.Run(tr, func(t *testing.T) {
+			runConfig(t, strings.Replace(yaml, "pq: {", "pq: {aggregate_transport: "+tr+", ", 1),
+				check)
+		})
+	}
+}
+
 // runConfig plans yaml into schedule.json and runs it through RunNode on simnet.
 func runConfig(t *testing.T, yaml string,
 	check func(t *testing.T, a *schedule.Assignment, clock *pubClock, runStart time.Time)) {
@@ -400,7 +411,7 @@ func TestPQFromConfig(t *testing.T) {
 	yaml := dcYAML + "pq: {merge_mode: proof_aggregators, inclusion_delay_slots: 2, " +
 		"proof_size: 20000, " +
 		"proof_aggregators: 2, merge_fan_in: 6, merge_due_ms: 11000}\n"
-	runConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
+	runTransports(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
 		_ time.Time) {
 		receivers := map[metrics.MsgID]map[int]bool{}
 		for _, ar := range clock.Arrivals() {
@@ -543,7 +554,7 @@ func TestLegacyPQFromConfig(t *testing.T) {
 	}
 	yaml := legacyPQYAML + "pq: {merge_mode: proof_aggregators, inclusion_delay_slots: 2, " +
 		"proof_size: 20000, proof_aggregators: 2, merge_fan_in: 4, merge_due_ms: 11000}\n"
-	runConfig(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
+	runTransports(t, yaml, func(t *testing.T, a *schedule.Assignment, clock *pubClock,
 		_ time.Time) {
 		receivers := map[metrics.MsgID]map[int]bool{}
 		for _, ar := range clock.Arrivals() {

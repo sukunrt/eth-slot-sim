@@ -10,7 +10,7 @@ require (
 	github.com/prometheus/client_golang v1.24.1
 	github.com/quic-go/quic-go v0.60.0
 	github.com/sukunrt/go-gossipsub-trace v0.0.3-0.20261008193949-077b486fd988
-	github.com/sukunrt/go-waggle v0.0.0-20261203080839-a54204a4f0ce
+	github.com/sukunrt/go-waggle v0.0.0-20261203083846-4172edd5d9de
 	go.uber.org/fx v1.24.0
 	go.yaml.in/yaml/v3 v3.0.4
 	google.golang.org/protobuf v1.36.11
@@ -28,6 +28,7 @@ require (
 	github.com/dunglas/httpsfv v1.1.0 // indirect
 	github.com/filecoin-project/go-clock v0.1.0 // indirect
 	github.com/flynn/noise v1.1.0 // indirect
+	github.com/golang/snappy v1.0.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect

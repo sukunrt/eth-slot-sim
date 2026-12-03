@@ -53,7 +53,7 @@ func Validate(c *config.Config) error {
 	}
 	for _, check := range []func(*config.Config) error{
 		checkCommittees, checkTransport, checkDataColumns, checkSync, checkDecoupled, checkPQ,
-		checkValidatorDistribution, checkOnly,
+		checkAggregateTransport, checkValidatorDistribution, checkOnly,
 	} {
 		if err := check(c); err != nil {
 			return err
@@ -103,6 +103,37 @@ func checkTransport(c *config.Config) error {
 	}
 	if min(p.SyncTickMs, p.DMD, p.DSync, p.DForward, p.DPublish) < 0 {
 		return errors.New("pollinate: sync_tick_ms and the peer counts must be >= 0")
+	}
+	return nil
+}
+
+// maxWoofProof is MAX_STARK_PROOF_SIZE, the largest proof woof sends.
+const maxWoofProof = 1 << 20
+
+func checkAggregateTransport(c *config.Config) error {
+	switch c.PQ.AggregateTransport {
+	case "", config.TransportGossipsub:
+		return nil
+	case config.TransportWoof:
+	default:
+		return fmt.Errorf("pq.aggregate_transport %q: want %s|%s", c.PQ.AggregateTransport,
+			config.TransportGossipsub, config.TransportWoof)
+	}
+	if !c.PQ.Enabled {
+		return errors.New("pq.aggregate_transport woof needs pq")
+	}
+	if c.PQ.ProofSize > maxWoofProof {
+		return fmt.Errorf("woof: pq.proof_size (%d) > %d", c.PQ.ProofSize, maxWoofProof)
+	}
+	w := &c.Woof
+	if w.AnnounceIntervalMs <= 0 || w.MaxRequestsPerPeer <= 0 || w.RequestTimeoutMs <= 0 {
+		return errors.New("woof: announce_interval_ms, max_requests_per_peer and " +
+			"request_timeout_ms must be > 0")
+	}
+	if min(w.PushPeers, w.PushPhaseMs, w.RequestDelayMs, w.RequestTimeoutNsPerByte, w.ServeLimit,
+		w.ClockDisparityMs) < 0 {
+		return errors.New("woof: push_peers, push_phase_ms, request_delay_ms, " +
+			"request_timeout_ns_per_byte, serve_limit and clock_disparity_ms must be >= 0")
 	}
 	return nil
 }
@@ -359,6 +390,9 @@ func Notes(c *config.Config) []string {
 	}
 	if c.IsSet("pollinate") && c.Attestation.Transport != config.TransportPollinate {
 		notes = append(notes, "pollinate ignored: attestation.transport is not pollinate")
+	}
+	if c.IsSet("woof") && c.PQ.AggregateTransport != config.TransportWoof {
+		notes = append(notes, "woof ignored: pq.aggregate_transport is not woof")
 	}
 	return notes
 }

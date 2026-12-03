@@ -21,6 +21,7 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/sukunrt/go-waggle/pollinate"
+	"github.com/sukunrt/go-waggle/woof"
 
 	"github.com/ethp2p/slot-sim/config"
 	"github.com/ethp2p/slot-sim/metrics"
@@ -152,6 +153,21 @@ func NewNodeFromSchedule(a *schedule.Assignment, nodeNum int, h host.Host,
 			NumSlots: a.Params.NumSlots}
 	}
 
+	if q := run.PQ; q.Enabled && q.AggregateTransport == config.TransportWoof {
+		wc, w := woof.DefaultConfig(), run.Woof
+		wc.PushPeers, wc.PushPhase, wc.AnnounceInterval = w.PushPeers, ms(w.PushPhaseMs),
+			ms(w.AnnounceIntervalMs)
+		wc.MaxRequestsPerPeer, wc.RequestDelay = w.MaxRequestsPerPeer, ms(w.RequestDelayMs)
+		wc.RequestTimeout = ms(w.RequestTimeoutMs)
+		wc.RequestTimeoutPerByte = time.Duration(w.RequestTimeoutNsPerByte)
+		wc.ServeLimit, wc.ClockDisparity = w.ServeLimit, ms(w.ClockDisparityMs)
+		wc.SlotDuration = seconds(run.SlotDurationSeconds)
+		wc.InclusionDelay = uint64(q.InclusionDelaySlots)
+		// A header is an XMSS-signed object.
+		nd.Woof = &node.WoofConfig{Protocol: wc, ProofSize: q.ProofSize,
+			HeaderVerify: fms(q.XMSSVerifyMs), NumSlots: a.Params.NumSlots}
+	}
+
 	r := NewRunner(nd, view, a.PeersOf(nodeNum), tracer, RunnerConfig{
 		Attest: attest, Sync: syncEmit,
 		NumNodes: a.Params.N, BlockSize: run.BlockSize, Blobs: &cols.Blobs, Sizes: sizes,
@@ -178,6 +194,10 @@ func RunNode(ctx context.Context, be Backend, tracer metrics.Tracer,
 	startup, drain := seconds(a.Run.StartupSeconds), seconds(a.Run.DrainSeconds)
 	peers, numSlots := a.PeersOf(nodeNum), a.Params.NumSlots
 	a = nil
+	runStart := programStart.Add(startup)
+	if nd.Woof != nil {
+		nd.Woof.Protocol.GenesisTime = runStart
+	}
 	if err := nd.Start(ctx); err != nil {
 		return fmt.Errorf("start node %d: %w", nodeNum, err)
 	}
@@ -191,7 +211,6 @@ func RunNode(ctx context.Context, be Backend, tracer metrics.Tracer,
 	}
 	runner.Prepare() // subscribe this node's own subnets, before the settle
 
-	runStart := programStart.Add(startup)
 	time.Sleep(time.Until(runStart))
 	runner.Run(ctx, runStart, numSlots)
 	time.Sleep(drain) // capture the last block's dissemination tail
