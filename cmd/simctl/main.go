@@ -12,7 +12,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/ethp2p/slot-sim/config"
 	"github.com/ethp2p/slot-sim/remote"
@@ -102,10 +101,6 @@ func runRemote(host, command, configPath, outputDir, runName string, cfg *config
 	fmt.Printf("Syncing to %s...\n", host)
 	cwd, err := r.Sync(host, root)
 	if err != nil {
-		return err
-	}
-	// go.mod replaces go-waggle with ../go-waggle, so the remote build needs it too.
-	if _, err := r.Sync(host, filepath.Join(filepath.Dir(root), "go-waggle")); err != nil {
 		return err
 	}
 	fmt.Printf("Running %s on %s:%s...\n", runName, host, cwd)
