@@ -35,7 +35,6 @@ type pollinateTopic struct {
 	n          *Node
 	topic      string
 	subnet     uint64
-	wt         *waggle.Topic
 	p          *pollinate.Pollinate
 	verifier   *batchVerifier
 	subscribed atomic.Bool
@@ -91,27 +90,23 @@ func (n *Node) joinPollinateLocked(topic string) error {
 		return err
 	}
 	pl = pollinate.New(wt, cfg, pt)
-	pt.wt, pt.p = wt, pl
+	pt.p = pl
 	pl.Start()
 	n.pollinate[topic] = pt
 	return nil
 }
 
 func (pt *pollinateTopic) subscribe() error {
-	if pt.subscribed.Swap(true) {
-		return nil
-	}
-	if err := pt.wt.Subscribe(); err != nil {
-		pt.subscribed.Store(false)
+	if err := pt.p.Subscribe(); err != nil {
 		return err
 	}
+	pt.subscribed.Store(true)
 	return nil
 }
 
 func (pt *pollinateTopic) unsubscribe() {
-	if pt.subscribed.Swap(false) {
-		pt.wt.Unsubscribe()
-	}
+	pt.subscribed.Store(false)
+	pt.p.Unsubscribe()
 }
 
 func (pt *pollinateTopic) publish(payload []byte) error {
